@@ -139,6 +139,58 @@ function preset(i) {
     .forEach((b) => b.classList.toggle("selected", +b.dataset.preset === i));
   updateLabels();
 }
+// Shared links restore a setup. Validate it through the same controls as local edits.
+const fields = [
+  "map",
+  "light",
+  "fighter",
+  "enemy",
+  "allies",
+  "enemies",
+  "distance",
+  "skill",
+  "stance",
+];
+function restoreSetup() {
+  const q = new URLSearchParams(location.search);
+  const presetIndex = ["duel", "clash", "cavalry", "practice"].indexOf(
+    q.get("preset"),
+  );
+  preset(Math.max(0, presetIndex));
+  setMode(q.get("mode") !== "conquest");
+  for (const key of fields) {
+    if (!q.has(key)) continue;
+    const field = $(key),
+      value = q.get(key);
+    if (field.options) {
+      if (!Array.from(field.options).some((o) => o.value === value)) continue;
+    } else if (
+      !Number.isInteger(+value) ||
+      +value < +field.min ||
+      +value > +field.max
+    )
+      continue;
+    field.value = value;
+    if (key === "fighter") opponents();
+    document
+      .querySelectorAll("[data-preset]")
+      .forEach((b) => b.classList.remove("selected"));
+  }
+  updateLabels();
+}
+async function shareSetup() {
+  const link = new URL(location.href);
+  link.search = "";
+  link.searchParams.set("mode", arena ? "sandbox" : "conquest");
+  for (const key of fields) link.searchParams.set(key, $(key).value);
+  try {
+    await navigator.clipboard.writeText(link.href);
+    text("share", "Link copied");
+    setTimeout(() => text("share", "Copy setup link"), 1800);
+  } catch {
+    window.prompt("Copy this setup link", link.href);
+  }
+}
 function settings() {
   return [
     +$("map").value,
@@ -283,8 +335,14 @@ function look(dx, dy) {
     dir = Math.abs(dx) > Math.abs(dy) ? (dx < 0 ? 0 : 1) : dy < 0 ? 2 : 3;
 }
 function bind() {
-  $("arena").onclick = () => setMode(true);
-  $("battle").onclick = () => setMode(false);
+  $("arena").onclick = () => {
+    setMode(true);
+    preview();
+  };
+  $("battle").onclick = () => {
+    setMode(false);
+    preview();
+  };
   $("fighter").onchange = opponents;
   for (const b of document.querySelectorAll("[data-preset]"))
     b.onclick = () => {
@@ -302,6 +360,7 @@ function bind() {
   };
   $("play").onclick = () => enter(false);
   $("watch").onclick = () => enter(true);
+  $("share").onclick = shareSetup;
   $("controls").onclick = () => dialog(false, true);
   $("setup").onclick = home;
   $("resume").onclick = resume;
@@ -499,7 +558,9 @@ function compose(dt) {
     }
     target.y += 1.05;
     const angle = elapsed * 0.18 + 1.25,
-      dist = 2.6 + Math.min(gap, 22) * 0.86;
+      dist =
+        2.6 +
+        (Math.min(gap, 22) * 0.86) / Math.max(0.45, Math.min(1, camera.aspect));
     const offset = new T.Vector3(
       Math.sin(angle) * dist,
       0.38 + dist * 0.17,
@@ -519,7 +580,7 @@ function compose(dt) {
   } else {
     camera.rotation.set(pitch - (cameraMode === 1 ? 0 : 0.13), yaw, 0, "YXZ");
     const offset = new T.Vector3(
-      cameraMode === 1 ? 0 : 0.65,
+      cameraMode === 1 ? 0 : Math.min(0.65, camera.aspect * 0.8),
       cameraMode === 1 ? 0.12 : 0.46,
       cameraMode === 1 ? -0.22 : cameraMode === 2 ? 5 : 2.85,
     ).applyQuaternion(camera.quaternion);
@@ -714,8 +775,7 @@ async function start() {
   choices = JSON.parse(options());
   choices.maps.forEach((name, i) => $("map").add(new Option(name, i)));
   choices.fighters.forEach((f, i) => $("fighter").add(new Option(f.name, i)));
-  preset(0);
-  setMode(true);
+  restoreSetup();
   renderer = new T.WebGLRenderer({
     canvas,
     antialias: true,
