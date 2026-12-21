@@ -10,19 +10,46 @@ use winit::keyboard::KeyCode;
 
 use crusader_sim::Battle;
 use crusader_sim::Team;
-use crusader_sim::battle::{POINT_RADIUS, team_index};
+use crusader_sim::battle::team_index;
 use crusader_sim::soldier::*;
 use crusader_sim::terrain::Ground;
 
-use crate::game::{Assets, CameraMode, Input, Session};
+use crate::game::{Assets, Input, Session};
 use crate::sound::Cue;
 use crate::ui::{Align, Font, Ui, rgba};
+
+/// A single soft edge mask leaves the centre clear during combat.
+pub fn vignette(world: &mut World) -> TextureId {
+    let size = 128;
+    let mut pixels = Vec::with_capacity(size * size * 4);
+    for y in 0..size {
+        for x in 0..size {
+            let uv = (Vec2::new(x as f32, y as f32) + 0.5) * (2.0 / size as f32) - 1.0;
+            let a = ((uv.length() - 0.45) / 0.88).clamp(0.0, 1.0);
+            pixels.extend_from_slice(&[255, 255, 255, (255.0 * a * a * (3.0 - 2.0 * a)) as u8]);
+        }
+    }
+    world.add_texture(&TextureData {
+        width: size as u32,
+        height: size as u32,
+        levels: vec![pixels],
+        format: wgpu::TextureFormat::Rgba8UnormSrgb,
+        sampler: Sampler::default(),
+    })
+}
 
 fn team_rgba(team: Option<Team>, a: f32) -> Vec4 {
     match team {
         Some(Team::Crusaders) => rgba(196, 40, 32, a),
         Some(Team::Saracens) => rgba(40, 150, 70, a),
-        None => rgba(200, 196, 180, a),
+        None => rgba(100, 91, 77, a),
+    }
+}
+
+fn feed_color(team: Team) -> Vec4 {
+    match team {
+        Team::Crusaders => rgba(255, 152, 125, 1.0),
+        Team::Saracens => rgba(142, 229, 161, 1.0),
     }
 }
 
@@ -161,14 +188,24 @@ fn project(view_proj: Mat4, p: Vec3, size: Vec2) -> Option<Vec2> {
     ))
 }
 
+/// Stack the labels of aligned poles, leaving room for the distance below each.
+fn banner_position(mut at: Vec2, placed: &[Vec2], k: f32) -> Vec2 {
+    while placed
+        .iter()
+        .any(|p| (p.x - at.x).abs() < 52.0 * k && (p.y - at.y).abs() < 50.0 * k)
+    {
+        at.y -= 52.0 * k;
+    }
+    at
+}
+
 pub fn draw(
     s: &mut Session,
     assets: &mut Assets,
     world: &mut World,
     ui: &mut Ui,
     size: Vec2,
-    eye: Vec3,
-    target: Vec3,
+    camera: &render_engine::scene::Camera,
 ) {
     let k = ui.scale;
     let fonts = &mut assets.fonts;
@@ -176,18 +213,16 @@ pub fn draw(
     let me = b.player();
     let my_team = me.team;
     let center = size / 2.0;
-    let fov = if s.mode == CameraMode::FirstPerson {
-        s.options.fov
-    } else {
-        s.options.fov - 7.0
-    }
-    .to_radians();
+    let (eye, target, fov) = (camera.eye, camera.target, camera.fov_y);
     let training = s.drill.is_some();
     let vp = view_projection(eye, target, fov, size.x / size.y);
 
     // Banners in the world: their letter over the pole, with the distance.
+    let mut placed = Vec::with_capacity(b.points.len());
     for (i, p) in b.points.iter().enumerate().filter(|_| !training) {
         if let Some(sp) = project(vp, p.pos + Vec3::Y * 7.5, size) {
+            let sp = banner_position(sp, &placed, k);
+            placed.push(sp);
             let d = (p.pos - eye).length();
             let r = 15.0 * k;
             ui.panel(
@@ -390,7 +425,24 @@ pub fn draw(
     {
         let y = 100.0 * k + i as f32 * 24.0 * k;
         let x = size.x - 24.0 * k;
-        let victim_col = team_rgba(Some(e.victim.1), 1.0);
+        let mid = if e.headshot {
+            "  headshot  "
+        } else {
+            "  slew  "
+        };
+        let victim_col = feed_color(e.victim.1);
+        let width = ui.measure(fonts, Font::Bold, 14.0 * k, &e.victim.0)
+            + e.killer.as_ref().map_or_else(
+                || ui.measure(fonts, Font::Regular, 14.0 * k, e.weapon),
+                |(name, _)| ui.measure(fonts, Font::Bold, 14.0 * k, name),
+            )
+            + ui.measure(fonts, Font::Regular, 13.0 * k, mid);
+        ui.panel(
+            Vec2::new(x - width - 8.0 * k, y - 16.0 * k),
+            Vec2::new(width + 16.0 * k, 22.0 * k),
+            rgba(15, 12, 9, 0.66),
+            3.0 * k,
+        );
         let w = ui.shadowed(
             world,
             fonts,
@@ -401,11 +453,6 @@ pub fn draw(
             Align::Right,
             &e.victim.0,
         );
-        let mid = if e.headshot {
-            " struck down the head of "
-        } else {
-            "  slew  "
-        };
         let w2 = ui.shadowed(
             world,
             fonts,
@@ -423,7 +470,7 @@ pub fn draw(
                 Vec2::new(x - w - w2, y),
                 14.0 * k,
                 Font::Bold,
-                team_rgba(Some(*team), 1.0),
+                feed_color(*team),
                 Align::Right,
                 name,
             );
@@ -449,7 +496,7 @@ pub fn draw(
     }
 
     if me.alive {
-        draw_alive(s, ui, size);
+        draw_alive(s, ui, size, assets.vignette, camera);
         draw_status(s, assets, world, ui, size);
     }
     let b = &s.battle;
@@ -508,43 +555,55 @@ fn dir_offset(d: AttackDir) -> Vec2 {
     }
 }
 
-fn draw_alive(s: &mut Session, ui: &mut Ui, size: Vec2) {
+fn draw_alive(
+    s: &Session,
+    ui: &mut Ui,
+    size: Vec2,
+    vignette: TextureId,
+    camera: &render_engine::scene::Camera,
+) {
     // Fonts are borrowed through the session-free path below.
     let k = ui.scale;
     let center = size / 2.0;
     let b = &s.battle;
     let me = b.player();
-    // Hurt: a red veil, and the edges darken as life ebbs.
     let info = me.info();
     let life = (me.health / info.health).clamp(0.0, 1.0);
-    if s.hurt_flash > 0.0 {
-        ui.rect(
-            Vec2::ZERO,
-            size,
-            Vec4::new(0.5, 0.0, 0.0, s.hurt_flash * 0.35),
-        );
+    let danger = ((0.4 - life) / 0.4).max(0.0);
+    let pulse = 0.48 + 0.08 * (b.time * 6.0).sin();
+    let opacity = (s.hurt_flash * 0.85 + danger * pulse).min(0.92);
+    if opacity > 0.0 {
+        ui.image(Vec2::ZERO, size, vignette, rgba(125, 6, 9, opacity));
     }
-    if life < 0.35 {
-        let a = (0.35 - life) * 1.4;
-        let edge = 120.0 * k;
-        ui.rect(
-            Vec2::ZERO,
-            Vec2::new(edge, size.y),
-            Vec4::new(0.25, 0.0, 0.0, a),
-        );
-        ui.rect(
-            Vec2::new(size.x - edge, 0.0),
-            Vec2::new(edge, size.y),
-            Vec4::new(0.25, 0.0, 0.0, a),
-        );
+    if s.hurt_flash > 0.0 {
+        let view = camera.target - camera.eye;
+        let forward = Vec2::new(view.x, view.z).normalize_or_zero();
+        let source = Vec2::new(s.hit_from.x, s.hit_from.z).normalize_or_zero();
+        let bearing = Vec2::new(forward.perp_dot(source), -forward.dot(source));
+        for j in -8..=8 {
+            let offset = j as f32 * 0.045;
+            let at = center + Vec2::from_angle(offset).rotate(bearing) * 92.0 * k;
+            let radius = (4.5 - offset.abs() * 8.0) * k;
+            ui.panel(
+                at - Vec2::splat(radius),
+                Vec2::splat(2.0 * radius),
+                rgba(255, 60, 35, s.hurt_flash.sqrt()),
+                radius,
+            );
+        }
     }
     // Crosshair.
     let white = Vec4::new(1.0, 0.97, 0.9, 0.85);
     match (me.wield, me.action) {
         (Wield::Ranged, Action::Aim { t }) => {
             let r = ranged_stats(info.ranged.unwrap_or(RangedWeapon::CompositeBow));
-            let draw = (t / r.draw).min(1.0);
-            let gap = (4.0 + 26.0 * (1.0 - draw)) * k;
+            let focal = size.y * 0.5 / (camera.fov_y * 0.5).tan();
+            let gap = (r.aim_spread(t, me.vel) * focal * 1.6).clamp(4.0 * k, 75.0 * k);
+            let white = if t >= r.draw {
+                rgba(255, 221, 141, 1.0)
+            } else {
+                white
+            };
             for d in [Vec2::X, Vec2::NEG_X, Vec2::Y, Vec2::NEG_Y] {
                 let p = center + d * (gap + 6.0 * k);
                 let sz = if d.x != 0.0 {
@@ -563,6 +622,15 @@ fn draw_alive(s: &mut Session, ui: &mut Ui, size: Vec2) {
                 2.5 * k,
             );
         }
+    }
+    if let Action::Reload { t, dur } = me.action {
+        let origin = center + Vec2::new(-34.0, 30.0) * k;
+        ui.rect(origin, Vec2::new(68.0, 5.0) * k, rgba(18, 13, 9, 0.8));
+        ui.rect(
+            origin,
+            Vec2::new(68.0 * (t / dur).clamp(0.0, 1.0), 5.0) * k,
+            rgba(243, 204, 130, 1.0),
+        );
     }
     // The blow being wound: a bar on its side of the crosshair.
     if let Some(dir) = me.action.attacking() {
@@ -584,9 +652,13 @@ fn draw_alive(s: &mut Session, ui: &mut Ui, size: Vec2) {
         };
         ui.rect(p - sz / 2.0, sz, col);
     }
-    if let Action::Block { dir, .. } = me.action {
+    if let Action::Block { dir, t } = me.action {
         let shield = me.has_shield();
-        let col = rgba(140, 200, 255, 0.9);
+        let col = if (GUARD_START..=PARRY_WINDOW).contains(&t) {
+            rgba(255, 215, 119, 1.0)
+        } else {
+            rgba(140, 200, 255, 0.9)
+        };
         if shield {
             ui.frame(
                 center - Vec2::splat(30.0 * k),
@@ -594,7 +666,8 @@ fn draw_alive(s: &mut Session, ui: &mut Ui, size: Vec2) {
                 2.0 * k,
                 col,
             );
-        } else {
+        }
+        if !shield || t <= PARRY_WINDOW {
             let off = dir_offset(dir);
             let p = center + off * 42.0 * k;
             let sz = if off.x != 0.0 {
@@ -641,41 +714,6 @@ fn draw_alive(s: &mut Session, ui: &mut Ui, size: Vec2) {
             }
         }
     }
-    // Inside a banner's ground: the capture's progress.
-    for p in &b.points {
-        let d = Vec2::new(me.pos.x - p.pos.x, me.pos.z - p.pos.z).length();
-        if d < POINT_RADIUS {
-            let w = 320.0 * k;
-            let y = size.y - 170.0 * k;
-            ui.rect(
-                Vec2::new(center.x - w / 2.0, y),
-                Vec2::new(w, 8.0 * k),
-                rgba(0, 0, 0, 0.6),
-            );
-            let prog = p.progress;
-            let side = if prog >= 0.0 {
-                Team::Crusaders
-            } else {
-                Team::Saracens
-            };
-            let fill = w / 2.0 * prog.abs();
-            let fx = if prog >= 0.0 {
-                center.x
-            } else {
-                center.x - fill
-            };
-            ui.rect(
-                Vec2::new(fx, y),
-                Vec2::new(fill, 8.0 * k),
-                team_rgba(Some(side), 1.0),
-            );
-            ui.rect(
-                Vec2::new(center.x - 1.0, y - 3.0 * k),
-                Vec2::new(2.0, 14.0 * k),
-                rgba(255, 255, 255, 0.8),
-            );
-        }
-    }
 }
 
 /// Draws the bottom HUD that needs fonts: health, arms, and the map.
@@ -686,6 +724,101 @@ pub fn draw_status(s: &Session, assets: &mut Assets, world: &mut World, ui: &mut
     let me = b.player();
     if !me.alive {
         return;
+    }
+    if let Some((text, time)) = s.guard_feedback {
+        ui.shadowed(
+            world,
+            fonts,
+            size * 0.5 + Vec2::Y * 80.0 * k,
+            19.0 * k,
+            Font::Bold,
+            rgba(255, 220, 150, (time * 6.0).min(1.0)),
+            Align::Center,
+            text,
+        );
+    }
+    if s.drill.is_none()
+        && let Some((i, p)) = b
+            .points
+            .iter()
+            .enumerate()
+            .find(|(_, p)| p.contains(me.pos))
+    {
+        let side = team_index(me.team);
+        let friendly = p.counts[side];
+        let enemy = p.counts[1 - side];
+        let secure = p.secure_for(me.team);
+        let state = if secure
+            && me
+                .info()
+                .ranged
+                .is_some_and(|r| me.ammo < ranged_stats(r).ammo)
+        {
+            "Resupplying"
+        } else if secure && p.progress.abs() >= 0.999 {
+            "Secure"
+        } else if friendly == enemy {
+            "Contested"
+        } else if friendly < enemy {
+            "Outnumbered"
+        } else if p.owner == Some(me.team) {
+            "Defending"
+        } else if p.owner.is_some() {
+            "Neutralising"
+        } else {
+            "Capturing"
+        };
+        let center = Vec2::new(size.x * 0.5, size.y - 150.0 * k);
+        let label = format!("{}  ·  {}  ·  {state}", letter(i), p.name);
+        let w = (ui.measure(fonts, Font::Bold, 18.0 * k, &label) + 36.0 * k).max(390.0 * k);
+        ui.panel(
+            center - Vec2::new(w / 2.0, 40.0 * k),
+            Vec2::new(w, 76.0 * k),
+            rgba(17, 15, 12, 0.82),
+            5.0 * k,
+        );
+        ui.text(
+            world,
+            fonts,
+            center - Vec2::Y * 14.0 * k,
+            18.0 * k,
+            Font::Bold,
+            rgba(255, 233, 183, 1.0),
+            Align::Center,
+            &label,
+        );
+        ui.text(
+            world,
+            fonts,
+            center + Vec2::Y * 24.0 * k,
+            15.0 * k,
+            Font::Regular,
+            rgba(247, 237, 211, 1.0),
+            Align::Center,
+            &format!("{friendly} friendly    /    {enemy} enemy"),
+        );
+        let progress = if side == 0 { p.progress } else { -p.progress };
+        let width = w * 0.45;
+        ui.rect(
+            center - Vec2::new(width, 4.0 * k),
+            Vec2::new(width * 2.0, 8.0 * k),
+            rgba(83, 73, 60, 1.0),
+        );
+        let color = if progress >= 0.0 {
+            me.team
+        } else {
+            me.team.enemy()
+        };
+        ui.rect(
+            center + Vec2::new(width * progress.min(0.0), -4.0 * k),
+            Vec2::new(width * progress.abs(), 8.0 * k),
+            team_rgba(Some(color), 1.0),
+        );
+        ui.rect(
+            center - Vec2::new(1.0, 7.0) * k,
+            Vec2::new(2.0, 14.0) * k,
+            rgba(255, 242, 199, 1.0),
+        );
     }
     let info = me.info();
     let life = (me.health / info.health).clamp(0.0, 1.0);
@@ -714,7 +847,7 @@ pub fn draw_status(s: &Session, assets: &mut Assets, world: &mut World, ui: &mut
             format!(
                 "{}  {} {}",
                 r.name,
-                me.ammo + me.loaded as u32,
+                me.ammo,
                 if info.ranged == Some(RangedWeapon::Crossbow) {
                     "bolts"
                 } else {
@@ -789,8 +922,11 @@ pub fn draw_status(s: &Session, assets: &mut Assets, world: &mut World, ui: &mut
             "W/S pace · A/D rein · Shift gallop · LMB strike to either side as you pass"
         }
         (Wield::Melee, true, _) => "X: take up your missile weapon",
+        (Wield::Ranged, _, _) if matches!(me.action, Action::Reload { .. }) => {
+            "Reloading · X to draw melee weapon"
+        }
         (Wield::Ranged, _, _) => "Hold LMB to draw, release to loose · X: melee",
-        _ => "LMB: strike (move the mouse first to choose the side) · RMB: block · F: kick",
+        _ => "LMB strike · RMB guard · F kick",
     };
     ui.shadowed(
         world,
@@ -1379,5 +1515,17 @@ fn draw_end(
         ) {
             s.leave_requested = true;
         }
+    }
+}
+
+#[test]
+fn aligned_banners_and_distances_are_separate_at_each_scale() {
+    for k in [0.4, 1.0, 2.0] {
+        let first = Vec2::new(340.0, 420.0);
+        let second = banner_position(first, &[first], k);
+        let third = banner_position(first, &[first, second], k);
+        assert!(first.y - second.y >= 50.0 * k && second.y - third.y >= 50.0 * k);
+        let other = first + Vec2::X * 55.0 * k;
+        assert_eq!(banner_position(other, &[first, second], k), other);
     }
 }

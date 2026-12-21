@@ -85,7 +85,7 @@ impl Lesson {
                 "Your sparring partner attacks. Hold the right button to block. Without a shield, move the mouse toward the side the red marker shows. Block four blows."
             }
             (Lesson::Spar, _) => {
-                "Now beat him. Block, then answer at once while he recovers. Feint by changing sides while winding up."
+                "Match the red marker and raise your guard just before impact to parry. Strike back while he recovers. Defeat your partner."
             }
             (Lesson::Bow, Team::Crusaders) => {
                 "A crossbow is in your hands (X changes to your sidearm and back). Hold the left button to level it, aim a little above the straw man, release to shoot; it reloads by itself. Hit him twice."

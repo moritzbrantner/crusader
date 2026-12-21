@@ -225,7 +225,22 @@ pub struct RangedStats {
     pub damage: f32,
     /// Standard deviation of the aim at full draw, radians.
     pub spread: f32,
+    pub fatigue_rate: f32,
     pub ammo: u32,
+}
+
+pub const GUARD_START: f32 = 0.05;
+/// A matching melee guard deflects a blow during its opening quarter second.
+pub const PARRY_WINDOW: f32 = 0.25;
+
+impl RangedStats {
+    /// Angular deviation shared by the shot and the aiming reticle.
+    pub fn aim_spread(self, held: f32, velocity: Vec3) -> f32 {
+        let draw = (held / self.draw).clamp(0.0, 1.0);
+        let speed = Vec2::new(velocity.x, velocity.z).length();
+        let fatigue = (held - self.draw - 2.5).max(0.0) * self.fatigue_rate;
+        self.spread * (1.0 + 2.5 * (1.0 - draw)) + speed * 0.003 + fatigue
+    }
 }
 
 pub fn ranged_stats(w: RangedWeapon) -> RangedStats {
@@ -237,6 +252,7 @@ pub fn ranged_stats(w: RangedWeapon) -> RangedStats {
             speed: 78.0,
             damage: 62.0,
             spread: 0.006,
+            fatigue_rate: 0.0,
             ammo: 24,
         },
         RangedWeapon::CompositeBow => RangedStats {
@@ -246,6 +262,7 @@ pub fn ranged_stats(w: RangedWeapon) -> RangedStats {
             speed: 60.0,
             damage: 52.0,
             spread: 0.012,
+            fatigue_rate: 0.004,
             ammo: 36,
         },
     }

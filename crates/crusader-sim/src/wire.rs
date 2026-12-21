@@ -22,7 +22,7 @@ use crate::soldier::{
 };
 use crate::{Battle, BattleConfig, Team};
 
-pub const WIRE_VERSION: u8 = 1;
+pub const WIRE_VERSION: u8 = 2;
 /// Battle ticks (60 Hz) per network tick.
 pub const BATTLE_TICKS_PER_NET_TICK: u32 = 3;
 /// Snapshots and inputs per second.
@@ -578,12 +578,14 @@ fn put_event(w: &mut Writer, e: &Event) {
             defender,
             pos,
             shield,
+            parry,
         } => {
             w.u8(2);
             idx(w, attacker);
             idx(w, defender);
             w.vec3(pos);
             w.u8(shield as u8);
+            w.u8(parry as u8);
         }
         Event::Clang { soldier, pos } => {
             w.u8(3);
@@ -697,6 +699,7 @@ fn get_event(r: &mut Reader, n: usize, points: usize) -> Result<Event, WireError
             defender: idx(r)?,
             pos: r.vec3()?,
             shield: r.u8()? != 0,
+            parry: r.u8()? != 0,
         },
         3 => Event::Clang {
             soldier: idx(r)?,
@@ -1126,6 +1129,28 @@ mod tests {
         assert_eq!(back.name, input.name);
         assert!(decode_input(&[9, 1, 2]).is_err());
         assert!(decode_input(&encode_input(&input)[..10]).is_err());
+    }
+
+    #[test]
+    fn parry_feedback_survives_the_network() {
+        let mut b = Battle::new(BattleConfig::default());
+        let parry = Event::Blocked {
+            attacker: 1,
+            defender: 0,
+            pos: Vec3::ZERO,
+            shield: false,
+            parry: true,
+        };
+        let bytes = encode_snapshot(&b, 1, &[], &[parry]);
+        let applied = apply_snapshot(&mut b, &bytes, None).unwrap();
+        assert!(matches!(
+            applied.events.as_slice(),
+            [Event::Blocked {
+                shield: false,
+                parry: true,
+                ..
+            }]
+        ));
     }
 
     /// A client's mirror of a battle, fed only snapshots, matches the host's.

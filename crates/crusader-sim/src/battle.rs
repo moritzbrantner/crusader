@@ -113,6 +113,7 @@ pub enum Event {
         defender: usize,
         pos: Vec3,
         shield: bool,
+        parry: bool,
     },
     Clang {
         soldier: usize,
@@ -181,6 +182,7 @@ pub struct Grid {
     cell: f32,
     n: usize,
     cells: Vec<Vec<usize>>,
+    occupied: Vec<usize>,
 }
 
 impl Grid {
@@ -192,6 +194,7 @@ impl Grid {
             cell,
             n,
             cells: vec![Vec::new(); n * n],
+            occupied: Vec::new(),
         }
     }
 
@@ -204,13 +207,17 @@ impl Grid {
     }
 
     fn rebuild(&mut self, soldiers: &[Soldier]) {
-        for c in &mut self.cells {
-            c.clear();
+        for index in self.occupied.drain(..) {
+            self.cells[index].clear();
         }
         for (i, s) in soldiers.iter().enumerate() {
             if s.alive {
                 let (x, z) = self.key(s.pos);
-                self.cells[z * self.n + x].push(i);
+                let index = z * self.n + x;
+                if self.cells[index].is_empty() {
+                    self.occupied.push(index);
+                }
+                self.cells[index].push(i);
             }
         }
     }
@@ -238,6 +245,8 @@ pub struct Battle {
     pub nav: Nav,
     pub soldiers: Vec<Soldier>,
     pub brains: Vec<Brain>,
+    /// Living attackers per target, valid during this tick’s decision pass.
+    pub(crate) attackers: Vec<usize>,
     pub points: Vec<CapturePoint>,
     pub tickets: [i32; 2],
     /// The tickets each side began with.
@@ -265,7 +274,7 @@ pub struct Battle {
     pub grid: Grid,
     /// Next reinforcement wave per team.
     pub next_wave: [f32; 2],
-    bleed_t: f32,
+    objective_t: f32,
     /// The blade's world pose at the end of the previous tick, per soldier.
     prev_blade: Vec<Option<(Vec3, Vec3)>>,
     moves: Vec<(u32, Vec3, bool)>,
@@ -293,6 +302,17 @@ fn team_sign(t: Team) -> f32 {
     match t {
         Team::Crusaders => 1.0,
         Team::Saracens => -1.0,
+    }
+}
+
+impl CapturePoint {
+    pub fn contains(&self, pos: Vec3) -> bool {
+        let d = pos - self.pos;
+        d.y.abs() < 5.0 && d.x * d.x + d.z * d.z < POINT_RADIUS * POINT_RADIUS
+    }
+
+    pub fn secure_for(&self, team: Team) -> bool {
+        self.owner == Some(team) && self.counts[1 - team_index(team)] == 0
     }
 }
 
@@ -399,6 +419,7 @@ impl Battle {
             nav,
             soldiers,
             brains,
+            attackers: vec![0; n],
             points,
             projectiles: Vec::new(),
             stuck: Vec::new(),
@@ -415,7 +436,7 @@ impl Battle {
             human_controls: vec![Controls::default(); n],
             winner: None,
             next_wave: [12.0, 12.0],
-            bleed_t: 0.0,
+            objective_t: 0.0,
             prev_blade: vec![None; n],
             moves: Vec::new(),
             outcomes: Vec::new(),
@@ -453,7 +474,7 @@ impl Battle {
             "Camp",
         )];
         for (k, p) in self.points.iter().enumerate() {
-            if p.owner == Some(team) && p.counts[1 - ti] == 0 {
+            if p.secure_for(team) {
                 out.push((k, p.pos, p.name));
             }
         }
@@ -565,6 +586,15 @@ impl Battle {
         self.time += dt;
         self.grid.rebuild(&self.soldiers);
 
+        // Preserve sequential targeting: later soldiers see earlier decisions this tick.
+        self.attackers.fill(0);
+        for (s, brain) in self.soldiers.iter().zip(&self.brains) {
+            if s.alive
+                && let Some(j) = brain.target
+            {
+                self.attackers[j] += 1;
+            }
+        }
         // Brains and the player decide.
         for i in 0..self.soldiers.len() {
             if !self.soldiers[i].alive {
@@ -589,7 +619,14 @@ impl Battle {
             } else if i == self.player && !self.autopilot {
                 self.player_controls
             } else {
-                ai::think(self, i)
+                if let Some(j) = self.brains[i].target {
+                    self.attackers[j] -= 1;
+                }
+                let controls = ai::think(self, i);
+                if let Some(j) = self.brains[i].target {
+                    self.attackers[j] += 1;
+                }
+                controls
             };
             self.soldiers[i].controls = controls;
         }
@@ -869,6 +906,9 @@ impl Battle {
                     action = Action::Idle;
                 }
             }
+            Action::Aim { .. } | Action::Reload { .. } if c.switch_weapon => {
+                action = Action::Switch { t: 0.0 };
+            }
             Action::Aim { t } => {
                 *t += dt;
                 let r = ranged_stats(info.ranged.unwrap_or(RangedWeapon::CompositeBow));
@@ -943,13 +983,7 @@ impl Battle {
             return;
         }
         let bolt = s.info().ranged == Some(RangedWeapon::Crossbow);
-        let moving = Vec2::new(s.vel.x, s.vel.z).length();
-        let tired = if bolt {
-            0.0
-        } else {
-            ((held - r.draw - 2.5) * 0.004).max(0.0)
-        };
-        let spread = r.spread * (1.0 + 2.5 * (1.0 - draw)) + moving * 0.003 + tired;
+        let spread = r.aim_spread(held, s.vel);
         let dir = s.look_dir();
         let right = s.right();
         let up = right.cross(dir).normalize_or_zero();
@@ -1113,14 +1147,16 @@ impl Battle {
         }
         // Blocked?
         if let Some(shield) = self.blocks(j, attacker_pos, Some(dir)) {
+            let parry = matches!(self.soldiers[j].action, Action::Block { dir: guard, t }
+                if guard == dir.mirrored() && t <= PARRY_WINDOW);
             self.soldiers[i].action = Action::Recover {
                 t: 0.0,
-                dur: 0.6,
+                dur: if parry { 0.95 } else { 0.6 },
                 dir,
                 bounced: true,
             };
             let v = &mut self.soldiers[j];
-            if !shield {
+            if !shield && !parry {
                 v.action = Action::Stagger { t: 0.0, dur: 0.12 };
             }
             let push = (v.pos - attacker_pos).normalize_or_zero();
@@ -1130,8 +1166,9 @@ impl Battle {
                 defender: j,
                 pos: point,
                 shield,
+                parry,
             });
-            if shield {
+            if shield && !parry {
                 // Axes, maces and great swords hew shields apart.
                 let heavy = matches!(
                     self.soldiers[i].info().melee,
@@ -1189,7 +1226,7 @@ impl Battle {
         let Action::Block { dir: bdir, t } = v.action else {
             return None;
         };
-        if t < 0.05 {
+        if t < GUARD_START {
             return None;
         }
         let to = (from - v.pos).normalize_or_zero();
@@ -1427,6 +1464,7 @@ impl Battle {
                 defender: j,
                 pos: point,
                 shield: true,
+                parry: false,
             });
             return;
         }
@@ -1567,6 +1605,7 @@ impl Battle {
                         defender: j,
                         pos: at,
                         shield: true,
+                        parry: false,
                     });
                     self.wear_shield(j, if m.bolt { 28.0 } else { 14.0 }, at);
                 } else {
@@ -1663,8 +1702,7 @@ impl Battle {
                 continue;
             }
             for p in &mut self.points {
-                let d = Vec2::new(s.pos.x - p.pos.x, s.pos.z - p.pos.z).length();
-                if d < POINT_RADIUS && (s.pos.y - p.pos.y).abs() < 5.0 {
+                if p.contains(s.pos) {
                     p.counts[team_index(s.team)] += 1;
                 }
             }
@@ -1697,9 +1735,22 @@ impl Battle {
             }
         }
         // Holding most banners bleeds the enemy's reinforcements.
-        self.bleed_t += dt;
-        if self.bleed_t >= 4.0 {
-            self.bleed_t = 0.0;
+        self.objective_t += dt;
+        if self.objective_t >= 4.0 {
+            self.objective_t -= 4.0;
+            // Each supply pulse gives at most one round, even in overlapping zones.
+            for soldier in &mut self.soldiers {
+                if soldier.alive
+                    && let Some(weapon) = soldier.info().ranged
+                    && soldier.ammo < ranged_stats(weapon).ammo
+                    && self
+                        .points
+                        .iter()
+                        .any(|p| p.secure_for(soldier.team) && p.contains(soldier.pos))
+                {
+                    soldier.ammo += 1;
+                }
+            }
             let held = [
                 self.points
                     .iter()

@@ -168,7 +168,7 @@ fn choose_objective(b: &mut Battle, i: usize) -> usize {
 }
 
 /// Soldier `i`'s controls for this tick.
-pub fn think(b: &mut Battle, i: usize) -> Controls {
+pub(crate) fn think(b: &mut Battle, i: usize) -> Controls {
     let mut brain = b.brains[i].clone();
     let controls = think_with(b, i, &mut brain);
     b.brains[i] = brain;
@@ -176,7 +176,7 @@ pub fn think(b: &mut Battle, i: usize) -> Controls {
 }
 
 fn think_with(b: &mut Battle, i: usize, brain: &mut Brain) -> Controls {
-    let me = b.soldiers[i].clone();
+    let me = &b.soldiers[i];
     let info = me.info();
     let stats = me.melee();
     let mut c = Controls {
@@ -206,6 +206,7 @@ fn think_with(b: &mut Battle, i: usize, brain: &mut Brain) -> Controls {
         }
     }
 
+    let me = &b.soldiers[i];
     // Targets.
     brain.retarget_t -= DT;
     let ranged = info.ranged.is_some() && me.ammo + me.loaded as u32 > 0;
@@ -224,27 +225,27 @@ fn think_with(b: &mut Battle, i: usize, brain: &mut Brain) -> Controls {
     }
     if brain.retarget_t <= 0.0 {
         brain.retarget_t = b.rng.range(0.4, 0.9);
-        let mut engaged = std::collections::HashMap::<usize, u32>::new();
         let mut best: Option<(usize, f32)> = None;
         let eye = me.eye();
-        let mut candidates = Vec::new();
-        b.grid.near(me.pos, sight, |j| candidates.push(j));
-        for j in candidates {
+        b.grid.near(me.pos, sight, |j| {
             let o = &b.soldiers[j];
             if !o.alive || o.team == me.team {
-                continue;
+                return;
             }
             let d = (o.pos - me.pos).length();
             if d > sight {
-                continue;
+                return;
             }
-            let load = *engaged.entry(j).or_insert_with(|| {
+            let load = b.attackers[j];
+            #[cfg(test)]
+            assert_eq!(
+                load,
                 b.brains
                     .iter()
                     .enumerate()
                     .filter(|(k, br)| *k != i && br.target == Some(j) && b.soldiers[*k].alive)
-                    .count() as u32
-            });
+                    .count()
+            );
             let mut score = d + load as f32 * if ranged { 2.0 } else { 3.5 };
             if o.is_player {
                 score -= 3.0;
@@ -257,7 +258,7 @@ fn think_with(b: &mut Battle, i: usize, brain: &mut Brain) -> Controls {
             {
                 best = Some((j, score));
             }
-        }
+        });
         brain.target = best.map(|(j, _)| j);
     }
 
@@ -331,13 +332,13 @@ fn think_with(b: &mut Battle, i: usize, brain: &mut Brain) -> Controls {
     let mut face_pitch = 0.0;
     let pos2 = Vec2::new(me.pos.x, me.pos.z);
 
-    let target = brain.target.map(|t| (t, b.soldiers[t].clone()));
+    let target = brain.target.map(|t| (t, &b.soldiers[t]));
     let mut fighting = false;
     if let (Some((_, t)), Some(m)) = (&target, me.mount) {
         fighting = ride(
-            b,
+            &mut b.rng,
             brain,
-            &me,
+            me,
             t,
             m,
             &mut c,
@@ -652,7 +653,7 @@ pub fn ballistic(speed: f32, dx: f32, dy: f32, g: f32) -> Option<f32> {
 /// returns whether it is fighting (else it rides for its objective).
 #[allow(clippy::too_many_arguments)]
 fn ride(
-    b: &mut Battle,
+    rng: &mut Rng,
     brain: &mut Brain,
     me: &Soldier,
     t: &Soldier,
@@ -686,15 +687,15 @@ fn ride(
         c.sprint = dist < 14.0;
         brain.strafe_t -= DT;
         if brain.strafe_t <= 0.0 {
-            brain.strafe_t = b.rng.range(5.0, 12.0);
-            brain.strafe = if b.rng.chance(0.5) { 1.0 } else { -1.0 };
+            brain.strafe_t = rng.range(5.0, 12.0);
+            brain.strafe = if rng.chance(0.5) { 1.0 } else { -1.0 };
         }
         if me.wield == Wield::Ranged && dist < 75.0 {
             let r = ranged_stats(info.ranged.unwrap_or(RangedWeapon::CompositeBow));
             if brain.aim.is_none() {
                 let err = (1.0 - skill) * 0.04 + dist * 0.00015 + 0.01;
-                brain.aim = Some((b.rng.normal() * err, b.rng.normal() * err * 0.7));
-                brain.aim_hold = r.draw + b.rng.range(0.05, 0.4);
+                brain.aim = Some((rng.normal() * err, rng.normal() * err * 0.7));
+                brain.aim_hold = r.draw + rng.range(0.05, 0.4);
             }
             let (ey, ep) = brain.aim.unwrap_or((0.0, 0.0));
             let eye = me.eye();
@@ -727,7 +728,7 @@ fn ride(
     brain.pass_t -= DT;
     let ahead = heading.dot(dir2);
     if dist < 3.0 && brain.pass_t <= 0.0 {
-        brain.pass_t = b.rng.range(1.6, 2.6);
+        brain.pass_t = rng.range(1.6, 2.6);
     }
     if brain.pass_t > 0.0 {
         *want = heading;
@@ -761,7 +762,7 @@ fn ride(
             Action::Ready { t: held, .. } => {
                 c.attack = !(dist < stats.reach + 1.0 && held >= stats.windup) && held < 2.5;
                 if !c.attack {
-                    brain.attack_cool = b.rng.range(0.6, 1.4);
+                    brain.attack_cool = rng.range(0.6, 1.4);
                 }
             }
             _ => {}

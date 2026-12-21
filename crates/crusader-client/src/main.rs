@@ -690,6 +690,7 @@ fn bench(
     }
     let (mut build, mut render) = (0.0f64, 0.0f64);
     let mut instances = 0;
+    let mut last = None;
     for _ in 0..args.bench {
         let t = std::time::Instant::now();
         let frame = game.frame(world, &input, dt, size);
@@ -701,6 +702,7 @@ fn bench(
         build += (t1 - t).as_secs_f64();
         render += (t2 - t1).as_secs_f64();
         instances = frame.instances.len();
+        last = Some(frame);
     }
     let n = args.bench as f64;
     eprintln!(
@@ -710,6 +712,32 @@ fn bench(
         build * 1000.0 / n,
         render * 1000.0 / n
     );
+    // Separate actual GPU work on the final scene from synchronous image readback.
+    if let Some(frame) = last {
+        viewport.set_cloud_shadows(frame.clouds);
+        match gpu.gpu_frame_times(
+            viewport,
+            world,
+            &frame.scene,
+            &frame.instances,
+            args.bench,
+            Some(dt),
+        ) {
+            Ok(mut times) => {
+                times.total.sort_unstable_by(f64::total_cmp);
+                let percentile = |p: usize| times.total[(times.total.len() * p).div_ceil(100) - 1];
+                eprintln!(
+                    "GPU passes (fixed view, particles on): median {:.2} ms, p95 {:.2} ms",
+                    percentile(50),
+                    percentile(95)
+                );
+            }
+            Err(render_engine::headless::Error::NoTimestamps) => {
+                eprintln!("GPU timestamps unavailable")
+            }
+            Err(e) => panic!("GPU timing failed: {e:?}"),
+        }
+    }
 }
 
 /// Stands one soldier of every class in a row before a still camera, frozen in `pose`
@@ -841,7 +869,17 @@ fn scripted(
                 });
             if let Some(t) = target {
                 let to = t.pos - me.pos;
-                let want = (-to.x).atan2(-to.z);
+                // Follow the field's routes out of camp until a foe is within sight.
+                let dist = to.length();
+                let close = dist < 35.0 && b.physics.line_of_sight(me.eye(), t.eye());
+                let field = b.base_fields[crusader_sim::battle::team_index(t.team)];
+                let direction = if close {
+                    None
+                } else {
+                    b.nav.direction(field, Vec2::new(me.pos.x, me.pos.z))
+                }
+                .unwrap_or(Vec2::new(to.x, to.z));
+                let want = (-direction.x).atan2(-direction.y);
                 let mut d = want - s.yaw;
                 while d > std::f32::consts::PI {
                     d -= std::f32::consts::TAU;
@@ -851,11 +889,13 @@ fn scripted(
                 }
                 // Mouse motion turns the view: yaw -= dx * sensitivity.
                 input.mouse_delta.x = (-d / game.options.sensitivity).clamp(-60.0, 60.0);
-                let dist = to.length();
-                if dist > 1.6 {
+                if !close || dist > 7.0 {
+                    input.down.insert(KeyCode::ShiftLeft);
+                }
+                if !close || dist > 1.6 {
                     input.down.insert(KeyCode::KeyW);
                 }
-                if dist < 3.0 {
+                if close && dist < 3.0 {
                     // A blow every 0.9 s: flick right, hold, release.
                     phase = (phase + 1) % 27;
                     if phase < 2 {

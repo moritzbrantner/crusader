@@ -257,6 +257,7 @@ impl Rig {
 #[derive(Clone)]
 pub struct Part {
     pub mesh: MeshId,
+    pub far_mesh: MeshId,
     pub material: MaterialId,
     /// The outfit's `faction` (or `habit`, `gambeson`) cloth: tinted by side and look.
     pub tintable: bool,
@@ -266,14 +267,62 @@ pub struct Part {
     pub surface: String,
 }
 
+/// Simplify in bind space once, preserving the original skin and surface attributes.
+/// Tiny parts and meshes that cannot be simplified enough reuse their full-detail handle.
+fn distant_mesh(data: &MeshData) -> Option<MeshData> {
+    if data.indices.len() < 1200 {
+        return None;
+    }
+    let positions: Vec<_> = data.positions.iter().map(|p| p.to_array()).collect();
+    let mut indices = meshopt::simplify_decoder(
+        &data.indices,
+        &positions,
+        data.indices.len() / 12 * 3,
+        0.015,
+        meshopt::SimplifyOptions::RegularizeLight,
+        None,
+    );
+    if indices.is_empty() || indices.len() * 4 > data.indices.len() * 3 {
+        return None;
+    }
+    // Gather only referenced vertices, using the same ordering for every stream.
+    let mut remap = vec![u32::MAX; positions.len()];
+    let mut used = Vec::new();
+    for index in &mut indices {
+        let old = *index as usize;
+        if remap[old] == u32::MAX {
+            remap[old] = used.len() as u32;
+            used.push(old);
+        }
+        *index = remap[old];
+    }
+    fn gather<T: Copy>(stream: &[T], used: &[usize]) -> Vec<T> {
+        if stream.is_empty() {
+            return Vec::new();
+        }
+        used.iter().map(|&i| stream[i]).collect()
+    }
+    Some(MeshData {
+        positions: gather(&data.positions, &used),
+        normals: gather(&data.normals, &used),
+        uvs: gather(&data.uvs, &used),
+        colors: gather(&data.colors, &used),
+        tangents: gather(&data.tangents, &used),
+        joints: gather(&data.joints, &used),
+        weights: gather(&data.weights, &used),
+        indices,
+        ..MeshData::default()
+    })
+}
+
 pub struct Textures {
-    cache: HashMap<PathBuf, render_engine::world::TextureId>,
+    cache: [HashMap<PathBuf, render_engine::world::TextureId>; 2],
 }
 
 impl Textures {
     pub fn new() -> Self {
         Self {
-            cache: HashMap::new(),
+            cache: Default::default(),
         }
     }
 
@@ -283,7 +332,8 @@ impl Textures {
         path: &Path,
         srgb: bool,
     ) -> Option<render_engine::world::TextureId> {
-        if let Some(t) = self.cache.get(path) {
+        let cache = &mut self.cache[usize::from(srgb)];
+        if let Some(t) = cache.get(path) {
             return Some(*t);
         }
         let bytes = std::fs::read(path).ok()?;
@@ -295,7 +345,7 @@ impl Textures {
         )
         .ok()?;
         let id = world.add_texture(&data);
-        self.cache.insert(path.to_path_buf(), id);
+        cache.insert(path.to_path_buf(), id);
         Some(id)
     }
 }
@@ -311,13 +361,16 @@ fn material(
     d: &Doc,
     textures: &mut Textures,
     index: Option<usize>,
-    cache: &mut HashMap<usize, (MaterialId, bool)>,
+    mesh: &mut MeshData,
+    cache: &mut HashMap<(Option<usize>, bool), (MaterialId, bool)>,
 ) -> (MaterialId, bool) {
-    let key = index.unwrap_or(usize::MAX);
+    let m = index.map(|i| &d.json["materials"][i]);
+    let normal = m.and_then(|m| m["normalTexture"]["index"].as_u64());
+    let tangents = normal.is_some() && mesh.generate_tangents().is_ok();
+    let key = (index, tangents);
     if let Some(m) = cache.get(&key) {
         return *m;
     }
-    let m = index.map(|i| &d.json["materials"][i]);
     let name = m.and_then(|m| m["name"].as_str()).unwrap_or("");
     let pbr = m.map(|m| &m["pbrMetallicRoughness"]);
     let factor = pbr
@@ -337,10 +390,24 @@ fn material(
     let metal = pbr
         .and_then(|p| p["metallicFactor"].as_f64())
         .unwrap_or(0.0) as f32;
-    let tex = pbr
-        .and_then(|p| p["baseColorTexture"]["index"].as_u64())
-        .and_then(|t| image_path(d, t as usize))
-        .and_then(|p| textures.get(world, &p, true));
+    let mut texture = |index: Option<u64>, srgb| {
+        index
+            .and_then(|t| image_path(d, t as usize))
+            .and_then(|path| textures.get(world, &path, srgb))
+    };
+    let tex = texture(
+        pbr.and_then(|p| p["baseColorTexture"]["index"].as_u64()),
+        true,
+    );
+    let metallic_roughness_texture = texture(
+        pbr.and_then(|p| p["metallicRoughnessTexture"]["index"].as_u64()),
+        false,
+    );
+    let normal_map_texture = if tangents {
+        texture(normal, false)
+    } else {
+        None
+    };
     let blend = m.and_then(|m| m["alphaMode"].as_str());
     let cutoff = m.and_then(|m| m["alphaCutoff"].as_f64()).unwrap_or(0.5) as f32;
     let tintable = matches!(
@@ -355,7 +422,15 @@ fn material(
         },
         base_color_texture: tex,
         perceptual_roughness: rough.max(0.35),
-        metallic: metal,
+        metallic: if metallic_roughness_texture.is_some()
+            && pbr.is_some_and(|p| p["metallicFactor"].is_null())
+        {
+            1.0
+        } else {
+            metal
+        },
+        metallic_roughness_texture,
+        normal_map_texture,
         alpha_mode: match blend {
             Some("MASK") => AlphaMode::Mask(cutoff),
             Some("BLEND") => AlphaMode::Mask(0.5),
@@ -449,7 +524,7 @@ pub fn load_outfit(
             if jts.len() != positions.len() || wts.len() != positions.len() {
                 continue;
             }
-            let data = MeshData {
+            let mut data = MeshData {
                 positions,
                 normals,
                 uvs,
@@ -459,10 +534,19 @@ pub fn load_outfit(
                 indices,
                 ..MeshData::default()
             };
-            let (mat, tintable) =
-                material(world, &d, textures, prim.material().index(), &mut materials);
+            let (mat, tintable) = material(
+                world,
+                &d,
+                textures,
+                prim.material().index(),
+                &mut data,
+                &mut materials,
+            );
+            let mesh = world.add_mesh(&data);
+            let far_mesh = distant_mesh(&data).map_or(mesh, |lod| world.add_mesh(&lod));
             parts.push(Part {
-                mesh: world.add_mesh(&data),
+                mesh,
+                far_mesh,
                 material: mat,
                 tintable,
                 name: node.name().unwrap_or("").to_string(),
@@ -525,7 +609,7 @@ pub fn load_rigid(
                 .read_indices()
                 .map(|i| i.into_u32().collect())
                 .unwrap_or_else(|| (0..positions.len() as u32).collect());
-            let data = MeshData {
+            let mut data = MeshData {
                 positions,
                 normals,
                 uvs,
@@ -533,10 +617,19 @@ pub fn load_rigid(
                 indices,
                 ..MeshData::default()
             };
-            let (mat, tintable) =
-                material(world, &d, textures, prim.material().index(), &mut materials);
+            let (mat, tintable) = material(
+                world,
+                &d,
+                textures,
+                prim.material().index(),
+                &mut data,
+                &mut materials,
+            );
+            let mesh = world.add_mesh(&data);
+            let far_mesh = distant_mesh(&data).map_or(mesh, |lod| world.add_mesh(&lod));
             parts.push(Part {
-                mesh: world.add_mesh(&data),
+                mesh,
+                far_mesh,
                 material: mat,
                 tintable,
                 name: node.name().unwrap_or("").to_string(),
@@ -756,4 +849,29 @@ pub fn load_grip(path: &Path) -> Mat4 {
         }
     }
     Mat4::IDENTITY
+}
+
+#[test]
+fn distant_models_keep_skinning_attached_to_the_source_vertices() {
+    use render_engine::mesh::Shape;
+    let mut data = MeshData::shape(Shape::Sphere {
+        radius: 1.0,
+        sectors: 48,
+        stacks: 24,
+    });
+    assert!(distant_mesh(&MeshData::default()).is_none());
+    data.joints = (0..data.positions.len())
+        .map(|i| [i as u16, 0, 0, 0])
+        .collect();
+    data.weights = vec![Vec4::X; data.positions.len()];
+    let far = distant_mesh(&data).unwrap();
+    assert!(far.indices.len() < data.indices.len() / 2);
+    assert!(far.positions.len() < data.positions.len());
+    for i in far.indices {
+        let k = i as usize;
+        let old = far.joints[k][0] as usize;
+        assert_eq!(far.positions[k], data.positions[old]);
+        assert_eq!(far.weights[k], data.weights[old]);
+        assert_eq!(far.normals[k], data.normals[old]);
+    }
 }

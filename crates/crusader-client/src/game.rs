@@ -64,7 +64,8 @@ pub struct Assets {
     pub figures: figures::Meshes,
     pub fonts: Fonts,
     pub fx: Effects,
-    pub flag: MeshId,
+    pub flags: [crate::props::Flag; 3],
+    pub vignette: render_engine::world::TextureId,
     pub pole: MeshId,
     pub pool: MeshId,
     pub troops: Option<crate::troops::Troops>,
@@ -79,7 +80,7 @@ impl Assets {
         let figures = figures::Meshes::new(world);
         let fonts = Fonts::new(world);
         let fx = Effects::new(world, lib.puff);
-        let flag = world.add_mesh(&crate::props::flag_mesh(0.0, 0.0));
+        let flags = std::array::from_fn(|i| crate::props::Flag::new(world, i as f32 * 2.1));
         let pole = world.add_mesh(&crate::mesh::limb(0.05, 0.04, 6.5, 6, Vec4::ONE).build());
         let pool = world.add_mesh(&blood_pool());
         let troops = crate::troops::Troops::load(world);
@@ -91,7 +92,8 @@ impl Assets {
             figures,
             fonts,
             fx,
-            flag,
+            flags,
+            vignette: crate::hud::vignette(world),
             pole,
             pool,
             troops,
@@ -122,6 +124,26 @@ pub struct Message {
     pub t: f32,
 }
 
+/// Local frames can be shorter than a simulation tick.
+#[derive(Default)]
+struct Presses {
+    kick: bool,
+    switch: bool,
+}
+
+impl Presses {
+    fn record(&mut self, input: Controls) {
+        self.kick |= input.kick;
+        self.switch |= input.switch_weapon;
+    }
+
+    fn consume(&mut self, mut held: Controls) -> Controls {
+        held.kick = std::mem::take(&mut self.kick);
+        held.switch_weapon = std::mem::take(&mut self.switch);
+        held
+    }
+}
+
 /// One battle being played.
 pub struct Session {
     pub battle: Battle,
@@ -137,6 +159,9 @@ pub struct Session {
     pub hit_marker: f32,
     pub hit_kill: bool,
     pub hurt_flash: f32,
+    pub hit_from: Vec3,
+    pub guard_feedback: Option<(&'static str, f32)>,
+    pending: Presses,
     pub paused: bool,
     pub show_scores: bool,
     pub spawn_choice: usize,
@@ -916,9 +941,12 @@ fn battle_frame(
             || input.scroll.abs() > 0.0;
     }
     // Keep a soldier's input across the ticks of this frame, but presses only once.
-    let ticks_before = (s.acc + dt.min(0.1)) / TICK;
+    if s.remote.is_none() && alive && !s.paused && !s.autopilot {
+        s.pending.record(c);
+    } else {
+        s.pending = Presses::default();
+    }
     s.acc += dt.min(0.1);
-    let mut first = true;
     let mut steps = 0;
     if let Some(r) = &mut s.remote {
         // Over the network: the host ticks the battle; this frame's controls go to it.
@@ -938,13 +966,7 @@ fn battle_frame(
     }
     while s.remote.is_none() && s.acc >= TICK && !s.paused {
         s.acc -= TICK;
-        let mut ci = c;
-        if !first {
-            ci.kick = false;
-            ci.switch_weapon = false;
-        }
-        first = false;
-        s.battle.player_controls = ci;
+        s.battle.player_controls = s.pending.consume(c);
         s.battle.tick();
         steps += 1;
         handle_events(s, assets, world);
@@ -959,7 +981,12 @@ fn battle_frame(
             break;
         }
     }
-    let _ = ticks_before;
+    if let Some((_, remaining)) = &mut s.guard_feedback {
+        *remaining -= dt;
+        if *remaining <= 0.0 {
+            s.guard_feedback = None;
+        }
+    }
     if s.paused {
         s.acc = 0.0;
     }
@@ -1007,7 +1034,9 @@ fn battle_frame(
                         Action::Ready { t, .. } => (t / o.melee().windup).min(1.0) * 0.6,
                         _ => 1.0,
                     };
-                    s.incoming = Some((dir, k));
+                    if s.incoming.is_none_or(|(_, strength)| k > strength) {
+                        s.incoming = Some((dir, k));
+                    }
                 }
             }
         }
@@ -1038,6 +1067,7 @@ fn handle_events(s: &mut Session, assets: &mut Assets, world: &mut World) {
                     s.hit_kill = !s.battle.soldiers[victim].alive;
                 }
                 if victim == player {
+                    s.hit_from = s.battle.soldiers[attacker].pos - s.battle.player().pos;
                     s.hurt_flash = (s.hurt_flash + damage / 60.0).min(1.0);
                 }
                 s.cues.push(if ranged {
@@ -1046,7 +1076,18 @@ fn handle_events(s: &mut Session, assets: &mut Assets, world: &mut World) {
                     Cue::Flesh(pos, damage)
                 });
             }
-            Event::Blocked { pos, shield, .. } => {
+            Event::Blocked {
+                pos,
+                shield,
+                attacker,
+                defender,
+                parry,
+            } => {
+                if defender == player && parry {
+                    s.guard_feedback = Some(("Parry · Counter now", 0.85));
+                } else if attacker == player {
+                    s.guard_feedback = Some((if parry { "Parried" } else { "Blocked" }, 0.55));
+                }
                 Effects::burst(world, assets.fx.sparks, if shield { 6 } else { 16 }, pos);
                 s.cues.push(if shield {
                     Cue::ShieldBlock(pos)
@@ -1276,6 +1317,17 @@ fn build_frame(
     let mut instances = Vec::with_capacity(4096);
     let view_dir = (target - eye).normalize_or(Vec3::NEG_Z);
     let frame_dt = s.frame_dt;
+    // Keep full detail when a standing soldier spans more than 40 screen pixels.
+    let fov_y = (if s.mode == CameraMode::FirstPerson {
+        s.options.fov
+    } else {
+        s.options.fov - 7.0
+    })
+    .to_radians()
+        + b.player()
+            .mount
+            .map_or(0.0, |m| (m.speed - 5.0).max(0.0) * 0.012);
+    let detail_distance = (1.85 * size.y / (80.0 * (fov_y * 0.5).tan())).max(24.0);
     if let Some(troops) = assets.troops.as_mut() {
         // The humanoid soldiers.
         troops.begin_frame();
@@ -1296,6 +1348,7 @@ fn build_frame(
                 (p.yaw, sol.pitch)
             };
             let draw = crate::troops::DrawSoldier {
+                distant: dist > detail_distance,
                 pos: p.pos,
                 yaw,
                 pitch,
@@ -1327,6 +1380,7 @@ fn build_frame(
                 continue;
             }
             let draw = crate::troops::DrawSoldier {
+                distant: dist > detail_distance,
                 pos: c.pos,
                 yaw: c.yaw,
                 pitch: 0.0,
@@ -1354,6 +1408,7 @@ fn build_frame(
                     c.yaw,
                     c.team,
                     b.time - c.died_at,
+                    draw.distant,
                 );
             } else {
                 troops.draw(
@@ -1478,18 +1533,20 @@ fn build_frame(
         }
     }
     // Banners of the capture points, painted for who holds them.
-    let flag = crate::props::flag_mesh(now, 0.0);
-    world.set_mesh_positions_normals(assets.flag, &flag.positions, &flag.normals);
-    for p in &b.points {
+    // Three cloth phases shared across the field. The breeze veers without spinning the poles.
+    for flag in &mut assets.flags {
+        flag.update(world, now);
+    }
+    for (i, p) in b.points.iter().enumerate() {
         let base = Mat4::from_translation(p.pos);
         instances.push(inst(assets.pole, m.shaft, base, Vec3::ONE, true));
         // The flag hangs lower while it is being taken.
         let height = 5.0 + p.progress.abs() * 1.2;
         let fm = Mat4::from_translation(p.pos + Vec3::new(0.05, height, 0.0))
-            * Mat4::from_rotation_y(now * 0.05);
+            * Mat4::from_rotation_y(0.45 + 0.16 * (now * 0.55 + p.pos.x * 0.018).sin());
         // Painted cloth: the cross, the Sultan's green and gold, or plain linen while neutral.
         instances.push(inst(
-            assets.flag,
+            assets.flags[i % assets.flags.len()].mesh,
             m.arms.flag_of(p.owner),
             fm,
             Vec3::ONE,
@@ -1603,17 +1660,7 @@ fn build_frame(
         camera: Camera {
             eye,
             target,
-            fov_y: (if s.mode == CameraMode::FirstPerson {
-                s.options.fov
-            } else {
-                s.options.fov - 7.0
-            })
-            .to_radians()
-                + s.battle
-                    .player()
-                    .mount
-                    .map(|m| (m.speed - 5.0).max(0.0) * 0.012)
-                    .unwrap_or(0.0),
+            fov_y,
             near: 0.05,
             ev100: lighting.ev100
                 + std::env::var("CRUSADER_EV")
@@ -1630,7 +1677,8 @@ fn build_frame(
         clear_color: fog_color.truncate(),
         sun: (!night).then_some(Sun {
             direction: -sun_dir,
-            color: Vec3::ONE,
+            color: Vec3::new(1.0, 0.72, 0.48)
+                .lerp(Vec3::ONE, (lighting.sun_elevation / 35.0).clamp(0.0, 1.0)),
             illuminance: RAW_SUNLIGHT,
             shadows: Some(SunShadows {
                 max_distance: s.options.quality.shadow_distance(),
@@ -1666,7 +1714,7 @@ fn build_frame(
         time: now,
     };
     if !s.hide_hud {
-        crate::hud::draw(s, assets, world, ui, size, eye, target);
+        crate::hud::draw(s, assets, world, ui, size, &scene.camera);
     }
     let clouds = match s.battle.spec.biome {
         crusader_sim::maps::Biome::Green => Some(0.5),
@@ -1724,6 +1772,9 @@ fn make_session(
         hit_marker: 0.0,
         hit_kill: false,
         hurt_flash: 0.0,
+        hit_from: Vec3::ZERO,
+        guard_feedback: None,
+        pending: Presses::default(),
         paused: false,
         show_scores: false,
         spawn_choice: 0,
@@ -1836,4 +1887,25 @@ pub fn request_spawn(s: &mut Session, class: Class, choice: usize) {
         s.pitch = 0.0;
         s.cues.push(Cue::Click);
     }
+}
+
+#[test]
+fn short_frames_keep_presses_until_one_tick_consumes_them() {
+    let mut pending = Presses::default();
+    pending.record(Controls {
+        kick: true,
+        ..Controls::default()
+    });
+    pending.record(Controls {
+        switch_weapon: true,
+        ..Controls::default()
+    });
+    let held = Controls {
+        sprint: true,
+        ..Controls::default()
+    };
+    let first = pending.consume(held);
+    assert!(first.kick && first.switch_weapon && first.sprint);
+    let next = pending.consume(held);
+    assert!(!next.kick && !next.switch_weapon && next.sprint);
 }

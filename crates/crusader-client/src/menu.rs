@@ -61,7 +61,7 @@ pub struct Context {
     pub error: Option<String>,
 }
 
-pub const VERSION: &str = concat!("Alpha ", env!("CARGO_PKG_VERSION"));
+pub const VERSION: &str = concat!("Crusader ", env!("CARGO_PKG_VERSION"));
 
 fn side_name(team: Team) -> &'static str {
     match team {

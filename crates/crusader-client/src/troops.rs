@@ -97,7 +97,6 @@ pub struct Troops {
     spine3: usize,
     hand_r: usize,
     scratch: Vec<Trs>,
-    layer: Vec<Trs>,
     globals: Vec<Mat4>,
     palette: Vec<Mat4>,
     bind_globals: Vec<Mat4>,
@@ -124,10 +123,30 @@ pub fn assets_dir() -> PathBuf {
         })
 }
 
+/// Rolled edges and overlapping wraps are baked into the gear, without extra draw calls.
+fn band(mesh: &mut Builder, radius: f32, y: f32, half_height: f32, tilt: f32, color: Vec4) {
+    let edge = lathe(
+        &[
+            (radius - 0.012, -half_height),
+            (radius, -half_height * 0.68),
+            (radius + 0.003, 0.0),
+            (radius, half_height * 0.68),
+            (radius - 0.012, half_height),
+        ],
+        24,
+        color,
+        false,
+    );
+    mesh.append(
+        &edge,
+        Mat4::from_translation(Vec3::Y * y) * Mat4::from_rotation_z(tilt),
+    );
+}
+
 fn headgear(world: &mut World) -> Headgear {
     let white = Vec4::ONE;
     let add = |world: &mut World, b: Builder| world.add_mesh(&b.build());
-    let great = lathe(
+    let mut great = lathe(
         &[
             (0.0, -0.17),
             (0.125, -0.17),
@@ -140,15 +159,31 @@ fn headgear(world: &mut World) -> Headgear {
         white,
         false,
     );
+    let bronze = Vec4::new(0.94, 0.59, 0.23, 1.0);
+    band(&mut great, 0.131, 0.076, 0.009, 0.0, bronze);
+    band(&mut great, 0.13, -0.151, 0.008, 0.0, bronze);
+    great.append(
+        &cuboid(Vec3::new(0.009, 0.111, 0.005), bronze, 1.0),
+        Mat4::from_translation(Vec3::new(0.0, -0.036, -0.13)),
+    );
+    // Two recessed-looking eye slits and rows of breaths follow the curvature of the face.
     let mut slit = Builder::new();
-    slit.append(
-        &cuboid(Vec3::new(0.1, 0.008, 0.01), white, 1.0),
-        Mat4::from_translation(Vec3::new(0.0, 0.02, -0.128)),
-    );
-    slit.append(
-        &cuboid(Vec3::new(0.008, 0.06, 0.01), white, 1.0),
-        Mat4::from_translation(Vec3::new(0.0, -0.03, -0.129)),
-    );
+    for side in [-1.0, 1.0] {
+        let visor = cuboid(Vec3::new(0.037, 0.008, 0.003), white, 1.0);
+        let around = |angle: f32, y: f32| {
+            Mat4::from_rotation_y(side * angle) * Mat4::from_translation(Vec3::new(0.0, y, -0.13))
+        };
+        slit.append(&visor, around(0.37, 0.02));
+        let vent = cuboid(Vec3::new(0.004, 0.007, 0.002), white, 1.0);
+        for row in 0..3 {
+            for col in 0..4 {
+                slit.append(
+                    &vent,
+                    around(0.18 + 0.145 * col as f32, -0.04 - 0.026 * row as f32),
+                );
+            }
+        }
+    }
     let mut nasal = lathe(
         &[
             (0.112, -0.02),
@@ -165,7 +200,8 @@ fn headgear(world: &mut World) -> Headgear {
         &cuboid(Vec3::new(0.012, 0.06, 0.01), white, 1.0),
         Mat4::from_translation(Vec3::new(0.0, -0.06, -0.116)),
     );
-    let spike = lathe(
+    band(&mut nasal, 0.119, 0.003, 0.012, 0.0, bronze);
+    let mut spike = lathe(
         &[
             (0.112, -0.02),
             (0.115, 0.04),
@@ -177,7 +213,8 @@ fn headgear(world: &mut World) -> Headgear {
         white,
         false,
     );
-    let turban = lathe(
+    band(&mut spike, 0.047, 0.18, 0.008, 0.0, bronze);
+    let mut turban = lathe(
         &[
             (0.105, -0.0),
             (0.132, 0.02),
@@ -191,6 +228,22 @@ fn headgear(world: &mut World) -> Headgear {
         white,
         false,
     );
+    for (r, y, h, tilt, shade) in [
+        (0.139, 0.032, 0.026, 0.12, 0.74),
+        (0.146, 0.057, 0.023, -0.17, 0.98),
+        (0.138, 0.081, 0.022, 0.16, 0.84),
+        (0.125, 0.105, 0.019, -0.11, 1.0),
+        (0.097, 0.13, 0.014, -0.08, 0.86),
+    ] {
+        band(
+            &mut turban,
+            r,
+            y,
+            h,
+            tilt,
+            Vec4::new(shade, shade, shade, 1.0),
+        );
+    }
     let coif = lathe(
         &[
             (0.1, -0.16),
@@ -331,7 +384,6 @@ impl Troops {
             timing: HashMap::new(),
             gear: headgear(world),
             scratch: rig.rest.clone(),
-            layer: rig.rest.clone(),
             globals: Vec::new(),
             palette: Vec::new(),
             bind_globals,
@@ -413,7 +465,7 @@ impl Troops {
         let info = class_info(s.class);
         let stats = melee_stats(info.melee);
         let rig_len = self.rig.names.len();
-        let mut anim = self.states.remove(&key).unwrap_or(Anim {
+        let mut anim = self.states.remove(&key).unwrap_or_else(|| Anim {
             phase: 0.0,
             pose: self.rig.rest.clone(),
             horse_pose: Vec::new(),
@@ -648,11 +700,7 @@ impl Troops {
                 t.min(c.duration)
             };
             let upper = &self.rig.upper;
-            let mut layer = std::mem::take(&mut self.layer);
-            layer.clone_from(&pose);
-            c.sample(&self.rig, t, &mut layer, |j| full || upper[j]);
-            pose = layer.clone();
-            self.layer = layer;
+            c.sample(&self.rig, t, &mut pose, |j| full || upper[j]);
         }
 
         // Smooth toward the target pose: clip switches blend over a few frames.
@@ -662,7 +710,7 @@ impl Troops {
             1.0 - (-dt / 0.06).exp()
         };
         if anim.pose.len() != rig_len {
-            anim.pose = pose.clone();
+            anim.pose.clone_from(&pose);
         }
         for j in 0..rig_len {
             anim.pose[j] = anim.pose[j].lerp(&pose[j], k);
@@ -746,7 +794,7 @@ impl Troops {
         if let Some(parts) = self.outfits.get(&outfit) {
             for p in parts {
                 out.push(Instance {
-                    mesh: p.mesh,
+                    mesh: if s.distant { p.far_mesh } else { p.mesh },
                     material: p.material,
                     world_from_local: body,
                     skin: Some(skin),
@@ -873,7 +921,7 @@ impl Troops {
                 let m = m * grip.inverse();
                 for p in parts {
                     out.push(Instance {
-                        mesh: p.mesh,
+                        mesh: if s.distant { p.far_mesh } else { p.mesh },
                         material: p.material,
                         world_from_local: m,
                         skin: None,
@@ -950,7 +998,7 @@ impl Troops {
                         _ => p.material,
                     };
                     out.push(Instance {
-                        mesh: p.mesh,
+                        mesh: if s.distant { p.far_mesh } else { p.mesh },
                         material,
                         world_from_local: m,
                         skin: None,
@@ -1058,6 +1106,7 @@ impl Troops {
 
 /// What the troops renderer needs of a soldier or a corpse.
 pub struct DrawSoldier {
+    pub distant: bool,
     pub pos: Vec3,
     pub yaw: f32,
     pub pitch: f32,
@@ -1080,6 +1129,8 @@ pub struct Horse {
     parts: Vec<Part>,
     clips: HashMap<String, Clip>,
     seat: Socket,
+    scratch: Vec<Trs>,
+    globals: Vec<Mat4>,
 }
 
 impl Horse {
@@ -1120,6 +1171,8 @@ impl Horse {
                 parts,
                 clips,
                 seat: Socket { joint, offset },
+                scratch: Vec::new(),
+                globals: Vec::new(),
             })
         };
         match load() {
@@ -1150,21 +1203,22 @@ impl Troops {
         shadows: bool,
         dead: Option<f32>,
     ) -> Option<Mat4> {
-        let horse = self.horse.take()?;
+        let horse = self.horse.as_mut()?;
         let n = horse.rig.names.len();
-        let mut pose = horse.rig.rest.clone();
+        let pose = &mut horse.scratch;
+        pose.clone_from(&horse.rig.rest);
         if let Some(c) = horse.clips.get(clip) {
-            c.sample(&horse.rig, anim.phase * c.duration, &mut pose, |_| true);
+            c.sample(&horse.rig, anim.phase * c.duration, pose, |_| true);
         }
         if anim.horse_pose.len() != n || dead.is_some() {
-            anim.horse_pose = pose.clone();
+            anim.horse_pose.clone_from(pose);
         }
         let k = 1.0 - (-dt / 0.08).exp();
         for j in 0..n {
             anim.horse_pose[j] = anim.horse_pose[j].lerp(&pose[j], k);
         }
-        let mut globals = Vec::with_capacity(n);
-        horse.rig.globals(&anim.horse_pose, &mut globals);
+        let globals = &mut horse.globals;
+        horse.rig.globals(&anim.horse_pose, globals);
         self.palette.clear();
         for j in 0..n {
             self.palette.push(globals[j] * horse.rig.inv_bind[j]);
@@ -1193,7 +1247,7 @@ impl Troops {
         let tint = team_color(s.team) * 1.3 + Vec3::splat(0.1);
         for p in &horse.parts {
             out.push(Instance {
-                mesh: p.mesh,
+                mesh: if s.distant { p.far_mesh } else { p.mesh },
                 material: p.material,
                 world_from_local: body,
                 skin: Some(skin),
@@ -1213,7 +1267,6 @@ impl Troops {
         let (_, seat_rot, seat_pos) =
             (body * globals[horse.seat.joint] * horse.seat.offset).to_scale_rotation_translation();
         let seat = Mat4::from_rotation_translation(seat_rot.normalize(), seat_pos);
-        self.horse = Some(horse);
         Some(seat)
     }
 
@@ -1228,6 +1281,7 @@ impl Troops {
         heading: f32,
         team: Team,
         since: f32,
+        distant: bool,
     ) {
         let mut anim = self.states.remove(&key).unwrap_or(Anim {
             phase: 0.0,
@@ -1237,6 +1291,7 @@ impl Troops {
         });
         anim.seen = true;
         let s = DrawSoldier {
+            distant,
             pos,
             yaw: heading,
             pitch: 0.0,

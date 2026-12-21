@@ -873,24 +873,66 @@ fn sheet(cols: usize, rows: usize, shape: &dyn Fn(f32, f32) -> Vec3) -> MeshData
     b.build()
 }
 
-/// The cloth of a banner on its pole: a flag 2.2 × 1.3 m flying from the hoist (x = 0), in
-/// travelling waves that grow toward the fly, with folds bunched at the hoist and the fly
-/// sagging. Re-shaped each frame at time `t`; the vertex count and UVs never change.
-pub fn flag_mesh(t: f32, phase: f32) -> MeshData {
+const FLAG_COLS: usize = 20;
+const FLAG_ROWS: usize = 12;
+
+/// Cloth topology and scratch streams live as long as the shared banner mesh.
+pub struct Flag {
+    pub mesh: MeshId,
+    cloth: MeshData,
+    phase: f32,
+}
+
+impl Flag {
+    pub fn new(world: &mut World, phase: f32) -> Self {
+        let cloth = sheet(FLAG_COLS, FLAG_ROWS, &|u, v| {
+            flag_surface(u, v, 0.0, phase).0
+        });
+        Self {
+            mesh: world.add_mesh(&cloth),
+            cloth,
+            phase,
+        }
+    }
+
+    pub fn update(&mut self, world: &mut World, t: f32) {
+        deform(&mut self.cloth, t, self.phase);
+        world.set_mesh_positions_normals(self.mesh, &self.cloth.positions, &self.cloth.normals);
+    }
+}
+
+fn deform(cloth: &mut MeshData, t: f32, phase: f32) {
+    for (i, uv) in cloth.uvs.iter().enumerate() {
+        (cloth.positions[i], cloth.normals[i]) = flag_surface(uv.x, uv.y, t, phase);
+    }
+}
+
+/// Evaluate the cloth and its two tangents together. Neighbour differences across a
+/// whole grid cell flatten the tight folds, particularly along the top and bottom hems.
+fn flag_surface(u: f32, v: f32, t: f32, phase: f32) -> (Vec3, Vec3) {
     let (w, h) = (2.2, 1.3);
-    sheet(20, 12, &|u, v| {
-        let wave = (u * 6.0 - t * 4.0 + phase).sin() * 0.2 * u;
-        let ripple = (u * 13.0 - t * 6.7 + v * 2.5 + phase * 1.7).sin() * 0.07 * u;
-        let billow = (t * 0.9 + phase).sin() * 0.1 * u * u;
-        // Folds where the cloth gathers on its sleeve, fading out along the fly.
-        let fold = (v * 19.0 + phase).sin() * 0.06 * (1.0 - u).powi(2);
-        let sag = u * u * (0.1 + 0.04 * (t * 1.3 + phase).sin()) * (0.5 + 0.5 * v);
-        Vec3::new(
-            u * w * (1.0 - 0.05 * u),
-            -v * h - sag,
-            wave + ripple + billow + fold,
-        )
-    })
+    let (wave, d_wave) = (u * 6.0 - t * 4.0 + phase).sin_cos();
+    let (ripple, d_ripple) = (u * 13.0 - t * 6.7 + v * 2.5 + phase * 1.7).sin_cos();
+    let (fold, d_fold) = (v * 19.0 + phase).sin_cos();
+    let billow = (t * 0.9 + phase).sin() * 0.1;
+    let sag = 0.1 + 0.04 * (t * 1.3 + phase).sin();
+    let point = Vec3::new(
+        u * w * (1.0 - 0.05 * u),
+        -v * h - u * u * sag * (0.5 + 0.5 * v),
+        wave * 0.2 * u + ripple * 0.07 * u + billow * u * u + fold * 0.06 * (1.0 - u).powi(2),
+    );
+    let du = Vec3::new(
+        w * (1.0 - 0.1 * u),
+        -u * sag * (1.0 + v),
+        0.2 * (wave + 6.0 * u * d_wave) + 0.07 * (ripple + 13.0 * u * d_ripple) + 2.0 * billow * u
+            - 0.12 * fold * (1.0 - u),
+    );
+    let dv = Vec3::new(
+        0.0,
+        -h - u * u * sag * 0.5,
+        0.07 * u * 2.5 * d_ripple + 0.06 * 19.0 * d_fold * (1.0 - u).powi(2),
+    );
+    (point, dv.cross(du).normalize_or(Vec3::Z))
 }
 
 /// A camp's standard hanging still from its crossbar: 1.1 m wide, 1.8 m long, in loose
@@ -904,4 +946,24 @@ pub fn standard_mesh(phase: f32) -> MeshData {
         let swing = (v * v) * 0.08 * phase.sin();
         Vec3::new(u * w, -y, fold + swing)
     })
+}
+
+#[test]
+fn waving_cloth_keeps_its_topology_and_tracks_the_surface() {
+    let mut cloth = sheet(FLAG_COLS, FLAG_ROWS, &|u, v| flag_surface(u, v, 0.0, 0.0).0);
+    for (time, phase) in [(0.8, 2.1), (2.3, 4.2)] {
+        let reference = sheet(FLAG_COLS, FLAG_ROWS, &|u, v| {
+            flag_surface(u, v, time, phase).0
+        });
+        deform(&mut cloth, time, phase);
+        assert_eq!(cloth.indices, reference.indices);
+        assert_eq!(cloth.positions, reference.positions);
+        assert!(
+            cloth
+                .normals
+                .iter()
+                .zip(reference.normals)
+                .all(|(a, b)| a.dot(b) > 0.999)
+        );
+    }
 }

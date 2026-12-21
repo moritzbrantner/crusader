@@ -58,7 +58,7 @@ pub struct Physics {
     soldiers: HashMap<u32, BodyId>,
     radii: HashMap<u32, f32>,
     batch: Vec<CharacterMove>,
-    order: Vec<u32>,
+    order: Vec<usize>,
     results: Vec<CharacterMoveResult>,
 }
 
@@ -182,7 +182,15 @@ impl Physics {
         self.batch.clear();
         self.order.clear();
         out.clear();
-        for &(id, desired, step) in moves {
+        out.resize(
+            moves.len(),
+            MoveOutcome {
+                feet: Vec3::ZERO,
+                grounded: false,
+                moved: Vec3::ZERO,
+            },
+        );
+        for (slot, &(id, desired, step)) in moves.iter().enumerate() {
             if let Some(&body) = self.soldiers.get(&id) {
                 self.batch.push(CharacterMove {
                     body,
@@ -193,7 +201,7 @@ impl Physics {
                         min_width: 0.2,
                     }),
                 });
-                self.order.push(id);
+                self.order.push(slot);
             }
         }
         let mut results = std::mem::take(&mut self.results);
@@ -204,33 +212,18 @@ impl Physics {
         {
             results.clear();
         }
-        let mut by_id: HashMap<u32, MoveOutcome> = HashMap::with_capacity(results.len());
         for (k, result) in results.iter().enumerate() {
-            let id = self.order[k];
+            let slot = self.order[k];
             let body = self.world.body(result.body);
             let center = body.map(|b| vec3(b.position)).unwrap_or(Vec3::ZERO);
             let moved = vec3(result.translation) + vec3(result.depenetration) + vec3(result.pushed);
-            by_id.insert(
-                id,
-                MoveOutcome {
-                    feet: center - Vec3::Y * (SOLDIER_HEIGHT / 2.0 + self.settings.offset),
-                    grounded: result.grounded,
-                    moved,
-                },
-            );
+            out[slot] = MoveOutcome {
+                feet: center - Vec3::Y * (SOLDIER_HEIGHT / 2.0 + self.settings.offset),
+                grounded: result.grounded,
+                moved,
+            };
         }
         self.results = results;
-        for &(id, _, _) in moves {
-            if let Some(o) = by_id.get(&id) {
-                out.push(*o);
-            } else {
-                out.push(MoveOutcome {
-                    feet: Vec3::ZERO,
-                    grounded: false,
-                    moved: Vec3::ZERO,
-                });
-            }
-        }
     }
 
     /// Places a soldier's capsule at `feet` without sliding (respawn, teleport).
