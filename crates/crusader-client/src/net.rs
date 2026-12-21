@@ -81,17 +81,21 @@ impl Remote {
     }
 
     pub fn order(&mut self, order: Order) {
+        let kind = match order {
+            Order::FollowMe => OrderKind::FollowMe,
+            Order::Hold(_) => OrderKind::Hold,
+            Order::Charge => OrderKind::Charge,
+        };
+        self.command(kind);
+    }
+
+    pub fn command(&mut self, kind: OrderKind) {
         let n = self
             .input
             .order
             .map(|(n, _)| n)
             .unwrap_or(0)
             .wrapping_add(1);
-        let kind = match order {
-            Order::FollowMe => OrderKind::FollowMe,
-            Order::Hold(_) => OrderKind::Hold,
-            Order::Charge => OrderKind::Charge,
-        };
         self.input.order = Some((n, kind));
         self.send_t = NET_INTERVAL;
     }

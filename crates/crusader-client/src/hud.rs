@@ -117,24 +117,26 @@ pub fn map_texture_of(
     })
 }
 
+pub const CLASS_KEYS: [KeyCode; 6] = [
+    KeyCode::Digit1,
+    KeyCode::Digit2,
+    KeyCode::Digit3,
+    KeyCode::Digit4,
+    KeyCode::Digit5,
+    KeyCode::Digit6,
+];
+
 /// Keyboard on the battle screens; returns whether the player leaves.
 pub fn input(s: &mut Session, assets: &mut Assets, world: &mut World, input: &Input) -> bool {
     let _ = (assets, world);
     let me = s.battle.player();
-    if !me.alive && s.battle.winner.is_none() {
+    if !s.paused && !me.alive && s.battle.winner.is_none() {
         let classes = classes(me.team);
-        for (k, key) in [
-            KeyCode::Digit1,
-            KeyCode::Digit2,
-            KeyCode::Digit3,
-            KeyCode::Digit4,
-            KeyCode::Digit5,
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            if input.hit(key) {
-                s.class_choice = classes[k];
+        for (k, key) in CLASS_KEYS.into_iter().enumerate() {
+            if input.hit(key)
+                && let Some(&class) = classes.get(k)
+            {
+                s.class_choice = class;
             }
         }
         if (input.hit(KeyCode::Space) || input.hit(KeyCode::Enter)) && s.death_t > 3.0 {
@@ -500,7 +502,7 @@ pub fn draw(
         draw_status(s, assets, world, ui, size);
     }
     let b = &s.battle;
-    if b.winner.is_none() && !b.player().alive {
+    if b.winner.is_none() && !b.player().alive && !s.paused {
         draw_deploy(s, assets, world, ui, size);
     }
     let fonts = &mut assets.fonts;
@@ -725,6 +727,41 @@ pub fn draw_status(s: &Session, assets: &mut Assets, world: &mut World, ui: &mut
     if !me.alive {
         return;
     }
+    if let Some(aim) = b.siege_aim(b.player, s.yaw) {
+        let engine = if aim.heavy { "Trebuchet" } else { "Mangonel" };
+        let action = if aim.wait > 0. {
+            format!("Reloading  {:.0} s", aim.wait.ceil())
+        } else {
+            "G  ·  Fire".to_string()
+        };
+        ui.shadowed(
+            world,
+            fonts,
+            Vec2::new(size.x * 0.5, size.y * 0.69),
+            20. * k,
+            Font::Bold,
+            rgba(255, 215, 145, 1.),
+            Align::Center,
+            &format!("{engine}   ·   {}   ·   {action}", b.points[aim.point].name),
+        );
+    }
+    if let Some(stone) = b.stone
+        && me.pos.distance(stone.target) < stone.radius() + 7.
+    {
+        ui.shadowed(
+            world,
+            fonts,
+            Vec2::new(size.x * 0.5, size.y * 0.33),
+            24. * k,
+            Font::Bold,
+            rgba(255, 163, 86, 1.),
+            Align::Center,
+            &format!(
+                "Incoming stone  ·  Clear the banner  ·  {:.1} s",
+                stone.remaining(b.time).max(0.)
+            ),
+        );
+    }
     if let Some((text, time)) = s.guard_feedback {
         ui.shadowed(
             world,
@@ -826,7 +863,7 @@ pub fn draw_status(s: &Session, assets: &mut Assets, world: &mut World, ui: &mut
     let y = size.y - 90.0 * k;
     ui.panel(
         Vec2::new(x - 12.0 * k, y - 34.0 * k),
-        Vec2::new(330.0 * k, 92.0 * k),
+        Vec2::new(408.0 * k, 92.0 * k),
         rgba(10, 8, 6, 0.55),
         8.0 * k,
     );
@@ -859,7 +896,7 @@ pub fn draw_status(s: &Session, assets: &mut Assets, world: &mut World, ui: &mut
     ui.shadowed(
         world,
         fonts,
-        Vec2::new(x + 300.0 * k, y - 10.0 * k),
+        Vec2::new(x + 380.0 * k, y - 10.0 * k),
         14.0 * k,
         Font::Regular,
         rgba(220, 210, 185, 1.0),
@@ -868,7 +905,7 @@ pub fn draw_status(s: &Session, assets: &mut Assets, world: &mut World, ui: &mut
     );
     ui.rect(
         Vec2::new(x, y + 4.0 * k),
-        Vec2::new(300.0 * k, 12.0 * k),
+        Vec2::new(380.0 * k, 12.0 * k),
         rgba(30, 20, 18, 0.9),
     );
     let hcol = if life > 0.35 {
@@ -878,7 +915,7 @@ pub fn draw_status(s: &Session, assets: &mut Assets, world: &mut World, ui: &mut
     };
     ui.rect(
         Vec2::new(x, y + 4.0 * k),
-        Vec2::new(300.0 * k * life, 12.0 * k),
+        Vec2::new(380.0 * k * life, 12.0 * k),
         hcol,
     );
     // The shield: what is left of it, over the health bar.
@@ -891,36 +928,38 @@ pub fn draw_status(s: &Session, assets: &mut Assets, world: &mut World, ui: &mut
         let sl = (me.shield_hp / full).clamp(0.0, 1.0);
         ui.rect(
             Vec2::new(x, y),
-            Vec2::new(300.0 * k, 3.0 * k),
+            Vec2::new(380.0 * k, 3.0 * k),
             rgba(30, 20, 18, 0.9),
         );
         ui.rect(
             Vec2::new(x, y),
-            Vec2::new(300.0 * k * sl, 3.0 * k),
+            Vec2::new(380.0 * k * sl, 3.0 * k),
             rgba(150, 130, 100, 1.0),
         );
     }
     // The horse: its health under the rider's.
     if let Some(m) = me.mount {
-        let hl = (m.health / HORSE_HEALTH).clamp(0.0, 1.0);
+        let hl = (m.health / me.class.mount_health()).clamp(0.0, 1.0);
         ui.rect(
             Vec2::new(x, y + 19.0 * k),
-            Vec2::new(300.0 * k, 5.0 * k),
+            Vec2::new(380.0 * k, 5.0 * k),
             rgba(30, 20, 18, 0.9),
         );
         ui.rect(
             Vec2::new(x, y + 19.0 * k),
-            Vec2::new(300.0 * k * hl, 5.0 * k),
+            Vec2::new(380.0 * k * hl, 5.0 * k),
             rgba(170, 120, 60, 1.0),
         );
     }
     let tip = match (me.wield, info.ranged.is_some(), me.mount.is_some()) {
+        _ if me.braced() => "Spear braced  ·  Face the charge and hold still",
+        _ if info.melee == MeleeWeapon::Spear => {
+            "Stand still and hold RMB to brace against a charge"
+        }
         (Wield::Melee, _, true) if info.melee == MeleeWeapon::Lance => {
-            "W/S pace · A/D rein · Shift gallop · hold LMB at the gallop to couch the lance"
+            "Shift gallop · Hold LMB at speed to couch your lance"
         }
-        (Wield::Melee, _, true) => {
-            "W/S pace · A/D rein · Shift gallop · LMB strike to either side as you pass"
-        }
+        (Wield::Melee, _, true) => "W/S pace · A/D rein · Shift gallop · LMB strike",
         (Wield::Melee, true, _) => "X: take up your missile weapon",
         (Wield::Ranged, _, _) if matches!(me.action, Action::Reload { .. }) => {
             "Reloading · X to draw melee weapon"
@@ -987,6 +1026,15 @@ fn draw_map(
         Vec4::new(1.0, 1.0, 1.0, 0.95),
     );
     let me = b.player();
+    if let Some(stone) = b.stone {
+        let r = 14. * k;
+        ui.panel(
+            to_map(stone.target) - Vec2::splat(r),
+            Vec2::splat(2. * r),
+            rgba(255, 91, 21, 0.8),
+            r,
+        );
+    }
     if live {
         for o in &b.soldiers {
             if !o.alive || o.is_player {
@@ -1060,6 +1108,8 @@ fn draw_map(
 
 fn draw_deploy(s: &mut Session, assets: &mut Assets, world: &mut World, ui: &mut Ui, size: Vec2) {
     let k = ui.scale;
+    ui.quads.clear();
+    ui.rect(Vec2::ZERO, size, rgba(8, 6, 4, 0.68));
     // A change of side over the network gives another soldier, of the other side's classes.
     let side = s.battle.player().team;
     if !classes(side).contains(&s.class_choice) {
@@ -1084,9 +1134,9 @@ fn draw_deploy(s: &mut Session, assets: &mut Assets, world: &mut World, ui: &mut
     let b = &s.battle;
     let me = b.player();
     let team = me.team;
-    ui.rect(Vec2::ZERO, size, rgba(8, 6, 4, 0.45));
+    crate::lobby::roster(ui, world, &mut assets.fonts, s);
     let title = if me.deaths == 0 {
-        "Choose your place in the line"
+        b.spec.name
     } else {
         "You have fallen"
     };
@@ -1112,10 +1162,10 @@ fn draw_deploy(s: &mut Session, assets: &mut Assets, world: &mut World, ui: &mut
         &format!("{} reinforcements remain to the {}", tickets, team.name()),
     );
     // Classes.
-    let card = Vec2::new(300.0 * k, 92.0 * k);
+    let card = Vec2::new(300.0 * k, 82.0 * k);
     let x = size.x / 2.0 - 640.0 * k;
     let mut y = 210.0 * k;
-    for (i, class) in classes(team).into_iter().enumerate() {
+    for (i, class) in classes(team).iter().copied().enumerate() {
         let info = class_info(class);
         let pos = Vec2::new(x, y);
         let selected = s.class_choice == class;
@@ -1155,7 +1205,7 @@ fn draw_deploy(s: &mut Session, assets: &mut Assets, world: &mut World, ui: &mut
         ui.paragraph(
             world,
             &mut assets.fonts,
-            pos + Vec2::new(16.0 * k, 58.0 * k),
+            pos + Vec2::new(16.0 * k, 53.0 * k),
             card.x - 30.0 * k,
             13.0 * k,
             Font::Regular,
@@ -1170,11 +1220,15 @@ fn draw_deploy(s: &mut Session, assets: &mut Assets, world: &mut World, ui: &mut
     }
     // Where to deploy: the map with the spawn points.
     let ms = 520.0 * k;
-    let mp = Vec2::new(size.x / 2.0 - 300.0 * k, 200.0 * k);
+    let mp = Vec2::new(size.x / 2.0 - 300.0 * k, 222.0 * k);
     draw_map(s, assets, world, ui, mp, ms, false);
     let b = &s.battle;
     let half = b.spec.play_half;
-    let options = b.spawn_options(team);
+    let mut options = b.spawn_options(team);
+    if s.class_choice.mounted() {
+        s.spawn_choice = b.points.len();
+        options.retain(|(index, _, _)| *index == s.spawn_choice);
+    }
     for (index, at, name) in options {
         let c = mp + (Vec2::new(at.x, at.z) / half * 0.5 + Vec2::splat(0.5)) * ms;
         let r = 16.0 * k;
@@ -1222,7 +1276,7 @@ fn draw_deploy(s: &mut Session, assets: &mut Assets, world: &mut World, ui: &mut
     } else {
         format!("Deploy in {:.0}", (3.0 - s.death_t).max(0.0).ceil())
     };
-    let bp = Vec2::new(size.x / 2.0 + 260.0 * k, 200.0 * k + ms + 20.0 * k);
+    let bp = Vec2::new(size.x / 2.0 + 260.0 * k, 222.0 * k + ms + 20.0 * k);
     if ui.button(
         world,
         &mut assets.fonts,

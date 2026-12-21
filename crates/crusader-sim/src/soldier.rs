@@ -284,11 +284,22 @@ pub enum Class {
     Templar,
     /// Mounted: a Turkoman horse archer with composite bow and sabre.
     HorseArcher,
+    CamelArcher,
 }
 
 impl Class {
     pub fn mounted(self) -> bool {
-        matches!(self, Class::Templar | Class::HorseArcher)
+        matches!(
+            self,
+            Class::Templar | Class::HorseArcher | Class::CamelArcher
+        )
+    }
+    pub fn mount_health(self) -> f32 {
+        if self == Self::CamelArcher {
+            210.0
+        } else {
+            HORSE_HEALTH
+        }
     }
 }
 
@@ -439,7 +450,7 @@ pub fn class_info(c: Class) -> ClassInfo {
         ),
         Templar => (
             Team::Crusaders,
-            "Templar (mounted)",
+            "Templar",
             "Warhorse, lance and kite shield: couch the lance at the gallop",
             MeleeWeapon::Lance,
             None,
@@ -452,10 +463,18 @@ pub fn class_info(c: Class) -> ClassInfo {
             3.0,
             115.0,
         ),
-        HorseArcher => (
+        HorseArcher | CamelArcher => (
             Team::Saracens,
-            "Horse archer (mounted)",
-            "Turkoman horse and composite bow, sabre at need",
+            if c == CamelArcher {
+                "Camel archer"
+            } else {
+                "Horse archer"
+            },
+            if c == CamelArcher {
+                "Hardy dromedary, slower pace, composite bow and sabre"
+            } else {
+                "Turkoman horse and composite bow, sabre at need"
+            },
             MeleeWeapon::Sabre,
             Some(RangedWeapon::CompositeBow),
             None,
@@ -482,21 +501,22 @@ pub fn class_info(c: Class) -> ClassInfo {
     }
 }
 
-pub fn classes(team: Team) -> [Class; 5] {
+pub fn classes(team: Team) -> &'static [Class] {
     match team {
-        Team::Crusaders => [
+        Team::Crusaders => &[
             Class::Knight,
             Class::Sergeant,
             Class::Crossbowman,
             Class::Hospitaller,
             Class::Templar,
         ],
-        Team::Saracens => [
+        Team::Saracens => &[
             Class::Mamluk,
             Class::Spearman,
             Class::Archer,
             Class::Ghulam,
             Class::HorseArcher,
+            Class::CamelArcher,
         ],
     }
 }
@@ -653,6 +673,15 @@ impl Soldier {
 
     pub fn rotation(&self) -> Quat {
         Quat::from_rotation_y(self.yaw)
+    }
+
+    /// Plant a spear by standing still under guard long enough to settle it.
+    pub fn braced(&self) -> bool {
+        self.mount.is_none()
+            && self.grounded
+            && self.vel.length_squared() < 0.25
+            && matches!(self.action, Action::Block{t,..} if t>=0.45)
+            && self.info().melee == MeleeWeapon::Spear
     }
 
     pub fn forward(&self) -> Vec3 {

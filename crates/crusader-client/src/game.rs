@@ -67,6 +67,8 @@ pub struct Assets {
     pub flags: [crate::props::Flag; 3],
     pub vignette: render_engine::world::TextureId,
     pub pole: MeshId,
+    pub camel: crate::camel::Camel,
+    pub stone: MeshId,
     pub pool: MeshId,
     pub troops: Option<crate::troops::Troops>,
     pub vegetation: Option<crate::vegetation::Vegetation>,
@@ -95,6 +97,8 @@ impl Assets {
             flags,
             vignette: crate::hud::vignette(world),
             pole,
+            camel: crate::camel::Camel::new(world),
+            stone: world.add_mesh(&crate::mesh::rock(0.37, 91, Vec4::ONE).build()),
             pool,
             troops,
             vegetation,
@@ -197,7 +201,17 @@ pub struct Session {
     pub remote: Option<crate::net::Remote>,
 }
 
+/// Draw the briefing before the synchronous terrain and scenery build starts.
+pub enum Load {
+    Skirmish(BattleConfig),
+    Campaign,
+    Training,
+    Host,
+    Remote(Box<crate::net::Remote>, Vec<u8>),
+}
+
 pub enum Screen {
+    Loading(Load),
     Menu,
     /// Connecting to a battle over the network.
     Joining(Box<crate::net::Joining>),
@@ -272,6 +286,7 @@ pub fn lighting_for(
 pub struct Game {
     pub assets: Assets,
     pub screen: Screen,
+    briefing_picture: Option<render_engine::world::TextureId>,
     pub menu: MenuState,
     pub time: f32,
     pub quit: bool,
@@ -314,6 +329,7 @@ impl Game {
         Self {
             assets: Assets::new(world),
             screen: Screen::Menu,
+            briefing_picture: None,
             menu: MenuState {
                 map: map.min(MapId::ALL.len() - 1),
                 team: if team == 1 {
@@ -494,8 +510,28 @@ impl Game {
     /// One frame: input, simulation, and what to draw.
     pub fn frame(&mut self, world: &mut World, input: &Input, dt: f32, size: Vec2) -> Frame {
         self.time += dt;
+        if let Some(texture) = self.briefing_picture.take() {
+            world.remove_texture(texture);
+        }
+        if matches!(self.screen, Screen::Loading(_)) {
+            let Screen::Loading(load) = std::mem::replace(&mut self.screen, Screen::Menu) else {
+                unreachable!()
+            };
+            match load {
+                Load::Skirmish(config) => self.start_battle(world, config, false),
+                Load::Campaign => self.start_campaign_battle(world),
+                Load::Training => self.start_training(world),
+                Load::Host => self.host_lan(),
+                Load::Remote(remote, bytes) => {
+                    if let Err(why) = self.start_remote(world, *remote, &bytes) {
+                        self.net_error = Some(why);
+                    }
+                }
+            }
+        }
         let mut ui = Ui::new(size, input.mouse_pos, input.lmb_pressed);
         let frame = match &mut self.screen {
+            Screen::Loading(_) => unreachable!(),
             Screen::Menu => {
                 self.capture_mouse = false;
                 // A battle fought behind the menu, watched from a slow circling camera.
@@ -631,9 +667,9 @@ impl Game {
                             difficulty: DIFFICULTIES[self.menu.difficulty].0,
                             seed: (self.time * 1000.0) as u64,
                         };
-                        self.start_battle(world, config, false);
+                        self.screen = Screen::Loading(Load::Skirmish(config));
                     }
-                    Some(Action::Campaign) => self.start_campaign_battle(world),
+                    Some(Action::Campaign) => self.screen = Screen::Loading(Load::Campaign),
                     Some(Action::NewCampaign(team)) => {
                         self.settings.set_campaign(crate::settings::Campaign {
                             team: Some(team),
@@ -650,8 +686,8 @@ impl Game {
                             deaths: 0,
                         });
                     }
-                    Some(Action::Training) => self.start_training(world),
-                    Some(Action::HostLan) => self.host_lan(),
+                    Some(Action::Training) => self.screen = Screen::Loading(Load::Training),
+                    Some(Action::HostLan) => self.screen = Screen::Loading(Load::Host),
                     Some(Action::Join(found)) => {
                         let trust = crate::net::trust_of(&found);
                         let address = format!("{} ({})", found.info.name, found.addr.ip());
@@ -723,9 +759,7 @@ impl Game {
                             unreachable!()
                         };
                         let remote = joining.into_remote(&name);
-                        if let Err(why) = self.start_remote(world, remote, &bytes) {
-                            self.net_error = Some(why);
-                        }
+                        self.screen = Screen::Loading(Load::Remote(Box::new(remote), bytes));
                     }
                 }
                 Frame {
@@ -787,14 +821,37 @@ impl Game {
                     let remote = old.remote.take().expect("a networked session");
                     old.scenery.remove(world);
                     world.remove_texture(old.map_texture);
-                    if let Err(why) = self.start_remote(world, remote, &bytes) {
-                        self.net_error = Some(why);
-                    }
+                    self.screen = Screen::Loading(Load::Remote(Box::new(remote), bytes));
                 }
                 frame
             }
         };
         let mut frame = frame;
+        if let Screen::Loading(load) = &self.screen {
+            let id = match load {
+                Load::Skirmish(config) => Some(config.map),
+                Load::Training => Some(MapId::Montgisard),
+                Load::Campaign => crate::campaign::BATTLES
+                    .get(self.settings.campaign().next)
+                    .map(|b| b.map),
+                Load::Host => Some(MapId::ALL[self.menu.map]),
+                Load::Remote(_, bytes) => crusader_sim::wire::peek(bytes)
+                    .ok()
+                    .map(|(_, info)| info.map),
+            };
+            ui.quads.clear();
+            frame.instances.clear();
+            frame.clouds = None;
+            frame.scene = crate::menu::scene(self.time, size);
+            if let Some(id) = id {
+                self.briefing_picture = Some(crate::lobby::loading(
+                    &mut ui,
+                    world,
+                    &mut self.assets.fonts,
+                    id,
+                ));
+            }
+        }
         frame.scene.overlay = ui.quads;
         frame
     }
@@ -802,14 +859,14 @@ impl Game {
     pub fn take_cues(&mut self) -> Vec<Cue> {
         match &mut self.screen {
             Screen::Battle(s) => std::mem::take(&mut s.cues),
-            Screen::Menu | Screen::Joining(_) => Vec::new(),
+            Screen::Menu | Screen::Joining(_) | Screen::Loading(_) => Vec::new(),
         }
     }
 
     pub fn listener(&self) -> Option<(Vec3, Vec3)> {
         match &self.screen {
             Screen::Battle(s) => Some(s.last_cam),
-            Screen::Menu | Screen::Joining(_) => None,
+            Screen::Menu | Screen::Joining(_) | Screen::Loading(_) => None,
         }
     }
 }
@@ -935,6 +992,13 @@ fn battle_frame(
                 }
             }
         }
+        if input.hit(KeyCode::KeyG) {
+            if let Some(remote) = &mut s.remote {
+                remote.command(crusader_sim::wire::OrderKind::FireEngine);
+            } else {
+                s.battle.fire_engine(s.battle.player, s.yaw);
+            }
+        }
         c.switch_weapon = input.hit(KeyCode::KeyX)
             || input.hit(KeyCode::Digit1)
             || input.hit(KeyCode::Digit2)
@@ -945,6 +1009,16 @@ fn battle_frame(
         s.pending.record(c);
     } else {
         s.pending = Presses::default();
+    }
+    // A solo battle waits for the first deployment. Network hosts keep ticking.
+    if s.remote.is_none()
+        && !alive
+        && s.battle.player().deaths == 0
+        && !s.autopilot
+        && s.drill.is_none()
+    {
+        s.acc = 0.;
+        return !s.paused && crate::hud::input(s, assets, world, input);
     }
     s.acc += dt.min(0.1);
     let mut steps = 0;
@@ -1189,12 +1263,16 @@ fn handle_events(s: &mut Session, assets: &mut Assets, world: &mut World) {
                     });
                 }
             }
+            Event::StoneImpact { pos } => {
+                Effects::burst(world, assets.fx.dust, 65, pos + Vec3::Y * 0.4);
+                s.cues.push(Cue::ShieldBlock(pos));
+            }
             Event::Dismounted { soldier, pos } => {
                 Effects::burst(world, assets.fx.dust, 8, pos + Vec3::Y * 0.3);
                 s.cues.push(Cue::Death(pos));
                 if soldier == player {
                     s.messages.push(Message {
-                        text: "Your horse is down".into(),
+                        text: "Your mount is down".into(),
                         color: Vec4::new(0.95, 0.5, 0.3, 1.0),
                         t: 0.0,
                     });
@@ -1238,6 +1316,10 @@ fn camera(s: &mut Session, alpha: f32, now: f32) -> (Vec3, Vec3) {
             CameraMode::Front => {
                 let f = Vec3::new(-s.yaw.sin(), 0.0, -s.yaw.cos());
                 let r = Vec3::new(s.yaw.cos(), 0.0, -s.yaw.sin());
+                if me.mount.is_some() {
+                    let cam = input.pos + f * 3.65 + r * 2.7 + Vec3::Y * 1.95;
+                    return (cam, input.pos + Vec3::Y * 1.42);
+                }
                 let cam = input.pos + f * 3.0 + r * 1.3 + Vec3::Y * 1.75;
                 (cam, input.pos + Vec3::Y * 1.1)
             }
@@ -1277,7 +1359,7 @@ fn camera(s: &mut Session, alpha: f32, now: f32) -> (Vec3, Vec3) {
     }
 }
 
-fn inst(
+pub(crate) fn inst(
     mesh: MeshId,
     material: render_engine::world::MaterialId,
     m: Mat4,
@@ -1315,6 +1397,20 @@ fn build_frame(
     s.last_cam = (eye, (target - eye).normalize_or(Vec3::NEG_Z));
     let b = &s.battle;
     let mut instances = Vec::with_capacity(4096);
+    if let Some(stone) = b.stone {
+        let scale = if stone.heavy { 1.25 } else { 0.85 };
+        instances.push(inst(
+            assets.stone,
+            assets.mats.rock,
+            Mat4::from_scale_rotation_translation(
+                Vec3::splat(scale),
+                glam::Quat::from_rotation_x(b.time * 4.),
+                stone.position(b.time),
+            ),
+            Vec3::splat(0.55),
+            true,
+        ));
+    }
     let view_dir = (target - eye).normalize_or(Vec3::NEG_Z);
     let frame_dt = s.frame_dt;
     // Keep full detail when a standing soldier spans more than 40 screen pixels.
@@ -1327,6 +1423,39 @@ fn build_frame(
         + b.player()
             .mount
             .map_or(0.0, |m| (m.speed - 5.0).max(0.0) * 0.012);
+    for sol in &b.soldiers {
+        if sol.alive
+            && sol.class == Class::CamelArcher
+            && let Some(m) = sol.mount
+        {
+            let pos = sol.prev_pos.lerp(sol.pos, alpha);
+            if pos.distance_squared(eye) < 220. * 220. {
+                let root = Mat4::from_translation(pos)
+                    * Mat4::from_rotation_y(m.heading + std::f32::consts::PI);
+                assets.camel.draw(
+                    &mut instances,
+                    assets.mats.cloth,
+                    root,
+                    m.gait,
+                    m.speed,
+                    pos.distance_squared(eye) < 1600.,
+                );
+            }
+        }
+    }
+    for c in b
+        .corpses
+        .iter()
+        .filter(|c| c.horse && c.class == Class::CamelArcher)
+    {
+        let root = Mat4::from_translation(c.pos + Vec3::Y * 0.43)
+            * Mat4::from_rotation_y(c.yaw)
+            * Mat4::from_rotation_z(1.56)
+            * Mat4::from_translation(-Vec3::Y * 1.3);
+        assets
+            .camel
+            .draw(&mut instances, assets.mats.cloth, root, 0., 0., false);
+    }
     let detail_distance = (1.85 * size.y / (80.0 * (fov_y * 0.5).tan())).max(24.0);
     if let Some(troops) = assets.troops.as_mut() {
         // The humanoid soldiers.
@@ -1400,6 +1529,9 @@ fn build_frame(
                 | (c.look as u64 & 0xff)
                 | (c.horse as u64) << 39;
             if c.horse {
+                if c.class == Class::CamelArcher {
+                    continue;
+                }
                 troops.draw_dead_horse(
                     world,
                     &mut instances,
@@ -1441,6 +1573,9 @@ fn build_frame(
             continue;
         }
         let mut input = PoseInput::of(sol, alpha);
+        if sol.class == Class::CamelArcher && sol.mount.is_some() {
+            input.pos.y += SEAT_RISE;
+        }
         if i == b.player {
             input.yaw = s.yaw;
             input.pitch = s.pitch;

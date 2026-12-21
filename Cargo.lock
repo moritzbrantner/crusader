@@ -535,7 +535,7 @@ checksum = "460fbee9c2c2f33933d720630a6a0bac33ba7053db5344fac858d4b8952d77d5"
 
 [[package]]
 name = "crusader-client"
-version = "0.4.0-beta.1"
+version = "0.4.0-beta.2"
 dependencies = [
  "bytemuck",
  "crusader-server",
@@ -561,7 +561,7 @@ dependencies = [
 
 [[package]]
 name = "crusader-server"
-version = "0.4.0-beta.1"
+version = "0.4.0-beta.2"
 dependencies = [
  "crusader-sim",
  "game-server",
@@ -572,7 +572,7 @@ dependencies = [
 
 [[package]]
 name = "crusader-sim"
-version = "0.4.0-beta.1"
+version = "0.4.0-beta.2"
 dependencies = [
  "glam",
  "hash-kernels",

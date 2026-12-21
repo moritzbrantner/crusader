@@ -3,7 +3,7 @@
 A first-person battle game of the crusades. You fight as one soldier in a battle of a hundred
 or more: Battlefront's conquest (banners to take and hold, reinforcement tickets to bleed) with
 Mount & Blade's directional melee (choose the side of every blow with the mouse, block it on
-the right side, kick through a shield wall), crossbows and composite bows, on six generated
+the right side, kick through a shield wall), crossbows and composite bows, on eight generated
 battlefields of the Levant.
 
 ![Melee before the walls of Acre](docs/screenshots/melee.jpg)
@@ -12,7 +12,8 @@ battlefields of the Levant.
 | --- | --- |
 | ![A Templar couches his lance](docs/screenshots/cav.jpg) | ![A Turkoman horse archer draws at the canter](docs/screenshots/ha.jpg) |
 | ![Every class with its arms raised to block: painted kite and round shields](docs/screenshots/lineup.jpg) | ![The main menu over a live battle](docs/screenshots/menu.jpg) |
-| ![Acre burning: terraced houses, domes, the market and the Sultan's banner](docs/screenshots/city.jpg) | |
+| ![Acre burning: terraced houses, domes, the market and the Sultan's banner](docs/screenshots/city.jpg) | ![Camel and horse archers at Jaffa](docs/screenshots/camel.jpg) |
+| ![Jaffa loading briefing](docs/screenshots/loading.jpg) | ![Choosing a camel archer in the deployment lobby](docs/screenshots/lobby.jpg) |
 
 Built on the owner's stack:
 
@@ -27,9 +28,9 @@ Built on the owner's stack:
 | Settings | [settings](https://github.com/moritzbrantner/settings) | `settings-core`: the options, your name, your servers and the campaign declared, validated, versioned and saved atomically |
 | Networking | [game-server](https://github.com/moritzbrantner/game-server) | server-authoritative matches over WebTransport (HTTP/3, QUIC datagrams): admission, command sequencing, snapshot fragmentation, reconnects within a grace window, graceful drain |
 
-**0.4.0-beta.1** includes solo training, a campaign, skirmishes and networked battles.
-Use the same beta on client and server. Wire version 2 carries timed parries and is
-incompatible with 0.3 servers. See the [changelog](CHANGELOG.md) for gameplay changes.
+**0.4.0-beta.2** includes solo training, a campaign, skirmishes and networked battles.
+Use the same beta on client and server. Wire version 3 carries camel riders, siege stones and impact events.
+Earlier clients and servers cannot join these battles. See the [changelog](CHANGELOG.md) for gameplay changes.
 
 ## Play
 
@@ -48,8 +49,8 @@ The main menu offers:
   blows, a bout, the crossbow (or bow) at range, riding at the gallop, the couched lance (or
   arrows from the saddle), and orders to your men. A panel says what to do and counts your
   progress; N skips a lesson. Start here.
-- **Campaign**: the six battles of the wars of Outremer in historical order, from Montgisard
-  (1177) to Arsuf (1191), for the Cross or for the Sultan. Each opens with a briefing for your
+- **Campaign**: the eight battles of the wars of Outremer in historical order, from Montgisard
+  (1177) to Beirut (1197), for the Cross or for the Sultan. Each opens with a briefing for your
   side. Win to march on; the hosts grow larger and the enemy more seasoned. Progress is saved
   the moment a battle is decided.
 - **Skirmish**: one battle against the bots on any field, either side, any army size, the
@@ -62,6 +63,13 @@ The main menu offers:
   people, ping) every few seconds, and Join takes you in.
 - **Options**: master and effects volume, mouse sensitivity and inversion, field of view,
   graphics quality (grass and shadow reach) and a frame counter. Also in the pause menu.
+
+### Preparing for battle
+
+The loading screen lists the banners in map order. In the battle lobby, select a class
+with the mouse or number keys, choose a spawn and press Space. A solo battle waits for
+your first deployment. Multiplayer continues while you choose, and the roster shows who
+is still deploying. Riders always leave from the rear camp.
 
 ### With others
 
@@ -90,7 +98,7 @@ padded datagram each way, so it cannot amplify traffic.
 
 In battle, take and hold the banners to bleed the enemy's reinforcements. When you fall, choose
 a class and a place to deploy (your camp or any banner you hold that no enemy stands on) and go
-again while your side has reinforcements. In the besieged cities of Acre and Jerusalem houses
+again while your side has reinforcements. In the besieged cities of Acre, Jerusalem and Beirut houses
 burn, and their smoke rises over the walls.
 
 Options, your name and servers, the last menu choices and the campaign are kept in
@@ -112,6 +120,16 @@ crashes it writes `crash.log` there.
   the right. Equal numbers stall capture. At an uncontested friendly banner, each four-second
   supply pulse restores one missing arrow or bolt, even with your sidearm out.
 
+- On siege fields, trebuchets and mangonels automatically fire at concentrations of enemies
+  around banners. Walk within six metres of an engine on the besieging side, face a neutral
+  or enemy banner, then press **G** when its name appears. The battery reloads together.
+  Contest the siege camp to stop launches. Stones already in flight still
+  land. Watch the orange map marker and leave the impact area when the countdown appears.
+  A direct hit can kill either side.
+- As a Sergeant or Spearman, stand still and hold the right mouse button for 0.45 seconds
+  to brace. Face an oncoming mount to stop its trample and wound it. Flanking riders and
+  couched lances are still dangerous.
+
 ### Controls
 
 | | |
@@ -120,6 +138,7 @@ crashes it writes `crash.log` there.
 | W A S D | move; Shift runs; Space jumps |
 | Left button | **strike**: move the mouse toward a side (left, right, up for overhead, down for a thrust), then hold to wind the blow and release to strike. A fully wound blow lands harder; running into it adds weight |
 | Right button | **block**: a shield stops any blow from the front until it splinters (axes, maces and great swords hew shields apart; the thin bar over your health); without one, block toward the side the blow comes from (the red marker by the crosshair) |
+| G | fire a nearby siege engine at the indicated banner |
 | F (or E) | kick: breaks a blocking enemy's guard |
 | F1 / F2 / F3 | order the men of your side within earshot: follow me, hold this ground, charge |
 | X / 1 / 2 / wheel | change between missile weapon and sidearm |
@@ -138,6 +157,9 @@ crashes it writes `crash.log` there.
 | **Hospitaller** — great sword, heavy mail | **Ghulam** — bearded axe, mail |
 | **Templar** (mounted) — warhorse, lance and kite shield | **Horse archer** (mounted) — Turkoman horse, composite bow, sabre |
 
+The Saracens can also field a **Camel archer** (key 6 or `--team saracens --class camel`).
+The dromedary has 210 health and gallops at 7.2 m/s. A horse has 160 health and reaches 9 m/s.
+
 On horseback W and S set the pace, A and D rein the horse, Shift gallops and the mouse looks
 freely. A Templar holds the left button at the gallop to couch his lance: it strikes whatever
 its point meets, as hard as the horse is fast. Horses run down men afoot; kill the horse and
@@ -151,6 +173,19 @@ the rider is thrown.
 - **Montgisard** (1177): green hills, olive groves, a chapel on the hill and the ford.
 - **Wadi of Kerak** (1183): a basalt castle above a desert wadi, scree and a dry well.
 - **Siege of Jerusalem** (1187): the Holy City on its hills, the breach by the Damascus Gate, the Tower of David, the Temple Mount; the Saracens attack from their camp below the Mount of Olives.
+- **Jaffa** (1192) pits a beach landing against defenders on the Ramla road.
+- **Beirut** (1197) links a hillside pass, a siege camp and a harbour district.
+
+These are playable interpretations of historical locations. The layouts and fighting
+are fictionalised. Historical context comes from the [account of the recapture of Jaffa](https://theses.gla.ac.uk/5727/1/2014charlandphd.pdf#page=63)
+and the [campaign north to Beirut](https://en.wikipedia.org/wiki/Crusade_of_1197). Existing saves through Arsuf continue at Jaffa. To add a field,
+append its ID to `MapId::ALL`, provide a seeded recipe, register its command-line name
+and add a campaign briefing. Supply a 1280 × 720 JPEG in `assets/vistas` and register it in
+`lobby::loading`. Refresh the image with the headless `--view vista` camera after building.
+Place a battery near a friendly camp banner using the
+layout builder. Its engines share targeting, damage and network replication. Run the
+all-map navigation and layout tests to check both camps and the battery placement.
+
 
 ## Layout
 
@@ -187,11 +222,11 @@ heavy --gpu target/release/crusader --screenshot out.png --view duel --shots 12 
 cargo run --release -- --sound-check                  # play every cue, report decoding problems
 ```
 
-`--view` is `first`, `shoulder`, `front`, `lineup`, `duel`, `duel-first`, `scripted`, `fire` (a
+`--view` is `vista`, `loading`, `lobby`, `first`, `shoulder`, `front`, `lineup`, `duel`, `duel-first`, `scripted`, `fire` (a
 burning house in a besieged city), `training` (the tutorial, played by the soldier's own brain),
 `lan` (hosts a game, joins it over the network and deploys) or `menu` (with `--page
 main|battle|campaign|options|lan|online`, `--campaign N` for a campaign at battle N, and
-`CRUSADER_SERVERS=a,b` for the online list); `--map` is `hattin`, `arsuf`, `acre`, `montgisard`, `kerak` or `jerusalem`; `--team
+`CRUSADER_SERVERS=a,b` for the online list); `--map` is `hattin`, `arsuf`, `acre`, `montgisard`, `kerak`, `jerusalem`, `jaffa` or `beirut`; `--team
 saracens`; `--class templar` (any class); `--hour dawn|noon|dusk|night`; `--size` soldiers per
 army. Captures use the default options, not yours, and step the GPU particles every simulated
 frame. `CRUSADER_FPS=1` prints the frame rate; `CRUSADER_ASSETS` points at another humanoid
@@ -203,7 +238,7 @@ synchronous rendering plus readback separately. On timestamp-capable GPUs it als
 median and p95 GPU pass times for the final fixed view with particles running. These timings
 do not measure windowed FPS. Repeat with `--map hattin --size 96` for a larger open battle.
 For CPU-only comparisons, `cargo test --release --locked -p crusader-sim --test battle
-every_map_builds_and_runs -- --nocapture` prints tick costs and combat totals for all six maps.
+every_map_builds_and_runs -- --nocapture` prints tick costs and combat totals for all eight maps.
 
 Outfits, mounts and equipment share the glTF detail path in `humanoid.rs`. Add new models
 through the existing skinned or rigid loader. Large parts get a compact mesh at load time,

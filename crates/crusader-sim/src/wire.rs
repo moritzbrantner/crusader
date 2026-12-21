@@ -22,7 +22,7 @@ use crate::soldier::{
 };
 use crate::{Battle, BattleConfig, Team};
 
-pub const WIRE_VERSION: u8 = 2;
+pub const WIRE_VERSION: u8 = 3;
 /// Battle ticks (60 Hz) per network tick.
 pub const BATTLE_TICKS_PER_NET_TICK: u32 = 3;
 /// Snapshots and inputs per second.
@@ -35,7 +35,7 @@ pub const MAX_NAME: usize = 24;
 const MAX_CORPSES_SENT: usize = 96;
 
 /// Every class, in wire order.
-pub const CLASSES: [Class; 10] = [
+pub const CLASSES: [Class; 11] = [
     Class::Knight,
     Class::Sergeant,
     Class::Crossbowman,
@@ -46,6 +46,7 @@ pub const CLASSES: [Class; 10] = [
     Class::Archer,
     Class::Ghulam,
     Class::HorseArcher,
+    Class::CamelArcher,
 ];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -245,6 +246,7 @@ pub enum OrderKind {
     FollowMe,
     Hold,
     Charge,
+    FireEngine,
 }
 
 /// One network tick of a player's input.
@@ -289,6 +291,7 @@ pub fn encode_input(i: &Input) -> Vec<u8> {
                 OrderKind::FollowMe => 1,
                 OrderKind::Hold => 2,
                 OrderKind::Charge => 3,
+                OrderKind::FireEngine => 4,
             });
         }
         None => {
@@ -351,6 +354,7 @@ pub fn decode_input(bytes: &[u8]) -> Result<Input, WireError> {
         1 => Some((order_n, OrderKind::FollowMe)),
         2 => Some((order_n, OrderKind::Hold)),
         3 => Some((order_n, OrderKind::Charge)),
+        4 => Some((order_n, OrderKind::FireEngine)),
         _ => return Err(WireError::Bad("order")),
     };
     let class = r.u8()?;
@@ -654,6 +658,10 @@ fn put_event(w: &mut Writer, e: &Event) {
             idx(w, soldier);
             w.vec3(pos);
         }
+        Event::StoneImpact { pos } => {
+            w.u8(15);
+            w.vec3(pos);
+        }
         Event::ShieldBroken { soldier, pos } => {
             w.u8(14);
             idx(w, soldier);
@@ -747,6 +755,7 @@ fn get_event(r: &mut Reader, n: usize, points: usize) -> Result<Event, WireError
             soldier: idx(r)?,
             pos: r.vec3()?,
         },
+        15 => Event::StoneImpact { pos: r.vec3()? },
         14 => Event::ShieldBroken {
             soldier: idx(r)?,
             pos: r.vec3()?,
@@ -820,6 +829,14 @@ pub fn encode_snapshot(b: &Battle, tick: u64, humans: &[Human], events: &[Event]
             w.u16(m.health.clamp(0.0, 65535.0) as u16);
             w.u16((m.gait.fract() * 65535.0) as u16);
         }
+    }
+    w.f32(b.battery.as_ref().map_or(0., |battery| battery.ready));
+    w.u8(b.stone.is_some() as u8);
+    if let Some(stone) = b.stone {
+        w.vec3(stone.from);
+        w.vec3(stone.target);
+        w.f32(stone.launched);
+        w.u8(stone.heavy as u8);
     }
     w.u16(b.projectiles.len().min(1024) as u16);
     for p in b.projectiles.iter().take(1024) {
@@ -987,6 +1004,20 @@ pub fn apply_snapshot(b: &mut Battle, bytes: &[u8], me: Option<u32>) -> Result<A
             None
         };
     }
+    let ready = r.f32()?;
+    if let Some(battery) = &mut b.battery {
+        battery.ready = ready;
+    }
+    b.stone = if r.u8()? != 0 {
+        Some(crate::siege::Stone {
+            from: r.vec3()?,
+            target: r.vec3()?,
+            launched: r.f32()?,
+            heavy: r.u8()? != 0,
+        })
+    } else {
+        None
+    };
     let nproj = r.u16()? as usize;
     b.projectiles.clear();
     for _ in 0..nproj {
@@ -1207,4 +1238,38 @@ mod tests {
         let other = Battle::new(BattleConfig { seed: 42, ..config });
         assert!(apply_snapshot(&mut mirror, &encode_snapshot(&other, 1, &[], &[]), None).is_err());
     }
+}
+
+#[test]
+fn new_mounts_and_siege_fire_reach_the_mirror() {
+    let mut b = Battle::new(BattleConfig {
+        map: MapId::Beirut,
+        ..Default::default()
+    });
+    let i = b
+        .soldiers
+        .iter()
+        .position(|s| s.class == Class::CamelArcher)
+        .unwrap();
+    let stone = crate::siege::Stone {
+        from: Vec3::Y,
+        target: Vec3::X,
+        launched: 0.,
+        heavy: true,
+    };
+    b.stone = Some(stone);
+    let bytes = encode_snapshot(&b, 1, &[], &[Event::StoneImpact { pos: Vec3::ZERO }]);
+    b.stone = None;
+    b.soldiers[i].class = Class::Archer;
+    let applied = apply_snapshot(&mut b, &bytes, None).unwrap();
+    assert_eq!(b.stone, Some(stone));
+    assert_eq!(b.soldiers[i].class, Class::CamelArcher);
+    assert_eq!(
+        b.soldiers[i].mount.unwrap().health,
+        Class::CamelArcher.mount_health()
+    );
+    assert!(matches!(
+        applied.events.as_slice(),
+        [Event::StoneImpact { .. }]
+    ));
 }

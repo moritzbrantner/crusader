@@ -22,18 +22,6 @@ fn setting(name: &str, default: &str) -> String {
     env::var(name).unwrap_or_else(|_| default.to_owned())
 }
 
-fn map_of(name: &str) -> Option<MapId> {
-    Some(match name.trim().to_lowercase().as_str() {
-        "hattin" => MapId::Hattin,
-        "arsuf" => MapId::Arsuf,
-        "acre" => MapId::Acre,
-        "montgisard" => MapId::Montgisard,
-        "kerak" => MapId::Kerak,
-        "jerusalem" => MapId::Jerusalem,
-        _ => return None,
-    })
-}
-
 #[tokio::main]
 async fn main() -> Result<(), BoxError> {
     let port: u16 = setting("CRUSADER_PORT", "4433").parse()?;
@@ -41,7 +29,7 @@ async fn main() -> Result<(), BoxError> {
         Ok(list) => list
             .split(',')
             .filter(|s| !s.trim().is_empty())
-            .map(|s| map_of(s).ok_or_else(|| format!("CRUSADER_MAPS: no field called {s:?}")))
+            .map(|s| MapId::named(s).ok_or_else(|| format!("CRUSADER_MAPS: no field called {s:?}")))
             .collect::<Result<Vec<_>, _>>()?,
         Err(_) => MapId::ALL.to_vec(),
     };

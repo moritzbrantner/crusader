@@ -707,7 +707,7 @@ fn dress(class: Class, look: u32) -> Dress {
             ])),
             trousers: lin(200, 190, 160),
         },
-        Class::Archer | Class::HorseArcher => Dress {
+        Class::Archer | Class::HorseArcher | Class::CamelArcher => Dress {
             helm: Helm::Turban,
             coat: pick(&[
                 lin(230, 225, 205),

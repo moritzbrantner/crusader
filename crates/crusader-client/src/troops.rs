@@ -876,7 +876,7 @@ impl Troops {
                         false,
                     ));
                 }
-                Class::Spearman | Class::Archer | Class::HorseArcher => {
+                Class::Spearman | Class::Archer | Class::HorseArcher | Class::CamelArcher => {
                     let t = [
                         Vec3::splat(0.92),
                         Vec3::new(0.9, 0.85, 0.6),
@@ -1087,7 +1087,7 @@ impl Troops {
                 pick(&[lin(25, 60, 35), lin(30, 30, 35), lin(90, 25, 25)]),
             ),
             Class::Templar => (Outfit::KnightLight, lin(238, 236, 228)),
-            Class::HorseArcher => (
+            Class::HorseArcher | Class::CamelArcher => (
                 if look.is_multiple_of(2) {
                     Outfit::Soldier
                 } else {
@@ -1219,6 +1219,25 @@ impl Troops {
         }
         let globals = &mut horse.globals;
         horse.rig.globals(&anim.horse_pose, globals);
+        let turn = Quat::from_rotation_y(m.heading + std::f32::consts::PI);
+        let mut body = Mat4::from_rotation_translation(turn, s.pos);
+        if let Some(t) = dead {
+            // Down on its side: rolled about its length at the barrel's height.
+            let k = (t / 0.7).clamp(0.0, 1.0);
+            let k = k * k * (3.0 - 2.0 * k);
+            body = body
+                * Mat4::from_translation(Vec3::new(0.0, 1.0 - 0.62 * k, 0.0))
+                * Mat4::from_rotation_z(-1.45 * k)
+                * Mat4::from_translation(Vec3::new(0.0, -1.0, 0.0));
+        }
+        // The horse's bone frames carry its armature's scale: the seat keeps only place and turn.
+        let (_, seat_rot, seat_pos) =
+            (body * globals[horse.seat.joint] * horse.seat.offset).to_scale_rotation_translation();
+        let seat = Mat4::from_rotation_translation(seat_rot.normalize(), seat_pos);
+        // A camel uses the rider animation's seat, but has its own mesh and gait.
+        if s.class == Class::CamelArcher {
+            return Some(seat);
+        }
         self.palette.clear();
         for j in 0..n {
             self.palette.push(globals[j] * horse.rig.inv_bind[j]);
@@ -1233,17 +1252,6 @@ impl Troops {
             id
         };
         self.used += 1;
-        let turn = Quat::from_rotation_y(m.heading + std::f32::consts::PI);
-        let mut body = Mat4::from_rotation_translation(turn, s.pos);
-        if let Some(t) = dead {
-            // Down on its side: rolled about its length at the barrel's height.
-            let k = (t / 0.7).clamp(0.0, 1.0);
-            let k = k * k * (3.0 - 2.0 * k);
-            body = body
-                * Mat4::from_translation(Vec3::new(0.0, 1.0 - 0.62 * k, 0.0))
-                * Mat4::from_rotation_z(-1.45 * k)
-                * Mat4::from_translation(Vec3::new(0.0, -1.0, 0.0));
-        }
         let tint = team_color(s.team) * 1.3 + Vec3::splat(0.1);
         for p in &horse.parts {
             out.push(Instance {
@@ -1263,10 +1271,6 @@ impl Troops {
                 previous_world_from_local: None,
             });
         }
-        // The horse's bone frames carry its armature's scale: the seat keeps only place and turn.
-        let (_, seat_rot, seat_pos) =
-            (body * globals[horse.seat.joint] * horse.seat.offset).to_scale_rotation_translation();
-        let seat = Mat4::from_rotation_translation(seat_rot.normalize(), seat_pos);
         Some(seat)
     }
 

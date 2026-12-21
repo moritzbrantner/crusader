@@ -205,7 +205,7 @@ fn header(ui: &mut Ui, world: &mut World, fonts: &mut Fonts) {
         Font::Regular,
         rgba(225, 205, 170, 1.0),
         Align::Center,
-        "Battles of Outremer, 1177 – 1191",
+        "Battles of Outremer, 1177 – 1197",
     );
 }
 
@@ -285,13 +285,13 @@ fn battle_page(
         if hover && ui.clicked {
             menu.map = i;
         }
-        y += sz.y + 10.0 * k;
+        y += sz.y + 4.0 * k;
     }
     // The chosen field from above: its ground, banners and camps.
     if let Some(tex) = preview {
         let spec = maps::spec(MapId::ALL[menu.map]);
-        let ms = 236.0 * k;
-        let mp = Vec2::new(left + 92.0 * k, y + 8.0 * k);
+        let ms = 158.0 * k;
+        let mp = Vec2::new(left + 131.0 * k, y + 8.0 * k);
         ui.panel(
             mp - Vec2::splat(4.0 * k),
             Vec2::splat(ms + 8.0 * k),
@@ -521,7 +521,7 @@ fn main_page(
     let mut y = 222.0 * k;
     let c = &ctx.campaign;
     let campaign_line = match c.team {
-        None => "Six battles of the wars of Outremer, 1177 – 1191".to_string(),
+        None => "Eight battles of the wars of Outremer, 1177 – 1197".to_string(),
         Some(_) if crate::campaign::finished(c) => "The war is won".to_string(),
         Some(team) => {
             let next = crusader_sim::maps::spec(crate::campaign::BATTLES[c.next].map);
@@ -652,7 +652,7 @@ fn controls_help(ui: &mut Ui, world: &mut World, fonts: &mut Fonts) {
     );
 }
 
-/// The campaign: the six battles in order, and the next one's briefing.
+/// The campaign: the eight battles in order, and the next one's briefing.
 fn campaign_page(
     ui: &mut Ui,
     world: &mut World,
@@ -753,7 +753,7 @@ fn campaign_page(
                 17.0 * k,
                 Font::Regular,
                 rgba(230, 215, 185, 1.0),
-                "Fight the six battles of the wars between the Kingdom of Jerusalem and Saladin in order, from the rout at Montgisard to the march on Arsuf. Win each to march on to the next; the hosts grow larger and the enemy more seasoned as the war goes on. Your progress is kept between sessions.",
+                "Fight the eight battles of the wars in Outremer in order, from the rout at Montgisard to the advance to Beirut. Win each to march on to the next; the hosts grow larger and the enemy more seasoned as the war goes on. Your progress is kept between sessions.",
             );
             for (i, team) in [Team::Crusaders, Team::Saracens].into_iter().enumerate() {
                 if ui.button(
@@ -778,7 +778,7 @@ fn campaign_page(
                 "The war is won",
             );
             let text = format!(
-                "{} carried every field from Montgisard to Arsuf. You slew {} men and fell {} times along the way.",
+                "{} carried every field from Montgisard to Beirut. You slew {} men and fell {} times along the way.",
                 side_name(team),
                 c.kills,
                 c.deaths

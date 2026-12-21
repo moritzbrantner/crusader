@@ -1,4 +1,4 @@
-//! The campaign: the wars of Outremer from Montgisard to Arsuf, fought in order for one side.
+//! The campaign: the wars of Outremer from Montgisard to Beirut, fought in order for one side.
 //! Each battle must be won to march on to the next; the enemy grows harder and the hosts larger
 //! as the war goes on. Progress is kept in the `Save` scope of [`crate::settings`].
 
@@ -19,7 +19,7 @@ pub struct CampaignBattle {
     pub sultan: &'static str,
 }
 
-pub const BATTLES: [CampaignBattle; 6] = [
+pub const BATTLES: [CampaignBattle; 8] = [
     CampaignBattle {
         map: MapId::Montgisard,
         army_size: 40,
@@ -67,6 +67,22 @@ pub const BATTLES: [CampaignBattle; 6] = [
         hour: 0,
         cross: "King Richard marches south along the coast to Jaffa, the fleet at his right hand. At the forest of Arsuf the whole of Saladin's army falls upon the column. Keep the order until the moment to charge.",
         sultan: "The Franks' column crawls down the coast under a rain of arrows. At Arsuf the Sultan throws his whole army at their rearguard. Break their order and the Lionheart's march ends here.",
+    },
+    CampaignBattle {
+        map: MapId::Jaffa,
+        army_size: 68,
+        difficulty: 0.8,
+        hour: 1,
+        cross: "Land at Jaffa and drive inland. Take the ruined gate before the enemy can cut the beach road behind you.",
+        sultan: "Richard has landed on the coast. Cover the orchard with archers and ride down the beach road to split his line.",
+    },
+    CampaignBattle {
+        map: MapId::Beirut,
+        army_size: 72,
+        difficulty: 0.85,
+        hour: 3,
+        cross: "The road north leads to Beirut. Secure the siege camp to keep stones falling on the walls, then push through to the harbour.",
+        sultan: "Ride out through the pass to silence the siege engines. If the camp holds, draw the enemy into the narrow streets.",
     },
 ];
 
@@ -120,7 +136,7 @@ mod tests {
 
     #[test]
     fn battles_run_in_historical_order_and_grow_harder() {
-        let years = [1177, 1183, 1187, 1187, 1191, 1191];
+        let years = [1177, 1183, 1187, 1187, 1191, 1191, 1192, 1197];
         for (b, y) in BATTLES.iter().zip(years) {
             let spec = crusader_sim::maps::spec(b.map);
             assert!(
@@ -149,7 +165,10 @@ mod tests {
         assert_eq!((lost.next, lost.kills, lost.deaths), (2, 14, 5));
         let won = after_battle(c, true, 6, 0);
         assert_eq!(won.next, 3);
-        let mut last = Campaign { next: 5, ..c };
+        let mut last = Campaign {
+            next: BATTLES.len() - 1,
+            ..c
+        };
         last = after_battle(last, true, 0, 0);
         assert!(finished(&last));
         assert_eq!(after_battle(last, true, 0, 0).next, BATTLES.len());

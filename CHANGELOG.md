@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.0-beta.2 — Siege battles
+
+- Extended the campaign and multiplayer rotation with Jaffa and Beirut.
+- Added camel archers, spear bracing against charges and manual and automatic siege fire controlled
+  by the siege camp. The map and HUD warn of incoming stones.
+- Added loading briefings and a deployment lobby with live rosters and camp-only spawns
+  for riders. Solo battles now wait for the first deployment.
+- Softened repetitive terrain seams and varied grass coverage.
+- Clients and servers must both speak wire version 3.
+
 ## 0.4.0-beta.1 — first beta
 
 - Added timed directional parries, counterattack feedback, interrupts for aiming and reloading,

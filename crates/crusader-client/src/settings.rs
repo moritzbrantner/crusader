@@ -207,7 +207,7 @@ pub fn registry() -> SettingsRegistry {
     define(
         &mut r,
         keys::MENU_MAP,
-        index(5),
+        index(crusader_sim::maps::MapId::ALL.len() as i64 - 1),
         SettingValue::Integer(0),
         User,
     );

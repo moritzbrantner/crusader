@@ -7,6 +7,7 @@
 
 #![allow(clippy::too_many_arguments, clippy::needless_range_loop)]
 
+mod camel;
 mod campaign;
 mod content;
 mod display;
@@ -96,16 +97,7 @@ fn parse() -> Args {
         let next = args.get(i + 1).cloned().unwrap_or_default();
         match args[i].as_str() {
             "--screenshot" => a.screenshot = Some(next),
-            "--map" => {
-                a.map = match next.as_str() {
-                    "arsuf" => MapId::Arsuf,
-                    "acre" => MapId::Acre,
-                    "montgisard" => MapId::Montgisard,
-                    "kerak" => MapId::Kerak,
-                    "jerusalem" => MapId::Jerusalem,
-                    _ => MapId::Hattin,
-                }
-            }
+            "--map" => a.map = MapId::named(&next).unwrap_or(MapId::Hattin),
             "--seconds" => a.seconds = next.parse().unwrap_or(30.0),
             "--team" => {
                 a.team = if next == "saracens" {
@@ -151,6 +143,7 @@ fn parse() -> Args {
                     "archer" => Some(Archer),
                     "ghulam" => Some(Ghulam),
                     "horsearcher" => Some(HorseArcher),
+                    "camel" => Some(CamelArcher),
                     _ => None,
                 }
             }
@@ -295,6 +288,41 @@ fn headless(args: &Args, path: &str) {
         save(path, image.width, image.height, &image.rgba);
         return;
     }
+    if matches!(args.view.as_str(), "loading" | "lobby" | "menu") {
+        game.menu.map = MapId::ALL
+            .iter()
+            .position(|m| *m == args.map)
+            .unwrap_or_default();
+    }
+    if matches!(args.view.as_str(), "loading" | "lobby") {
+        use winit::keyboard::KeyCode;
+        game.backdrop_enabled = false;
+        game.menu.team = args.team;
+        game.menu.page = menu::Page::Battle;
+        let mut input = Input::default();
+        input.pressed.push(KeyCode::Enter);
+        let mut frame = game.frame(&mut world, &input, 1. / 60., size);
+        assert!(matches!(game.screen, Screen::Loading(_)));
+        if args.view == "lobby" {
+            input.end_frame();
+            if let Some(class) = args.class {
+                let roster = crusader_sim::soldier::classes(args.team);
+                if let Some(index) = roster.iter().position(|c| *c == class) {
+                    input.pressed.push(hud::CLASS_KEYS[index]);
+                }
+            }
+            frame = game.frame(&mut world, &input, 1. / 60., size);
+            let Screen::Battle(session) = &game.screen else {
+                panic!("lobby did not open")
+            };
+            assert_eq!(session.battle.time, 0.);
+        }
+        let image = gpu
+            .render(&mut viewport, &world, &frame.scene, &frame.instances)
+            .expect("render");
+        save(path, image.width, image.height, &image.rgba);
+        return;
+    }
     if args.view == "menu" {
         game.menu.page = args.page;
         if let Ok(servers) = std::env::var("CRUSADER_SERVERS") {
@@ -368,6 +396,20 @@ fn headless(args: &Args, path: &str) {
                 }
             }
             return;
+        }
+        if args.view == "vista" {
+            let field = &s.battle.spec;
+            let at = field.settlement_at;
+            let offset = match field.settlement {
+                crusader_sim::maps::Settlement::Castle => glam::Vec3::new(-56., 23., 83.),
+                crusader_sim::maps::Settlement::WalledCity => glam::Vec3::new(95., 28., 79.),
+                _ => glam::Vec3::new(41., 14., 36.),
+            };
+            let focus = glam::Vec3::new(at.x, s.battle.terrain.height(at.x, at.y) + 3., at.y);
+            let mut eye = focus + offset;
+            eye.y = eye.y.max(s.battle.terrain.height(eye.x, eye.z) + 12.);
+            s.fixed_camera = Some((eye, focus - glam::Vec3::Y * offset.length() * 0.13));
+            s.hide_hud = true;
         }
         if args.view == "sea" {
             let at = s.battle.points[1].pos;
@@ -757,6 +799,7 @@ fn lineup(s: &mut game::Session, pose: &str) {
         Class::Ghulam,
         Class::Templar,
         Class::HorseArcher,
+        Class::CamelArcher,
     ];
     for s in &mut b.soldiers {
         s.alive = false;
@@ -768,7 +811,7 @@ fn lineup(s: &mut game::Session, pose: &str) {
         } else {
             b.config.army_size + k - 3
         };
-        let x = (k as f32 - 4.5) * 2.0;
+        let x = (k as f32 - 5.0) * 2.0;
         let p = glam::Vec3::new(at.x + x, b.terrain.height(at.x + x, at.z) + 0.02, at.z);
         let sol = &mut b.soldiers[i];
         sol.alive = true;

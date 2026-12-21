@@ -94,6 +94,9 @@ pub struct Corpse {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Event {
+    StoneImpact {
+        pos: Vec3,
+    },
     Swing {
         soldier: usize,
         pos: Vec3,
@@ -251,6 +254,8 @@ pub struct Battle {
     pub tickets: [i32; 2],
     /// The tickets each side began with.
     pub start_tickets: [i32; 2],
+    pub(crate) battery: Option<crate::siege::Battery>,
+    pub stone: Option<crate::siege::Stone>,
     pub projectiles: Vec<Projectile>,
     pub stuck: Vec<StuckMissile>,
     pub corpses: Vec<Corpse>,
@@ -325,7 +330,7 @@ impl Battle {
         let mut destinations: Vec<Vec2> = spec.points.iter().map(|p| p.at).collect();
         destinations.extend(spec.bases);
         let nav = Nav::new(&terrain, &layout, spec.play_half, &destinations);
-        let points = spec
+        let points: Vec<_> = spec
             .points
             .iter()
             .enumerate()
@@ -352,6 +357,7 @@ impl Battle {
                     1 | 5 => classes[1],
                     2 | 6 => classes[2],
                     3 => classes[3],
+                    _ if team == Team::Saracens && k % 16 == 15 => Class::CamelArcher,
                     _ => classes[4],
                 };
 
@@ -411,6 +417,8 @@ impl Battle {
                 (spec.tickets[1] as f32 * config.army_size as f32 / 28.0) as i32,
             ],
             base_fields: [np, np + 1],
+            battery: crate::siege::Battery::new(&layout, &points),
+            stone: None,
             grid: Grid::new(spec.play_half + 10.0),
             spec,
             terrain,
@@ -524,7 +532,7 @@ impl Battle {
         s.prev_yaw = s.yaw;
         s.pitch = 0.0;
         s.mount = s.class.mounted().then_some(Mount {
-            health: HORSE_HEALTH,
+            health: s.class.mount_health(),
             heading: s.yaw,
             speed: 0.0,
             trample_t: 1.0,
@@ -655,7 +663,12 @@ impl Battle {
             if let Some(mut m) = s.mount {
                 // The horse: W and S its pace, A and D turn it; Shift gallops.
                 let throttle = c.movement.y;
-                let top = if c.sprint { GALLOP } else { CANTER };
+                let top = if c.sprint { GALLOP } else { CANTER }
+                    * if s.class == Class::CamelArcher {
+                        0.8
+                    } else {
+                        1.0
+                    };
                 let target = if throttle > 0.1 {
                     top * throttle.min(1.0)
                 } else if throttle < -0.1 {
@@ -796,8 +809,60 @@ impl Battle {
         self.trample();
         self.fly_missiles(dt);
         self.capture(dt);
+        self.bombard();
         self.reinforce();
         self.age_debris(dt);
+    }
+
+    pub fn has_battery(&self) -> bool {
+        self.battery.is_some()
+    }
+
+    pub fn siege_aim(&self, soldier: usize, yaw: f32) -> Option<crate::siege::Aim> {
+        self.battery
+            .as_ref()?
+            .aim(self.time, &self.points, self.soldiers.get(soldier)?, yaw)
+    }
+
+    pub fn fire_engine(&mut self, soldier: usize, yaw: f32) {
+        if self.stone.is_none()
+            && self.winner.is_none()
+            && let Some(aim) = self.siege_aim(soldier, yaw)
+            && aim.wait == 0.
+            && let Some(battery) = &mut self.battery
+        {
+            self.stone = Some(battery.launch(self.time, &self.points, aim));
+        }
+    }
+
+    fn bombard(&mut self) {
+        if let Some(stone) = self.stone {
+            if stone.remaining(self.time) > 0. {
+                return;
+            }
+            self.stone = None;
+            self.events.push(Event::StoneImpact { pos: stone.target });
+            for i in 0..self.soldiers.len() {
+                let soldier = &self.soldiers[i];
+                let delta = soldier.pos - stone.target;
+                let scale = 1. - delta.length() / stone.radius();
+                if soldier.alive && scale > 0. {
+                    self.damage(
+                        i,
+                        None,
+                        scale * if stone.heavy { 155. } else { 115. },
+                        BodyPart::Body,
+                        DamageType::Blunt,
+                        soldier.pos,
+                        delta.normalize_or(Vec3::Y),
+                        true,
+                        if stone.heavy { "trebuchet" } else { "mangonel" },
+                    );
+                }
+            }
+        } else if let Some(battery) = &mut self.battery {
+            self.stone = battery.fire(self.time, &self.points);
+        }
     }
 
     /// The action state machine of soldier `i`.
@@ -1514,6 +1579,25 @@ impl Battle {
                 }
             });
             if let Some(j) = victim {
+                let defender = &self.soldiers[j];
+                if defender.braced() && defender.forward().dot(-fwd) > 0.7 {
+                    if let Some(m) = &mut self.soldiers[i].mount {
+                        m.speed = 0.;
+                        m.trample_t = 0.;
+                    }
+                    self.damage(
+                        i,
+                        Some(j),
+                        speed * 12.,
+                        BodyPart::Horse,
+                        DamageType::Pierce,
+                        pos + Vec3::Y,
+                        -fwd,
+                        false,
+                        "braced spear",
+                    );
+                    continue;
+                }
                 if let Some(m) = &mut self.soldiers[i].mount {
                     m.trample_t = 0.0;
                     m.speed *= 0.7;
@@ -1980,5 +2064,104 @@ impl Battle {
         s.deaths = s.deaths.max(1);
         s.respawn_at = s.respawn_at.min(now);
         self.brains[i].reset();
+    }
+}
+
+#[test]
+fn siege_fire_needs_a_secure_camp_and_hits_only_the_marked_ground() {
+    for map in [MapId::Acre, MapId::Jerusalem, MapId::Beirut, MapId::Kerak] {
+        let mut b = Battle::new(BattleConfig {
+            map,
+            ..Default::default()
+        });
+        let camp = b
+            .points
+            .iter()
+            .position(|p| p.name.contains("Camp"))
+            .unwrap();
+        let enemy = 1 - team_index(b.points[camp].owner.unwrap());
+        b.points[camp].counts[enemy] = 1;
+        b.points[1].counts[enemy] = 2;
+        b.time = 20.;
+        b.bombard();
+        assert!(b.stone.is_none());
+        b.points[camp].counts[enemy] = 0;
+        b.time += 2.;
+        b.bombard();
+        let stone = b.stone.unwrap_or_else(|| panic!("no battery on {map:?}"));
+        assert_eq!(stone.target, b.points[1].pos);
+        assert!(stone.position(b.time + 2.).y > stone.target.y);
+        b.soldiers[1].pos = stone.target;
+        b.soldiers[2].pos = stone.target + Vec3::X * 10.;
+        let safe = b.soldiers[2].health;
+        b.time += stone.flight();
+        b.bombard();
+        assert!(b.stone.is_none());
+        assert!(b.soldiers[1].hurt_t == 0.);
+        assert_eq!(b.soldiers[2].health, safe);
+    }
+}
+
+#[test]
+fn planted_spears_stop_a_frontal_charge_but_leave_the_flank_open() {
+    let mut b = Battle::new(BattleConfig::default());
+    let rider = 7;
+    let foot = b.config.army_size + 1;
+    for s in &mut b.soldiers {
+        s.alive = false;
+    }
+    b.soldiers[rider].alive = true;
+    b.soldiers[rider].pos = Vec3::ZERO;
+    let defender = &mut b.soldiers[foot];
+    defender.alive = true;
+    defender.grounded = true;
+    defender.pos = Vec3::NEG_Z;
+    defender.vel = Vec3::ZERO;
+    defender.yaw = std::f32::consts::PI;
+    defender.action = Action::Block {
+        t: 0.6,
+        dir: AttackDir::Thrust,
+    };
+    let health = defender.health;
+    b.grid.rebuild(&b.soldiers);
+    for front in [true, false] {
+        let mount = b.soldiers[rider].mount.as_mut().unwrap();
+        mount.heading = 0.;
+        mount.speed = 8.;
+        mount.trample_t = 1.;
+        b.trample();
+        if front {
+            assert_eq!(b.soldiers[foot].health, health);
+            assert_eq!(b.soldiers[rider].mount.unwrap().speed, 0.);
+            assert!(b.soldiers[rider].mount.unwrap().health < HORSE_HEALTH);
+            b.soldiers[foot].yaw = 0.;
+        } else {
+            assert!(b.soldiers[foot].health < health);
+        }
+    }
+}
+
+#[test]
+fn operating_an_engine_requires_a_nearby_crew_and_respects_the_reload() {
+    let mut b = Battle::new(BattleConfig {
+        map: MapId::Acre,
+        ..Default::default()
+    });
+    let operator = 1;
+    for kind in [layout::PropKind::Trebuchet, layout::PropKind::Mangonel] {
+        let engine = b.layout.props.iter().find(|p| p.kind == kind).unwrap().pos;
+        let target = b.points[1].pos;
+        let offset = engine - target;
+        let yaw = offset.x.atan2(offset.z);
+        b.soldiers[operator].pos = engine + Vec3::X * 12.;
+        assert!(b.siege_aim(operator, yaw).is_none());
+        b.soldiers[operator].pos = engine + Vec3::X * 2.;
+        b.fire_engine(operator, yaw);
+        let stone = b.stone.take().expect("within reach and aimed at breach");
+        assert_eq!(stone.heavy, kind == layout::PropKind::Trebuchet);
+        assert_eq!(stone.target, target);
+        b.fire_engine(operator, yaw);
+        assert!(b.stone.is_none());
+        b.time += 20.;
     }
 }
