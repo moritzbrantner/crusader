@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Attached Ranger shoulder, arm, hand and shin protection to animated sockets.
+  Added finger grips, shield guard heights, planted strike footwork and a longer lance
+  whose couched tip follows the simulated hit point.
 - Added distant ridges, moving daylight clouds, terrain variation, woven clothing and
   tensioned tent roofs. Retuned sunlight and haze and pulled the mounted camera back.
 - Added ambient occlusion and bloom to Medium and High graphics. Use `--quality`

@@ -358,6 +358,11 @@ fn image_path(d: &Doc, texture: usize) -> Option<PathBuf> {
     Some(d.dir.join(uri))
 }
 
+// glTF defaults both multipliers to one, even without a texture.
+fn pbr_factor(pbr: Option<&Value>, key: &str) -> f32 {
+    pbr.and_then(|p| p[key].as_f64()).unwrap_or(1.0) as f32
+}
+
 fn material(
     world: &mut World,
     d: &Doc,
@@ -392,12 +397,6 @@ fn material(
             )
         })
         .unwrap_or(Vec4::ONE);
-    let rough = pbr
-        .and_then(|p| p["roughnessFactor"].as_f64())
-        .unwrap_or(0.8) as f32;
-    let metal = pbr
-        .and_then(|p| p["metallicFactor"].as_f64())
-        .unwrap_or(0.0) as f32;
     let mut texture = |index: Option<u64>, srgb| {
         index
             .and_then(|t| image_path(d, t as usize))
@@ -429,14 +428,8 @@ fn material(
             factor
         },
         base_color_texture: tex.or_else(|| cloth.then_some(textures.weave)),
-        perceptual_roughness: rough.max(0.35),
-        metallic: if metallic_roughness_texture.is_some()
-            && pbr.is_some_and(|p| p["metallicFactor"].is_null())
-        {
-            1.0
-        } else {
-            metal
-        },
+        perceptual_roughness: pbr_factor(pbr, "roughnessFactor").max(0.35),
+        metallic: pbr_factor(pbr, "metallicFactor"),
         metallic_roughness_texture,
         normal_map_texture,
         alpha_mode: match blend {
@@ -688,30 +681,29 @@ pub struct Clip {
 }
 
 impl Clip {
-    /// Writes the clip's pose at `t` into `out` (joints the clip does not animate keep the rig's
-    /// rest), for the joints `mask` admits.
-    pub fn sample(&self, rig: &Rig, t: f32, out: &mut [Trs], mask: impl Fn(usize) -> bool) {
+    /// Layer keyed channels over the previous pose, preserving locomotion and unkeyed joints.
+    pub fn sample(&self, t: f32, out: &mut [Trs], mask: impl Fn(usize) -> bool) {
         for (j, tr) in self.tracks.iter().enumerate() {
-            if !mask(j) {
+            if !mask(j) || (tr.t.is_none() && tr.r.is_none() && tr.s.is_none()) {
                 continue;
             }
-            let rest = rig.rest[j];
+            let prior = out[j];
             out[j] = Trs {
                 t: tr
                     .t
                     .as_ref()
                     .map(|k| k.at(t, |a, b, f| a.lerp(b, f)))
-                    .unwrap_or(rest.t),
+                    .unwrap_or(prior.t),
                 r: tr
                     .r
                     .as_ref()
                     .map(|k| k.at(t, |a, b, f| a.slerp(b, f)))
-                    .unwrap_or(rest.r),
+                    .unwrap_or(prior.r),
                 s: tr
                     .s
                     .as_ref()
                     .map(|k| k.at(t, |a, b, f| a.lerp(b, f)))
-                    .unwrap_or(rest.s),
+                    .unwrap_or(prior.s),
             };
         }
     }
@@ -882,4 +874,44 @@ fn distant_models_keep_skinning_attached_to_the_source_vertices() {
         assert_eq!(far.weights[k], data.weights[old]);
         assert_eq!(far.normals[k], data.normals[old]);
     }
+}
+
+#[test]
+fn sparse_grip_changes_only_the_keyed_finger_rotation() {
+    let original = Trs {
+        t: Vec3::Y,
+        r: Quat::from_rotation_x(0.4),
+        s: Vec3::ONE,
+    };
+    let curl = Quat::from_rotation_z(1.);
+    let clip = Clip {
+        name: "grip".into(),
+        duration: 1.,
+        tracks: vec![
+            Track::default(),
+            Track {
+                r: Some(Keys {
+                    times: vec![0.],
+                    values: vec![curl],
+                    step: false,
+                }),
+                ..Default::default()
+            },
+        ],
+    };
+    let mut pose = [original; 2];
+    clip.sample(0., &mut pose, |_| true);
+    assert_eq!(pose[0].matrix(), original.matrix());
+    assert_eq!(pose[1].r, curl);
+    assert_eq!(pose[1].t, original.t);
+    assert_eq!(pose[1].s, original.s);
+}
+
+#[test]
+fn omitted_material_factors_preserve_steel_and_explicit_zero_preserves_cloth() {
+    let steel = serde_json::json!({"roughnessFactor": 0.32});
+    let cloth = serde_json::json!({"metallicFactor": 0.0});
+    assert_eq!(pbr_factor(Some(&steel), "metallicFactor"), 1.0);
+    assert_eq!(pbr_factor(Some(&cloth), "metallicFactor"), 0.0);
+    assert_eq!(pbr_factor(Some(&cloth), "roughnessFactor"), 1.0);
 }

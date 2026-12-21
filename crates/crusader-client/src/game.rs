@@ -1579,6 +1579,7 @@ fn build_frame(
                 grounded: sol.grounded,
                 dead_for: None,
                 mount: sol.mount,
+                lance_tip: sol.lance_world().map(|(_, tip)| tip + (p.pos - sol.pos)),
                 shield: sol.shield_hp > 0.0,
             };
             let first_part = instances.len();
@@ -1613,6 +1614,7 @@ fn build_frame(
                 grounded: true,
                 dead_for: Some((b.time - c.died_at, c.fall)),
                 mount: None,
+                lance_tip: None,
                 shield: true,
             };
             let key = (1u64 << 40)

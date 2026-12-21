@@ -2,9 +2,10 @@
 //! timed from the simulation's state, and one GPU joint palette per drawn soldier.
 //!
 //! Locomotion plays on the whole body, timed by distance walked so feet do not slide; blows,
-//! blocks, draws and reloads play on the upper body over it. A blow's clip is timed to the
-//! simulation: its wind-up spans the soldier's wind-up, its fastest moment (where the hand
-//! moves quickest, found when the clips load) falls in the middle of the simulation's blow.
+//! blocks and draws layer over it while moving. Planted strikes use the authored footwork.
+//! A blow's clip is timed to the simulation. Its wind-up spans the soldier's wind-up.
+//! Its fastest moment (where the hand moves quickest, found when the clips load)
+//! falls in the middle of the simulation's blow.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -66,6 +67,120 @@ impl Item {
     }
 }
 
+/// Rigid pieces are authored in the Ranger's rest space. Resolve their published
+/// attachment frames once. Keep the existing headgear and cloth silhouettes.
+struct Armour {
+    part: Part,
+    socket: Socket,
+    detail: bool,
+}
+
+fn armour_socket(node: &str) -> Option<(String, bool)> {
+    let (_, piece) = node.split_once('.')?;
+    if piece == "belt" {
+        return Some(("pelvis.armor".into(), false));
+    }
+    let (piece, side) = piece.rsplit_once('_')?;
+    if !matches!(side, "l" | "r") {
+        return None;
+    }
+    let (joint, detail) = match piece {
+        "spaulder" => ("clavicle", false),
+        "pauldron" => ("upperarm", false),
+        "cuff" | "couter" => ("lowerarm", true),
+        "gauntlet" => ("hand", true),
+        "greave" => ("calf", false),
+        _ => return None,
+    };
+    Some((format!("{joint}_{side}.armor"), detail))
+}
+
+fn load_armour(
+    world: &mut World,
+    fig: &Path,
+    textures: &mut Textures,
+    sockets: &HashMap<String, Socket>,
+    kit: &str,
+) -> Vec<Armour> {
+    let path = fig.join(format!("armor.{kit}.default.gltf"));
+    let parts = match humanoid::load_rigid(world, &path, textures) {
+        Ok(parts) => parts,
+        Err(e) => {
+            eprintln!("crusader: optional {kit} armour unavailable ({e})");
+            return vec![];
+        }
+    };
+    parts
+        .into_iter()
+        .filter_map(|part| {
+            let (id, detail) = armour_socket(&part.name)?;
+            let socket = *sockets.get(&id)?;
+            Some(Armour {
+                part,
+                socket,
+                detail,
+            })
+        })
+        .collect()
+}
+
+fn shield_guard(dir: AttackDir) -> &'static str {
+    match dir {
+        AttackDir::Overhead => "Shield_Guard_High_Loop",
+        AttackDir::Thrust => "Shield_Guard_Low_Loop",
+        AttackDir::Left | AttackDir::Right => "Shield_Guard_Mid_Loop",
+    }
+}
+
+fn grip_layers(
+    weapon: MeleeWeapon,
+    shield: bool,
+    ranged: Option<RangedWeapon>,
+) -> [Option<&'static str>; 2] {
+    match ranged {
+        Some(RangedWeapon::Crossbow) => [Some("Grip_Crossbow_R"), Some("Grip_Crossbow_L")],
+        Some(_) => [None, Some("Grip_Bow_L")],
+        None => {
+            let shaft = matches!(weapon, MeleeWeapon::Spear | MeleeWeapon::Lance);
+            let right = if shaft {
+                "Grip_Staff_R"
+            } else {
+                "Grip_Weapon_R"
+            };
+            let left = if shield {
+                Some("Grip_Shield_L")
+            } else if melee_stats(weapon).two_handed {
+                Some(if shaft {
+                    "Grip_Staff_L"
+                } else {
+                    "Grip_Weapon_L"
+                })
+            } else {
+                None
+            };
+            [Some(right), left]
+        }
+    }
+}
+
+/// Keep the grip anchored to the animated palm while matching the simulated
+/// point through the horse's gait. The lance mesh extends three metres from grip.
+fn lance_frame(hand: Mat4, tip: Option<Vec3>) -> Mat4 {
+    let Some(tip) = tip else {
+        return hand;
+    };
+    let grip = hand.w_axis.truncate();
+    let delta = tip - grip;
+    let Some(axis) = delta.try_normalize() else {
+        return hand;
+    };
+    Mat4::from_scale_rotation_translation(
+        Vec3::new(1., delta.length() / 3., 1.),
+        Quat::from_rotation_arc(Vec3::Y, axis),
+        grip,
+    )
+}
+
 struct Timing {
     windup: f32,
     strike: f32,
@@ -89,6 +204,9 @@ pub struct Troops {
     sockets: HashMap<String, Socket>,
     outfits: HashMap<Outfit, Vec<Part>>,
     items: HashMap<Item, (Vec<Part>, Mat4)>,
+    knight_armour: Vec<Armour>,
+    soldier_armour: Vec<Armour>,
+    lance: [MeshId; 2],
     gear: Headgear,
     skins: Vec<SkinId>,
     used: usize,
@@ -386,6 +504,34 @@ impl Troops {
         rig.globals(&rig.rest, &mut bind_globals);
         let mut troops = Self {
             timing: HashMap::new(),
+            knight_armour: load_armour(world, &fig, &mut textures, &sockets, "knight"),
+            soldier_armour: load_armour(world, &fig, &mut textures, &sockets, "soldier"),
+            lance: [
+                world.add_mesh(
+                    &lathe(
+                        &[
+                            (0.026, -0.6),
+                            (0.023, -0.15),
+                            (0.018, 0.12),
+                            (0.024, 0.15),
+                            (0.014, 2.77),
+                        ],
+                        10,
+                        Vec4::ONE,
+                        true,
+                    )
+                    .build(),
+                ),
+                world.add_mesh(
+                    &lathe(
+                        &[(0.018, 2.68), (0.018, 2.78), (0.035, 2.83), (0., 3.)],
+                        8,
+                        Vec4::ONE,
+                        true,
+                    )
+                    .build(),
+                ),
+            ],
             gear: headgear(world),
             scratch: rig.rest.clone(),
             globals: Vec::new(),
@@ -414,13 +560,14 @@ impl Troops {
         let mut pose = self.rig.rest.clone();
         let mut g = Vec::new();
         for name in names {
+            pose.clone_from(&self.rig.rest);
             let clip = &self.clips[&name];
             let steps = 60;
             let mut prev: Option<Vec3> = None;
             let mut best = (0.0f32, 0.0f32);
             for k in 0..=steps {
                 let t = clip.duration * k as f32 / steps as f32;
-                clip.sample(&self.rig, t, &mut pose, |_| true);
+                clip.sample(t, &mut pose, |_| true);
                 self.rig.globals(&pose, &mut g);
                 let hand = g[self.hand_r].w_axis.truncate();
                 if let Some(p) = prev {
@@ -482,7 +629,7 @@ impl Troops {
         let local = rot.inverse() * Vec3::new(s.vel.x, 0.0, s.vel.z);
         let speed = local.length();
         let ranged = s.wield == Wield::Ranged;
-        let shield = info.shield.is_some() && !ranged && !stats.two_handed;
+        let shield = s.shield && info.shield.is_some() && !ranged && !stats.two_handed;
         let idle = match (ranged, info.ranged, info.melee) {
             (true, Some(RangedWeapon::Crossbow), _) => "Crossbow_Idle_Loop",
             (true, _, _) => "Bow_Idle_Loop",
@@ -554,13 +701,14 @@ impl Troops {
                 loco_speed / nominal / c.duration
             };
             anim.phase = (anim.phase + dt * rate).fract();
-            c.sample(&self.rig, anim.phase * c.duration, &mut pose, |_| true);
+            c.sample(anim.phase * c.duration, &mut pose, |_| true);
         }
 
         // Actions over it.
         let blow = |dir: AttackDir| -> &'static str {
             match info.melee {
-                MeleeWeapon::Spear => match dir {
+                MeleeWeapon::Dagger if dir == AttackDir::Thrust => "Dagger_Stab_R",
+                MeleeWeapon::Spear | MeleeWeapon::Lance => match dir {
                     AttackDir::Overhead => "Spear_Thrust_B",
                     _ => "Spear_Thrust_A",
                 },
@@ -595,6 +743,7 @@ impl Troops {
             Some(("Death01", t, true))
         } else {
             match s.action {
+                Action::Ready { .. } if s.lance_tip.is_some() => None,
                 Action::Ready { dir, t } => {
                     let name = blow(dir);
                     let w = self.timing.get(name).map(|x| x.windup).unwrap_or(0.3);
@@ -624,9 +773,9 @@ impl Troops {
                         Some((name, k + (t / dur).min(1.0) * (d - k) * 0.6, false))
                     }
                 }
-                Action::Block { t, .. } => {
+                Action::Block { dir, t } => {
                     if shield {
-                        Some(("Shield_Block_Loop", t, false))
+                        Some((shield_guard(dir), t, false))
                     } else {
                         let d = self.clip(parry).map(|c| c.duration).unwrap_or(1.0);
                         Some((parry, (t * 2.0).min(d * 0.3), false))
@@ -687,7 +836,11 @@ impl Troops {
                 Action::Switch { t } => Some(("Sword_Draw", t * 1.5, false)),
                 Action::Idle => {
                     if ranged && info.ranged == Some(RangedWeapon::Crossbow) {
-                        Some(("Crossbow_Idle_Loop", 0.0, false))
+                        Some((
+                            "Crossbow_Idle_Loop",
+                            anim.phase * self.clip("Crossbow_Idle_Loop").map_or(1., |c| c.duration),
+                            false,
+                        ))
                     } else {
                         None
                     }
@@ -704,7 +857,28 @@ impl Troops {
                 t.min(c.duration)
             };
             let upper = &self.rig.upper;
-            c.sample(&self.rig, t, &mut pose, |j| full || upper[j]);
+            let planted = riding.is_none()
+                && s.grounded
+                && speed < 0.25
+                && matches!(
+                    s.action,
+                    Action::Ready { .. }
+                        | Action::Swing { .. }
+                        | Action::Recover { bounced: false, .. }
+                );
+            let whole = (full && riding.is_none()) || planted;
+            c.sample(t, &mut pose, |j| whole || upper[j]);
+        }
+        // Grip clips key fingers only. Keep the drawing hand free for the string.
+        if s.dead_for.is_none() {
+            for name in grip_layers(info.melee, shield, info.ranged.filter(|_| ranged))
+                .into_iter()
+                .flatten()
+            {
+                if let Some(grip) = self.clip(name) {
+                    grip.sample(0., &mut pose, |_| true);
+                }
+            }
         }
 
         // Smooth toward the target pose: clip switches blend over a few frames.
@@ -838,6 +1012,29 @@ impl Troops {
             appearance: Appearance { tint, fade: 1.0 },
             previous_world_from_local: None,
         };
+        let armour = match outfit {
+            Outfit::KnightLight | Outfit::Knight => self.knight_armour.as_slice(),
+            Outfit::SoldierLight | Outfit::Soldier => self.soldier_armour.as_slice(),
+            _ => &[],
+        };
+        for Armour {
+            part,
+            socket,
+            detail,
+        } in armour
+        {
+            if s.distant && *detail {
+                continue;
+            }
+            let m = body * globals[socket.joint] * socket.offset;
+            out.push(plain(
+                if s.distant { part.far_mesh } else { part.mesh },
+                part.material,
+                m,
+                Vec3::ONE,
+                shadows,
+            ));
+        }
         if !first_person {
             match s.class {
                 Class::Knight | Class::Hospitaller | Class::Templar => {
@@ -920,6 +1117,15 @@ impl Troops {
                 .get(id)
                 .map(|s| body * globals[s.joint] * s.offset)
         };
+        if info.melee == MeleeWeapon::Lance
+            && !ranged
+            && let Some(hand) = socket("hand_r.staff")
+        {
+            let m = lance_frame(hand, s.lance_tip);
+            for (mesh, material) in self.lance.into_iter().zip([mats.shaft, mats.steel]) {
+                out.push(plain(mesh, material, m, Vec3::ONE, shadows));
+            }
+        }
         let mut hold = |item: Item, at: Option<Mat4>, tint: Vec3| {
             if let (Some(m), Some((parts, grip))) = (at, self.items.get(&item)) {
                 let m = m * grip.inverse();
@@ -967,8 +1173,13 @@ impl Troops {
                 }
             }
             hold(melee_item, socket("hip_l.stowed"), Vec3::ONE);
-        } else {
-            hold(melee_item, socket("hand_r.weapon"), Vec3::ONE);
+        } else if info.melee != MeleeWeapon::Lance {
+            let frame = if melee_item == Item::Spear {
+                "hand_r.staff"
+            } else {
+                "hand_r.weapon"
+            };
+            hold(melee_item, socket(frame), Vec3::ONE);
         }
         if info.ranged.is_some() && !first_person {
             hold(Item::Quiver, socket("back.quiver"), Vec3::ONE);
@@ -1123,6 +1334,7 @@ pub struct DrawSoldier {
     pub grounded: bool,
     pub dead_for: Option<(f32, Vec3)>,
     pub mount: Option<Mount>,
+    pub lance_tip: Option<Vec3>,
     /// Whether the shield (if the class bears one) is still whole.
     pub shield: bool,
 }
@@ -1212,7 +1424,7 @@ impl Troops {
         let pose = &mut horse.scratch;
         pose.clone_from(&horse.rig.rest);
         if let Some(c) = horse.clips.get(clip) {
-            c.sample(&horse.rig, anim.phase * c.duration, pose, |_| true);
+            c.sample(anim.phase * c.duration, pose, |_| true);
         }
         if anim.horse_pose.len() != n || dead.is_some() {
             anim.horse_pose.clone_from(pose);
@@ -1313,6 +1525,7 @@ impl Troops {
             dead_for: Some((since, Vec3::X)),
             shield: false,
             mount: None,
+            lance_tip: None,
         };
         let m = Mount {
             health: 0.0,
@@ -1333,5 +1546,55 @@ impl Troops {
             Some(since),
         );
         self.states.insert(key, anim);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn armour_uses_the_matching_limb_and_retains_the_existing_helmet() {
+        for (piece, socket, detail) in [
+            ("knight.spaulder_l", "clavicle_l.armor", false),
+            ("knight.cuff_r", "lowerarm_r.armor", true),
+            ("soldier.greave_r", "calf_r.armor", false),
+            ("soldier.belt", "pelvis.armor", false),
+        ] {
+            assert_eq!(armour_socket(piece), Some((socket.to_owned(), detail)));
+        }
+        assert_eq!(armour_socket("knight.bascinet"), None);
+        assert_eq!(armour_socket("soldier.kettle-hat"), None);
+    }
+
+    #[test]
+    fn lance_grip_and_point_follow_separate_frames() {
+        let hand = Mat4::from_translation(Vec3::new(1.0, 1.9, -1.));
+        assert_eq!(lance_frame(hand, None), hand);
+        for tip in [Vec3::new(0.9, 1.7, -4.), Vec3::new(4., 1.5, -1.)] {
+            let frame = lance_frame(hand, Some(tip));
+            assert_eq!(frame.transform_point3(Vec3::ZERO), hand.w_axis.truncate());
+            assert!(frame.transform_point3(Vec3::Y * 3.).distance(tip) < 1e-5);
+        }
+    }
+
+    #[test]
+    fn grips_follow_weapon_and_shield_state() {
+        assert_eq!(
+            grip_layers(MeleeWeapon::Spear, true, None),
+            [Some("Grip_Staff_R"), Some("Grip_Shield_L")]
+        );
+        assert_eq!(
+            grip_layers(MeleeWeapon::ArmingSword, false, None),
+            [Some("Grip_Weapon_R"), None]
+        );
+        assert_eq!(
+            grip_layers(MeleeWeapon::Dagger, false, Some(RangedWeapon::CompositeBow)),
+            [None, Some("Grip_Bow_L")]
+        );
+        assert_ne!(
+            shield_guard(AttackDir::Thrust),
+            shield_guard(AttackDir::Overhead)
+        );
     }
 }

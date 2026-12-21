@@ -277,6 +277,17 @@ layer is a textured cap above the camera. The engine's physical sky lights the s
 For a new untextured garment, register its material in `humanoid::material` to generate
 fabric coordinates in the bind pose before mesh simplification.
 
+The client attaches selected pieces from the knight and soldier armour files fetched
+by `scripts/fetch-humanoid.sh`. In `troops.rs`, map each new rigid piece to the matching
+Ranger socket in `armour_socket`. Set the detail flag for small pieces that can drop out
+at distance. Check both skin variants with `--view lineup --pose block` and `--pose aim`.
+Grip layers change only keyed channels. Stationary attacks can use authored footwork,
+while moving fighters and riders retain their locomotion or saddle pose.
+The couched lance reaches the simulation target from the animated palm. Dedicated seated
+combat clips and period armour are tracked in asset-tooling
+[#1210](https://github.com/moritzbrantner/asset-tooling/issues/1210) and
+[#1213](https://github.com/moritzbrantner/asset-tooling/issues/1213).
+
 Outfits, mounts and equipment share the glTF detail path in `humanoid.rs`. Add new models
 through the existing skinned or rigid loader. Large parts get a compact mesh at load time,
 using the original skin and surface streams. Small or hard-to-simplify parts retain the
