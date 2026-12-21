@@ -1,0 +1,45 @@
+[package]
+name = "crusader-client"
+description = "First-person crusader battles, drawn by render-engine"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "crusader"
+path = "src/main.rs"
+
+[dependencies]
+crusader-sim.workspace = true
+render-engine.workspace = true
+glam.workspace = true
+wgpu = "30.0.1"
+winit = "0.30.13"
+pollster = "1.0.1"
+# The drawn UI's fonts: glyphs rasterized into an atlas on demand.
+fontdue = "0.9.5"
+web-time = "1.1.0"
+png = "0.18.1"
+# The Poly Haven surfaces imported from asset-tooling (JPEG).
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png"] }
+# asset-tooling's humanoid: its packed glTF (meshopt, quantized) and KTX2 textures.
+gltf = { version = "=1.4.1", default-features = false, features = ["utils", "names", "allow_empty_texture"] }
+serde_json = "1.0.157"
+settings-core.workspace = true
+crusader-server.workspace = true
+bytemuck = "1.25.2"
+meshopt = "=0.7.0"
+render-engine-kits = { git = "https://github.com/moritzbrantner/render-engine", branch = "main" }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# Linux builds need ALSA headers (libasound2-dev) for kira's cpal output.
+game-audio = { workspace = true, features = ["kira"] }
+# game-audio enables kira's ogg and wav containers but not their codecs: without these every
+# clip fails to decode ("unsupported audio codec"). Cargo unifies the features. Drop this once
+# game-audio enables `vorbis` and `pcm` itself.
+kira = { version = "0.12", default-features = false, features = ["vorbis", "pcm"] }
+
+[lints]
+workspace = true
