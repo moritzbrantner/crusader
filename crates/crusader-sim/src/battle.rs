@@ -244,6 +244,7 @@ pub struct Battle {
     pub config: BattleConfig,
     pub spec: MapSpec,
     pub hour: maps::Hour,
+    pub(crate) sandbox: bool,
     pub terrain: Terrain,
     pub layout: Layout,
     pub physics: Physics,
@@ -327,9 +328,16 @@ impl CapturePoint {
 
 impl Battle {
     pub fn new(config: BattleConfig) -> Self {
+        Self::build(config, None)
+    }
+
+    pub(crate) fn build(config: BattleConfig, round: Option<crate::sandbox::Round>) -> Self {
         let spec = maps::spec(config.map);
-        let terrain = Terrain::generate(&spec);
-        let layout = layout::build(&spec, &terrain);
+        let mut terrain = Terrain::generate(&spec);
+        let mut layout = layout::build(&spec, &terrain);
+        if round.is_some() {
+            crate::sandbox::prepare_ring(&mut terrain, &mut layout);
+        }
         let physics = Physics::new(&terrain, &layout);
         let mut destinations: Vec<Vec2> = spec.points.iter().map(|p| p.at).collect();
         destinations.extend(spec.bases);
@@ -422,6 +430,7 @@ impl Battle {
                 .map(|weight| ((20 * config.army_size + 260) * weight as usize / 220) as i32),
             deadline: Some(MATCH_SECONDS),
             hour: maps::Hour::Own,
+            sandbox: round.is_some(),
             base_fields: [np, np + 1],
             battery: crate::siege::Battery::new(&layout, &points),
             stone: None,
@@ -457,6 +466,14 @@ impl Battle {
             stats: [TeamStats::default(); 2],
             start_tickets: [0, 0],
         };
+        if let Some(round) = round {
+            battle.battery = None;
+            battle.deadline = None;
+            battle.start_tickets = battle.tickets;
+            round.deploy(&mut battle);
+            battle.events.clear();
+            return battle;
+        }
         // Deploy both armies (the player waits for the spawn screen).
         for i in 0..n {
             if i != battle.player {
@@ -513,7 +530,7 @@ impl Battle {
         Vec3::new(p.x, self.terrain.height(p.x, p.y) + 0.05, p.y)
     }
 
-    fn spawn(&mut self, i: usize, at: Vec3) {
+    pub(crate) fn spawn(&mut self, i: usize, at: Vec3) {
         let s = &mut self.soldiers[i];
         let info = class_info(s.class);
         s.alive = true;
@@ -817,9 +834,13 @@ impl Battle {
         }
         self.trample();
         self.fly_missiles(dt);
-        self.capture(dt);
-        self.bombard();
-        self.reinforce();
+        if self.sandbox {
+            self.finish_round();
+        } else {
+            self.capture(dt);
+            self.bombard();
+            self.reinforce();
+        }
         self.age_debris(dt);
     }
 
