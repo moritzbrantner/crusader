@@ -31,7 +31,7 @@ Built on the owner's stack:
 | Networking | [game-server](https://github.com/moritzbrantner/game-server) | server-authoritative matches over WebTransport (HTTP/3, QUIC datagrams): admission, command sequencing, snapshot fragmentation, reconnects within a grace window, graceful drain |
 
 **0.4.0-beta.2** includes solo training, a campaign, skirmishes and networked battles.
-Use the same beta on client and server. Wire version 3 carries camel riders, siege stones and impact events.
+Use the same beta on client and server. Wire version 4 synchronizes the host’s daylight setting, personal captures and troop orders.
 Earlier clients and servers cannot join these battles. See the [changelog](CHANGELOG.md) for gameplay changes.
 
 ## Play
@@ -56,8 +56,10 @@ The main menu offers:
   side. Win to march on; the hosts grow larger and the enemy more seasoned. Progress is saved
   the moment a battle is decided.
 - **Skirmish**: one battle against the bots on any field, either side, any army size, the
-  enemy's mettle and the hour (the field's own light, dawn, noon, dusk, or night by moon and
-  brazier light).
+  enemy's mettle and daylight. **Cycle** starts at dawn, reaches noon at 7 minutes,
+  dusk at 14 and night at 16, then returns to dawn at 22. Select **Own** for the
+  field’s original lighting or choose a fixed Dawn, Noon, Dusk or Night.
+  Campaign battles keep their historical lighting and training stays untimed.
 - **Local network**: host a battle from the game (the skirmish page's field first, then the
   others in turn) and join it, or join one hosted elsewhere on the network: games are found by
   themselves.
@@ -112,6 +114,32 @@ Options, your name and servers, the last menu choices and the campaign are kept 
 that cannot be read is moved aside as `*.unreadable` rather than overwritten. If the game
 crashes it writes `crash.log` there.
 
+### Match clock and leadership
+
+Skirmishes and hosted battles aim for 20–30 minutes. Losing soldiers costs tickets.
+Holding a majority drains one extra enemy ticket every four seconds. The side that
+runs out loses immediately. After 30 minutes the side with the larger **percentage**
+of its starting tickets wins, accounting for unequal siege reserves. Ties go to the
+side with more banners, then more kills. A complete tie goes to overtime until a lead opens.
+
+Use **F1** to gather allies, **F2** to hold your position or **F3** to charge.
+Each order keeps the troops in earshot and fills vacancies with nearby unassigned allies.
+Your troops appear in green on the map. Falling releases them, but you keep your rank
+when you deploy again on the same side. Each kill earns one point. Being alive in
+the zone when your side captures a banner earns three.
+
+| Rank | Points | Troops | Range |
+| --- | ---: | ---: | ---: |
+| Corporal | 0 | 6 | 45 m |
+| Sergeant | 3 | 12 | 55 m |
+| Captain | 9 | 20 | 65 m |
+
+LAN hosts use the skirmish daylight selection. Dedicated servers accept
+`CRUSADER_HOUR=cycle` (default), `own`, `dawn`, `noon`, `dusk` or `night`.
+All clients sample the host’s battle clock. To tune the cycle, change the timed presets
+in `lighting_for` and compare the same view with `--cycle-at 14`, `15` and `16`.
+The capture option samples a minute of lighting without advancing the battle.
+
 ### Fighting and holding ground
 
 - Watch the red attack marker. Move the mouse toward it and raise your guard just before
@@ -146,15 +174,17 @@ Menu navigation, deployment shortcuts, Esc to pause and wheel weapon switching s
 **Aim sensitivity** adjusts look speed while drawing a ranged weapon. Set **HUD scale**
 from 85% to 120% or turn off **Combat hints** without hiding health or ammunition.
 
-![Battle HUD at Jaffa](docs/screenshots/hud.jpg)
+| [Dawn at Acre](docs/screenshots/hud.jpg) | [Moonlight at Acre](docs/screenshots/night.jpg) |
+| --- | --- |
+| ![Battle HUD at dawn](docs/screenshots/hud.jpg) | ![Battle HUD by moonlight](docs/screenshots/night.jpg) |
 
 Hold **M** to see a north-up map with banner ownership, distance and incoming stones.
-Gold marks your position and facing. Blue dots are allies. Only nearby enemies appear.
+Gold marks your position and facing. Green dots mark your detachment and blue dots mark other allies. Only nearby enemies appear.
 The battle continues while the map is open.
 
 | Tactical map | Battle controls |
 | --- | --- |
-| ![Map of Jaffa](docs/screenshots/tactical-map.jpg) | ![Keyboard and mouse bindings](docs/screenshots/controls.jpg) |
+| ![Map of Acre](docs/screenshots/tactical-map.jpg) | ![Keyboard and mouse bindings](docs/screenshots/controls.jpg) |
 
 Default controls
 
@@ -255,10 +285,17 @@ burning house in a besieged city), `training` (the tutorial, played by the soldi
 `lan` (hosts a game, joins it over the network and deploys) or `menu` (with `--page
 main|battle|campaign|options|controls|lan|online`, `--campaign N` for a campaign at battle N, and
 `CRUSADER_SERVERS=a,b` for the online list); `--map` is `hattin`, `arsuf`, `acre`, `montgisard`, `kerak`, `jerusalem`, `jaffa` or `beirut`; `--team
-saracens`; `--class templar` (any class); `--hour dawn|noon|dusk|night`; `--size` soldiers per
+saracens`; `--class templar` (any class); `--hour own|dawn|noon|dusk|night|cycle`; `--size` soldiers per
 army. Captures start with default options and step GPU particles every simulated frame.
 Use `--quality low|medium|high` for screenshots and benchmarks. Medium is the default. `CRUSADER_FPS=1` prints the frame rate; `CRUSADER_ASSETS` points at another humanoid
 folder.
+
+For pacing checks, run the `full_battle` example with a field and soldiers per side.
+With seed 21, `acre 24`, `hattin 48`, `arsuf 80` and `jerusalem 24` lasted 25.2, 27.6,
+29.3 and 30.0 minutes respectively. These are bot matches. Check how often human
+teams can end a battle early by holding a majority before tuning the reserves again.
+Keep new fields on the same formula in `Battle::new` and adjust the map’s ticket
+weights for asymmetric starting positions.
 
 For performance checks, build first and run GPU commands one at a time under
 `heavy --gpu` on a shared workstation. The benchmark reports CPU frame building and

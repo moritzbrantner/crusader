@@ -22,7 +22,7 @@ use crate::soldier::{
 };
 use crate::{Battle, BattleConfig, Team};
 
-pub const WIRE_VERSION: u8 = 3;
+pub const WIRE_VERSION: u8 = 4;
 /// Battle ticks (60 Hz) per network tick.
 pub const BATTLE_TICKS_PER_NET_TICK: u32 = 3;
 /// Snapshots and inputs per second.
@@ -776,6 +776,7 @@ pub fn encode_snapshot(b: &Battle, tick: u64, humans: &[Human], events: &[Event]
     w.u8(map_code(info.map));
     w.u16(info.army_size);
     w.u64(info.seed);
+    w.u8(b.hour as u8);
     w.f32(b.time);
     for t in 0..2 {
         w.i32(b.tickets[t]);
@@ -799,17 +800,35 @@ pub fn encode_snapshot(b: &Battle, tick: u64, humans: &[Human], events: &[Event]
         w.u16(h.soldier);
     }
     w.u16(b.soldiers.len() as u16);
-    for s in &b.soldiers {
+    for (s, brain) in b.soldiers.iter().zip(&b.brains) {
+        use crate::ai::Order;
+        let order = match brain.order {
+            None => 0,
+            Some(Order::FollowMe) => 1,
+            Some(Order::Hold(_)) => 2,
+            Some(Order::Charge) => 3,
+        };
         let flags = (s.alive as u8)
             | (s.mount.is_some() as u8) << 1
             | (s.grounded as u8) << 2
             | (s.is_player as u8) << 3
             | ((s.wield == Wield::Ranged) as u8) << 4
-            | (s.loaded as u8) << 5;
+            | (s.loaded as u8) << 5
+            | order << 6;
         w.u8(flags);
         w.u8(class_code(s.class));
         w.u16(s.kills.min(65535) as u16);
         w.u16(s.deaths.min(65535) as u16);
+        if s.is_player {
+            w.u16(s.captures);
+        }
+        if order != 0 {
+            w.u16(brain.leader as u16);
+            if let Some(Order::Hold(at)) = brain.order {
+                w.f32(at.x);
+                w.f32(at.y);
+            }
+        }
         if !s.alive {
             continue;
         }
@@ -903,6 +922,9 @@ pub fn apply_snapshot(b: &mut Battle, bytes: &[u8], me: Option<u32>) -> Result<A
     if map != b.config.map || army_size as usize != b.config.army_size || seed != b.config.seed {
         return Err(WireError::Bad("match (another battle)"));
     }
+    b.hour = *crate::maps::Hour::ALL
+        .get(r.u8()? as usize)
+        .ok_or(WireError::Bad("hour"))?;
     b.time = r.f32()?;
     for t in 0..2 {
         b.tickets[t] = r.i32()?;
@@ -941,7 +963,8 @@ pub fn apply_snapshot(b: &mut Battle, bytes: &[u8], me: Option<u32>) -> Result<A
     {
         b.player = h.soldier as usize;
     }
-    for s in b.soldiers.iter_mut() {
+    for (s, brain) in b.soldiers.iter_mut().zip(&mut b.brains) {
+        use crate::ai::Order;
         let flags = r.u8()?;
         let class = class_of(r.u8()?)?;
         let kills = r.u16()? as u32;
@@ -953,6 +976,20 @@ pub fn apply_snapshot(b: &mut Battle, bytes: &[u8], me: Option<u32>) -> Result<A
         s.kills = kills;
         s.deaths = deaths;
         s.is_player = flags & 8 != 0;
+        s.captures = if s.is_player { r.u16()? } else { 0 };
+        let order = flags >> 6;
+        if order != 0 {
+            brain.leader = r.u16()? as usize;
+            if brain.leader >= n {
+                return Err(WireError::Bad("order leader"));
+            }
+        }
+        brain.order = match order {
+            1 => Some(Order::FollowMe),
+            2 => Some(Order::Hold(Vec2::new(r.f32()?, r.f32()?))),
+            3 => Some(Order::Charge),
+            _ => None,
+        };
         s.alive = flags & 1 != 0;
         if !s.alive {
             s.mount = None;
@@ -1272,4 +1309,31 @@ fn new_mounts_and_siege_fire_reach_the_mirror() {
         applied.events.as_slice(),
         [Event::StoneImpact { .. }]
     ));
+}
+
+#[test]
+fn command_and_light_reach_late_joiners_and_orders_clear() {
+    use crate::ai::Order;
+    use crate::maps::Hour;
+    let mut host = Battle::new(BattleConfig::default());
+    let mut mirror = Battle::new(host.config);
+    host.hour = Hour::Cycle;
+    host.time = 950.;
+    host.soldiers[host.player].captures = 3;
+    host.soldiers[1].alive = true;
+    host.brains[1].leader = host.player;
+    for order in [
+        Some(Order::Hold(Vec2::new(1., -8.))),
+        Some(Order::Charge),
+        Some(Order::FollowMe),
+        None,
+    ] {
+        host.brains[1].order = order;
+        let bytes = encode_snapshot(&host, 1, &[], &[]);
+        apply_snapshot(&mut mirror, &bytes, None).unwrap();
+        assert_eq!(mirror.hour, Hour::Cycle);
+        assert_eq!(mirror.time, host.time);
+        assert_eq!(mirror.player().command().capacity, 20);
+        assert_eq!(mirror.following(), order.map(|o| (o, 1)));
+    }
 }

@@ -1,5 +1,5 @@
 //! One battle: two armies on a map, fighting over its banners until one side's reinforcements
-//! run out (Battlefront's conquest, fought with Mount & Blade's directional melee).
+//! run out or the battle clock expires.
 
 use glam::{Vec2, Vec3};
 
@@ -14,6 +14,7 @@ use crate::soldier::*;
 use crate::terrain::Terrain;
 
 pub const TICK: f32 = 1.0 / 60.0;
+pub const MATCH_SECONDS: f32 = 30. * 60.;
 const GRAVITY: f32 = 18.0;
 const MISSILE_GRAVITY: f32 = 9.81;
 pub const POINT_RADIUS: f32 = 11.0;
@@ -242,6 +243,7 @@ impl Grid {
 pub struct Battle {
     pub config: BattleConfig,
     pub spec: MapSpec,
+    pub hour: maps::Hour,
     pub terrain: Terrain,
     pub layout: Layout,
     pub physics: Physics,
@@ -254,6 +256,8 @@ pub struct Battle {
     pub tickets: [i32; 2],
     /// The tickets each side began with.
     pub start_tickets: [i32; 2],
+    /// Training has no deadline.
+    pub(crate) deadline: Option<f32>,
     pub(crate) battery: Option<crate::siege::Battery>,
     pub stone: Option<crate::siege::Stone>,
     pub projectiles: Vec<Projectile>,
@@ -386,6 +390,7 @@ impl Battle {
                     is_player: false,
                     kills: 0,
                     deaths: 0,
+                    captures: 0,
                     look: rng.next_u64() as u32,
                     hurt_t: 10.0,
                     age: 0.0,
@@ -410,12 +415,13 @@ impl Battle {
         let n = soldiers.len();
         let mut battle = Self {
             config,
-            // Reinforcements scale with the armies: a fielded army's worth of tickets lasts as long
-            // whatever its size.
-            tickets: [
-                (spec.tickets[0] as f32 * config.army_size as f32 / 28.0) as i32,
-                (spec.tickets[1] as f32 * config.army_size as f32 / 28.0) as i32,
-            ],
+            // Casualties scale with army size, banner pressure costs a fixed
+            // ticket every four seconds. Keep each map's relative reserves.
+            tickets: spec
+                .tickets
+                .map(|weight| ((20 * config.army_size + 260) * weight as usize / 220) as i32),
+            deadline: Some(MATCH_SECONDS),
+            hour: maps::Hour::Own,
             base_fields: [np, np + 1],
             battery: crate::siege::Battery::new(&layout, &points),
             stone: None,
@@ -590,6 +596,9 @@ impl Battle {
 
     /// Advances the battle by one tick.
     pub fn tick(&mut self) {
+        if self.winner.is_some() {
+            return;
+        }
         let dt = TICK;
         self.time += dt;
         self.grid.rebuild(&self.soldiers);
@@ -1419,6 +1428,10 @@ impl Battle {
         let corpse_index = self.corpses.len() - 1;
         let _ = corpse_index;
         self.stuck.retain(|m| m.on.is_none_or(|(s, _, _)| s != j));
+        if self.soldiers[j].is_player {
+            self.dismiss(j);
+        }
+        self.brains[j].order = None;
         self.tickets[ti] -= 1;
         self.stats[ti].deaths += 1;
         if let Some(k) = by {
@@ -1815,6 +1828,11 @@ impl Battle {
                 });
                 if let Some(t) = p.owner {
                     self.stats[team_index(t)].captures += 1;
+                    for s in &mut self.soldiers {
+                        if s.alive && s.team == t && p.contains(s.pos) {
+                            s.captures = s.captures.saturating_add(1);
+                        }
+                    }
                 }
             }
         }
@@ -1854,18 +1872,39 @@ impl Battle {
         }
     }
 
-    fn reinforce(&mut self) {
-        if self.winner.is_none() {
-            for (t, team) in [Team::Crusaders, Team::Saracens].into_iter().enumerate() {
-                if self.tickets[t] <= 0 {
-                    self.tickets[t] = 0;
-                    self.winner = Some(team.enemy());
-                    self.events.push(Event::Victory { team: team.enemy() });
-                }
-            }
+    fn result(&self) -> Option<Team> {
+        use std::cmp::Ordering;
+        let [a, b] = self.tickets;
+        if a > 0 && b > 0 && self.deadline.is_none_or(|end| self.time < end) {
+            return None;
         }
+        // Compare fractions without rounding on asymmetric siege maps. A true
+        // tie continues until the next lead in reserves, banners or kills.
+        let held = |team| self.points.iter().filter(|p| p.owner == Some(team)).count();
+        let lead = (i64::from(a) * i64::from(self.start_tickets[1]))
+            .cmp(&(i64::from(b) * i64::from(self.start_tickets[0])))
+            .then_with(|| held(Team::Crusaders).cmp(&held(Team::Saracens)))
+            .then_with(|| self.stats[0].kills.cmp(&self.stats[1].kills));
+        match lead {
+            Ordering::Greater => Some(Team::Crusaders),
+            Ordering::Less => Some(Team::Saracens),
+            Ordering::Equal => None,
+        }
+    }
+
+    fn reinforce(&mut self) {
         if self.winner.is_some() {
             return;
+        }
+        if let Some(team) = self.result() {
+            self.tickets = self.tickets.map(|n| n.max(0));
+            self.winner = Some(team);
+            self.events.push(Event::Victory { team });
+            return;
+        }
+        if self.tickets.iter().all(|n| *n <= 0) {
+            // Simultaneous exhaustion with identical scores needs a playable tiebreak.
+            self.tickets = [1, 1];
         }
         for (t, team) in [Team::Crusaders, Team::Saracens].into_iter().enumerate() {
             if self.time < self.next_wave[t] {
@@ -1946,37 +1985,59 @@ fn soldier_name(rng: &mut Rng, team: Team) -> String {
 }
 
 impl Battle {
-    /// The player commands the men of his side within earshot (45 m); returns how many heard.
-    pub fn order(&mut self, order: crate::ai::Order) -> usize {
+    fn dismiss(&mut self, leader: usize) {
+        for brain in &mut self.brains {
+            if brain.leader == leader {
+                brain.order = None;
+            }
+        }
+    }
+
+    pub fn order(&mut self, order: ai::Order) -> usize {
         self.order_by(self.player, order)
     }
 
-    /// Soldier `p` commands the men of his side within earshot (45 m) who are not people
-    /// themselves; returns how many heard.
-    pub fn order_by(&mut self, p: usize, order: crate::ai::Order) -> usize {
-        let (at, team) = (self.soldiers[p].pos, self.soldiers[p].team);
-        if !self.soldiers[p].alive {
+    /// Keep a detachment together between orders, filling vacancies from the
+    /// nearest unassigned allies. Another player's troops stay under their command.
+    pub fn order_by(&mut self, p: usize, order: ai::Order) -> usize {
+        let leader = &self.soldiers[p];
+        if !leader.alive || self.winner.is_some() {
             return 0;
         }
+        let (at, team, command) = (leader.pos, leader.team, leader.command());
         let order = match order {
-            crate::ai::Order::Hold(_) => crate::ai::Order::Hold(Vec2::new(at.x, at.z)),
+            ai::Order::Hold(_) => ai::Order::Hold(Vec2::new(at.x, at.z)),
             o => o,
         };
-        let mut heard = 0;
+        let mut candidates = Vec::new();
         for (i, s) in self.soldiers.iter().enumerate() {
-            if i != p
-                && s.alive
-                && s.team == team
-                && !self.humans[i]
-                && !(i == self.player && !self.autopilot)
-                && (s.pos - at).length() < 45.0
+            let brain = &self.brains[i];
+            if i == p
+                || !s.alive
+                || s.team != team
+                || s.dummy
+                || self.humans[i]
+                || (i == self.player && !self.autopilot)
+                || (brain.order.is_some() && brain.leader != p)
             {
-                self.brains[i].order = Some(order);
-                self.brains[i].leader = p;
-                heard += 1;
+                continue;
+            }
+            let distance = s.pos.distance_squared(at);
+            if distance < command.range.powi(2) {
+                candidates.push((brain.order.is_none(), distance, i));
             }
         }
-        heard
+        candidates.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.total_cmp(&b.1)));
+        candidates.truncate(command.capacity);
+        if candidates.is_empty() {
+            return 0;
+        }
+        self.dismiss(p);
+        for &(_, _, i) in &candidates {
+            self.brains[i].order = Some(order);
+            self.brains[i].leader = p;
+        }
+        candidates.len()
     }
 
     /// How many of the player's men follow an order, and which.
@@ -1987,6 +2048,7 @@ impl Battle {
         for (i, s) in self.soldiers.iter().enumerate() {
             if s.alive
                 && s.team == team
+                && self.brains[i].leader == self.player
                 && let Some(o) = self.brains[i].order
             {
                 first.get_or_insert(o);
@@ -2041,10 +2103,12 @@ impl Battle {
             s.mount = None;
             s.action = Action::Idle;
         }
+        self.brains[i].reset();
         self.humans[i] = true;
         self.human_controls[i] = Controls::default();
         let s = &mut self.soldiers[i];
         s.is_player = true;
+        s.captures = 0;
         s.kills = 0;
         s.deaths = 0;
         Some(i)
@@ -2055,6 +2119,7 @@ impl Battle {
         if i >= self.humans.len() || !self.humans[i] {
             return;
         }
+        self.dismiss(i);
         self.humans[i] = false;
         self.human_controls[i] = Controls::default();
         let now = self.time;
@@ -2164,4 +2229,82 @@ fn operating_an_engine_requires_a_nearby_crew_and_respects_the_reload() {
         assert!(b.stone.is_none());
         b.time += 20.;
     }
+}
+
+#[test]
+fn deadline_compares_fractions_then_control_and_only_awards_one_victory() {
+    let mut b = Battle::new(BattleConfig::default());
+    b.start_tickets = [1000, 800];
+    b.tickets = [500, 400];
+    for p in &mut b.points {
+        p.owner = None;
+    }
+    b.time = MATCH_SECONDS - 1.;
+    b.points[0].owner = Some(Team::Saracens);
+    assert_eq!(b.result(), None);
+    b.time = MATCH_SECONDS;
+    assert_eq!(b.result(), Some(Team::Saracens));
+    b.points[0].owner = None;
+    assert_eq!(b.result(), None);
+    b.tickets[1] += 1;
+    b.reinforce();
+    b.tick();
+    assert_eq!(b.winner, Some(Team::Saracens));
+    assert_eq!(
+        b.events
+            .iter()
+            .filter(|e| matches!(e, Event::Victory { .. }))
+            .count(),
+        1
+    );
+    assert_eq!(b.time, MATCH_SECONDS);
+}
+
+#[test]
+fn simultaneous_exhaustion_gives_a_tied_field_one_more_ticket_each() {
+    let mut b = Battle::new(BattleConfig::default());
+    for point in &mut b.points {
+        point.owner = None;
+    }
+    b.tickets = [0, 0];
+    b.reinforce();
+    assert_eq!(b.tickets, [1, 1]);
+    assert_eq!(b.winner, None);
+    b.tickets[0] -= 1;
+    b.reinforce();
+    assert_eq!(b.winner, Some(Team::Saracens));
+}
+
+#[test]
+fn captures_expand_command_without_taking_another_leaders_troops() {
+    let mut b = Battle::new(BattleConfig::default());
+    let p = b.player;
+    let team = b.player().team;
+    let at = b.points[0].pos;
+    b.points[0].owner = None;
+    b.points[0].progress = 0.9999;
+    for s in &mut b.soldiers {
+        s.alive = s.team == team;
+        s.pos = at;
+    }
+    b.humans[1] = true;
+    assert_eq!(b.order(ai::Order::FollowMe), 6);
+    assert_eq!(b.order_by(1, ai::Order::Charge), 6);
+    assert_eq!(b.following(), Some((ai::Order::FollowMe, 6)));
+    b.capture(TICK);
+    assert_eq!(b.player().captures, 1);
+    assert_eq!(b.order(ai::Order::Hold(Vec2::ZERO)), 12);
+    b.soldiers[p].kills = 6;
+    assert_eq!(b.order(ai::Order::Charge), 20);
+    assert_eq!(
+        b.brains
+            .iter()
+            .filter(|brain| brain.order.is_some() && brain.leader == 1)
+            .count(),
+        6
+    );
+    b.release_human(1);
+    assert_eq!(b.following(), Some((ai::Order::Charge, 20)));
+    b.kill(p, None, Vec3::Z, BodyPart::Head, "test");
+    assert_eq!(b.following(), None);
 }

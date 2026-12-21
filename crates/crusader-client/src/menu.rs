@@ -449,15 +449,15 @@ fn battle_page(
         }
     }
     oy += 62.0 * k;
-    row(ui, world, fonts, "The hour", oy);
-    for (i, name) in HOURS.iter().enumerate() {
-        let p = Vec2::new(rx + 200.0 * k + i as f32 * 114.0 * k, oy);
+    row(ui, world, fonts, "Daylight", oy);
+    for (i, hour) in HOURS.iter().enumerate() {
+        let p = Vec2::new(rx + 200.0 * k + i as f32 * 95.0 * k, oy);
         if ui.button(
             world,
             fonts,
             p,
-            Vec2::new(106.0 * k, 48.0 * k),
-            name,
+            Vec2::new(89.0 * k, 48.0 * k),
+            hour.label(),
             menu.hour == i,
             15.0 * k,
         ) {
@@ -489,7 +489,7 @@ fn battle_page(
     ) {
         menu.page = Page::Main;
     }
-    let help = "Mount & Blade style melee: move the mouse toward a side, then hold your attack button to wind a blow from that side and release to strike. Hold your guard button to block; without a shield, block toward the red marker. Take and hold the banners to bleed the enemy's reinforcements.";
+    let help = "Battles last about 20–30 minutes. Hold most banners to drain enemy reserves. At 30 minutes the larger percentage remaining wins. Choose Cycle for changing light or a fixed hour to keep it steady.";
     ui.paragraph(
         world,
         fonts,
@@ -847,7 +847,7 @@ fn campaign_page(
                 } else {
                     "veteran enemy"
                 },
-                HOURS[b.hour].to_lowercase(),
+                HOURS[b.hour].label().to_lowercase(),
                 c.kills,
                 c.deaths
             );

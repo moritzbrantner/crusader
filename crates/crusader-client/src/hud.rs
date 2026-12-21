@@ -863,7 +863,25 @@ fn campaign_strip(ui: &mut Ui, world: &mut World, fonts: &mut crate::ui::Fonts, 
     let k = ui.scale;
     let width = 524. + b.points.len() as f32 * 46.;
     let start = Vec2::new((ui.size.x - width * k) * 0.5, 17. * k);
-    plate(ui, start, Vec2::new(width, 70.) * k);
+    plate(ui, start, Vec2::new(width, 79.) * k);
+    let remaining = (crusader_sim::battle::MATCH_SECONDS - b.time)
+        .ceil()
+        .max(0.) as u32;
+    let clock = if remaining == 0 && b.winner.is_none() {
+        "Overtime".to_owned()
+    } else {
+        format!("{:02}:{:02}", remaining / 60, remaining % 60)
+    };
+    ui.text(
+        world,
+        fonts,
+        start + Vec2::new(width * 0.5, 71.) * k,
+        17. * k,
+        Font::Bold,
+        rgba(255, 223, 157, 1.),
+        Align::Center,
+        &clock,
+    );
     for (i, team) in [Team::Crusaders, Team::Saracens].into_iter().enumerate() {
         let left = i == 0;
         let x = if left { 60. } else { width - 243. };
@@ -910,7 +928,7 @@ fn campaign_strip(ui: &mut Ui, world: &mut World, fonts: &mut crate::ui::Fonts, 
         );
     }
     for (i, p) in b.points.iter().enumerate() {
-        let pos = start + Vec2::new(266. + 46. * i as f32, 14.) * k;
+        let pos = start + Vec2::new(266. + 46. * i as f32, 7.) * k;
         let contested = p.counts.iter().all(|n| *n > 0);
         ui.panel(pos, Vec2::splat(37. * k), team_rgba(p.owner, 1.), 5. * k);
         let border = if contested {
@@ -1049,7 +1067,7 @@ fn tactical_map(s: &Session, assets: &mut Assets, world: &mut World, ui: &mut Ui
         Font::Bold,
         gold,
         Align::Left,
-        "NORTH UP     /     GOLD MARKS YOUR POSITION",
+        "NORTH UP   /   YOU IN GOLD   /   YOUR MEN IN GREEN",
     );
     ui.text(
         world,
@@ -1059,7 +1077,9 @@ fn tactical_map(s: &Session, assets: &mut Assets, world: &mut World, ui: &mut Ui
         Font::Regular,
         white,
         Align::Left,
-        &assets.bindings.hints("Release {map} to return to battle"),
+        &assets
+            .bindings
+            .hints("{follow} Follow    {hold} Hold    {charge} Charge"),
     );
 }
 
@@ -1253,12 +1273,18 @@ fn vitals(s: &Session, assets: &mut Assets, world: &mut World, ui: &mut Ui) {
             &text,
         );
     }
-    if let Some((order, n)) = b.following() {
-        let action = match order {
-            crusader_sim::ai::Order::FollowMe => "following",
-            crusader_sim::ai::Order::Hold(_) => "holding ground",
-            crusader_sim::ai::Order::Charge => "charging",
-        };
+    if s.drill.is_none() {
+        let command = me.command();
+        let (n, action) = b.following().map_or((0, "under command"), |(order, n)| {
+            (
+                n,
+                match order {
+                    crusader_sim::ai::Order::FollowMe => "following",
+                    crusader_sim::ai::Order::Hold(_) => "holding ground",
+                    crusader_sim::ai::Order::Charge => "charging",
+                },
+            )
+        });
         ui.shadowed(
             world,
             fonts,
@@ -1267,7 +1293,10 @@ fn vitals(s: &Session, assets: &mut Assets, world: &mut World, ui: &mut Ui) {
             Font::Bold,
             gold,
             Align::Left,
-            &format!("{n} troops {action}"),
+            &format!(
+                "{}   ·   {n}/{} {action}   ·   {:.0} m",
+                command.title, command.capacity, command.range
+            ),
         );
     }
     let ms = 230. * k;
@@ -1336,8 +1365,8 @@ fn draw_map(
         );
     }
     if live {
-        for o in &b.soldiers {
-            if !o.alive || o.id as usize == b.player {
+        for (i, o) in b.soldiers.iter().enumerate() {
+            if !o.alive || i == b.player {
                 continue;
             }
             // Friends always; enemies only near (they are spotted).
@@ -1346,7 +1375,9 @@ fn draw_map(
                 continue;
             }
             let p = to_map(o.pos);
-            let col = if o.team == me.team {
+            let col = if b.brains[i].order.is_some() && b.brains[i].leader == b.player {
+                rgba(104, 255, 155, 1.)
+            } else if o.team == me.team {
                 rgba(110, 180, 255, 0.9)
             } else {
                 team_rgba(Some(o.team), 0.95)
@@ -1804,7 +1835,13 @@ fn draw_end(
         Align::Center,
         &line,
     );
-    let mine = format!("You slew {} and fell {} times.", me.kills, me.deaths);
+    let mine = format!(
+        "{}   ·   {} kills   ·   {} captures   ·   {} deaths",
+        me.command().title,
+        me.kills,
+        me.captures,
+        me.deaths
+    );
     ui.shadowed(
         world,
         fonts,

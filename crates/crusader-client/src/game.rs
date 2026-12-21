@@ -9,7 +9,7 @@ use render_engine::world::{Appearance, Instance, MeshId, ShadowCasting, World};
 use winit::keyboard::KeyCode;
 
 use crusader_sim::battle::{Event, TICK, team_index};
-use crusader_sim::maps::{self, MapId};
+use crusader_sim::maps::{self, Hour, Lighting, MapId};
 use crusader_sim::soldier::*;
 use crusader_sim::{Battle, BattleConfig, Team};
 
@@ -188,8 +188,6 @@ pub struct Session {
     /// A camera held still (inspection captures).
     pub fixed_camera: Option<(Vec3, Vec3)>,
     pub hide_hud: bool,
-    /// The light the battle is fought in.
-    pub lighting: crusader_sim::maps::Lighting,
     /// The player's options (mouse, field of view, ...), changed from the pause screen too.
     pub options: crate::settings::Options,
     /// The training ground's lessons, when this is training.
@@ -251,40 +249,63 @@ impl MenuState {
     }
 }
 
-pub const HOURS: [&str; 5] = ["Its own", "Dawn", "Noon", "Dusk", "Night"];
+pub const HOURS: [Hour; 6] = Hour::ALL;
 
-/// The light of `hour` (see [`HOURS`]) over a field whose own light is `own`.
-pub fn lighting_for(
-    own: crusader_sim::maps::Lighting,
-    hour: usize,
-) -> crusader_sim::maps::Lighting {
-    use crusader_sim::maps::Lighting;
+/// Use simulation time so pauses, late joins and spectators see the same sky.
+pub fn lighting_for(own: Lighting, hour: Hour, seconds: f32) -> Lighting {
     match hour {
-        1 => Lighting {
+        Hour::Dawn => Lighting {
             sun_elevation: 7.0,
             sun_azimuth: 95.0,
             ev100: 12.0,
             ..own
         },
-        2 => Lighting {
+        Hour::Noon => Lighting {
             sun_elevation: 66.0,
             sun_azimuth: 170.0,
             ev100: 14.6,
             ..own
         },
-        3 => Lighting {
+        Hour::Dusk => Lighting {
             sun_elevation: 5.0,
             sun_azimuth: 268.0,
             ev100: 11.6,
             ..own
         },
-        4 => Lighting {
+        Hour::Night => Lighting {
             sun_elevation: -30.0,
             sun_azimuth: 290.0,
             ev100: 1.2,
             haze: own.haze * 0.6,
         },
-        _ => own,
+        Hour::Own => own,
+        Hour::Cycle => {
+            let keys = [
+                (0., Hour::Dawn),
+                (7., Hour::Noon),
+                (14., Hour::Dusk),
+                (16., Hour::Night),
+                (20., Hour::Night),
+                (22., Hour::Dawn),
+            ];
+            let minute = (seconds / 60.).rem_euclid(22.);
+            let i = keys
+                .partition_point(|(at, _)| *at <= minute)
+                .clamp(1, keys.len() - 1);
+            let (start, from) = keys[i - 1];
+            let (end, to) = keys[i];
+            let a = lighting_for(own, from, 0.);
+            let b = lighting_for(own, to, 0.);
+            let t = (minute - start) / (end - start);
+            let mix = |x: f32, y: f32| x + (y - x) * t;
+            let turn = (b.sun_azimuth - a.sun_azimuth).rem_euclid(360.);
+            Lighting {
+                sun_elevation: mix(a.sun_elevation, b.sun_elevation),
+                sun_azimuth: a.sun_azimuth + turn * t,
+                ev100: mix(a.ev100, b.ev100),
+                haze: mix(a.haze, b.haze),
+            }
+        }
     }
 }
 
@@ -371,7 +392,7 @@ impl Game {
             world.remove_texture(old.map_texture);
         }
         let mut session = make_session(world, &self.assets, config, autopilot, self.start_class);
-        session.lighting = lighting_for(session.battle.spec.lighting, self.menu.hour);
+        session.battle.hour = HOURS[self.menu.hour];
         let spec = &session.battle.spec;
         let opening = format!("{}, {}: take and hold the banners", spec.name, spec.date);
         session.messages.push(Message {
@@ -422,6 +443,7 @@ impl Game {
                 bind_ip: None,
                 rules: crusader_server::host::Rules {
                     maps: maps.clone(),
+                    hour: HOURS[self.menu.hour],
                     army_size: ARMY_SIZES[self.menu.size].0,
                     difficulty: DIFFICULTIES[self.menu.difficulty].0,
                     seed: (self.time * 1000.0) as u64 ^ 0x5eed,
@@ -1041,6 +1063,7 @@ fn battle_frame(
     } else {
         s.pending = Presses::default();
     }
+    let previous_capacity = s.battle.player().command().capacity;
     // A solo battle waits for the first deployment. Network hosts keep ticking.
     if s.remote.is_none()
         && !alive
@@ -1118,6 +1141,17 @@ fn battle_frame(
         }
     } else {
         s.death_t = 0.0;
+    }
+    let command = s.battle.player().command();
+    if command.capacity > previous_capacity && s.drill.is_none() && !s.autopilot {
+        s.messages.push(Message {
+            text: format!(
+                "Promoted to {}   ·   Command {} troops within {:.0} m",
+                command.title, command.capacity, command.range
+            ),
+            color: Vec4::new(1., 0.86, 0.55, 1.),
+            t: 0.,
+        });
     }
     if s.battle.winner.is_some() {
         s.ended_t += dt;
@@ -1826,14 +1860,23 @@ fn build_frame(
     }
     // Light: the map's sun and sky; braziers burn in the camps.
     let spec = &b.spec;
-    let lighting = s.lighting;
-    let night = lighting.sun_elevation < 0.0;
-    let sun_dir = maps::sun_direction(&lighting);
+    let lighting = lighting_for(spec.lighting, b.hour, b.time);
+    // Keep twilight light at the horizon while the eye adapts. Exposure is
+    // logarithmic, so a linear fade in lux would wash out the last minute.
+    let dusk = ((11.6 - lighting.ev100) / (11.6 - 1.2)).clamp(0., 1.);
+    let night = dusk >= 1.;
+    let sunlight = (1. - dusk) * (-10.4 * dusk).exp2();
+    let sun_dir = maps::sun_direction(&Lighting {
+        sun_elevation: lighting.sun_elevation.max(2.),
+        ..lighting
+    });
     if !night {
-        instances.push(assets.sky.instance(eye, lighting.sun_elevation, now));
+        let mut clouds = assets.sky.instance(eye, lighting.sun_elevation, now);
+        clouds.appearance.fade = 1. - dusk;
+        instances.push(clouds);
     }
     let mut point_lights = Vec::new();
-    if night {
+    if dusk > 0. {
         // By night the banners are lit by braziers.
         for p in &b.points {
             if (p.pos - eye).length() < 90.0 {
@@ -1841,7 +1884,7 @@ fn build_frame(
                 point_lights.push(PointLight {
                     position: p.pos + Vec3::new(1.5, 2.2, 1.5),
                     color: Vec3::new(1.0, 0.55, 0.22),
-                    intensity: 22000.0 * flicker,
+                    intensity: 22000.0 * flicker * dusk,
                     range: 24.0,
                     radius: 0.3,
                     shadows: None,
@@ -1914,17 +1957,18 @@ fn build_frame(
                 Vec3::new(1., 0.96, 0.90),
                 (lighting.sun_elevation / 35.0).clamp(0.0, 1.0),
             ),
-            illuminance: RAW_SUNLIGHT,
+            illuminance: RAW_SUNLIGHT * sunlight,
             shadows: Some(SunShadows {
                 max_distance: s.options.quality.shadow_distance(),
                 first_cascade_far_bound: 12.0,
                 ..SunShadows::DEFAULT
             }),
         }),
-        moon: night.then(|| Moon {
+        moon: (dusk > 0.).then(|| Moon {
             direction: -Vec3::new(-0.4, 0.75, 0.5).normalize(),
             color: Vec3::new(0.75, 0.8, 1.0),
-            illuminance: 0.35,
+            // Leave enough fill to read a guard beyond the banner fires.
+            illuminance: 1.6 * dusk,
         }),
         sky: Some(Sky {
             ground_albedo: Vec3::new(0.23, 0.19, 0.14),
@@ -1941,11 +1985,7 @@ fn build_frame(
         environment: None,
         fog: std::env::var_os("CRUSADER_NOFOG").is_none().then_some(Fog {
             color: fog_color,
-            directional_light_color: if night {
-                Vec4::ZERO
-            } else {
-                Vec4::new(1.0, 0.85, 0.6, 0.6)
-            },
+            directional_light_color: Vec4::new(1.0, 0.85, 0.6, 0.6) * (1. - dusk),
             directional_light_exponent: 12.0,
             falloff: FogFalloff::from_visibility(haze * 1.65),
         }),
@@ -2036,7 +2076,6 @@ fn make_session(
         fps: 60.0,
         recorded: false,
         remote: None,
-        lighting: crusader_sim::maps::spec(config.map).lighting,
     };
     session.spawn_choice = session.battle.points.len();
     if autopilot {
@@ -2152,4 +2191,26 @@ fn short_frames_keep_presses_until_one_tick_consumes_them() {
     let next = pending.consume(held);
     assert!(!next.jump && !next.attack && !next.block);
     assert!(!next.kick && !next.switch_weapon && next.sprint);
+}
+
+#[test]
+fn cycle_repeats_and_fixed_hours_ignore_elapsed_time() {
+    for map in [MapId::Hattin, MapId::Acre] {
+        let own = maps::spec(map).lighting;
+        for (minute, preset) in [
+            (0., Hour::Dawn),
+            (7., Hour::Noon),
+            (14., Hour::Dusk),
+            (18., Hour::Night),
+            (22., Hour::Dawn),
+        ] {
+            let at = lighting_for(own, Hour::Cycle, minute * 60.);
+            let fixed = lighting_for(own, preset, 0.);
+            assert!((at.sun_elevation - fixed.sun_elevation).abs() < 0.001);
+            assert!((at.ev100 - fixed.ev100).abs() < 0.001);
+            assert_eq!(fixed.ev100, lighting_for(own, preset, 999.).ev100);
+        }
+        let morning = lighting_for(own, Hour::Cycle, 180.);
+        assert!((7.0..66.0).contains(&morning.sun_elevation));
+    }
 }

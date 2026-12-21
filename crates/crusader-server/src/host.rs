@@ -33,6 +33,7 @@ pub struct Rules {
     /// How well the bots fight, 0..1.
     pub difficulty: f32,
     pub seed: u64,
+    pub hour: crusader_sim::maps::Hour,
 }
 
 impl Default for Rules {
@@ -42,6 +43,7 @@ impl Default for Rules {
             army_size: 40,
             difficulty: 0.4,
             seed: 1,
+            hour: crusader_sim::maps::Hour::Cycle,
         }
     }
 }
@@ -85,6 +87,7 @@ fn new_battle(rules: &Rules, round: usize) -> Battle {
         seed: rules.seed.wrapping_add(round as u64 * 7919),
     });
     // Nobody sits at this end of the wire: the "player" soldier is a bot like the rest.
+    b.hour = rules.hour;
     b.autopilot = true;
     b
 }
@@ -355,6 +358,7 @@ mod tests {
             army_size: 10,
             difficulty: 0.4,
             seed: 3,
+            ..Rules::default()
         }
     }
 

@@ -69,6 +69,7 @@ struct Args {
     pose: String,
     class: Option<crusader_sim::soldier::Class>,
     hour: usize,
+    cycle_at: Option<f32>,
     /// The menu page a `--view menu` capture shows.
     page: menu::Page,
     controls: bool,
@@ -93,6 +94,7 @@ fn parse() -> Args {
         pose: "idle".into(),
         class: None,
         hour: 0,
+        cycle_at: None,
         page: menu::Page::Main,
         controls: false,
         campaign: None,
@@ -138,11 +140,15 @@ fn parse() -> Args {
                     _ => menu::Page::Main,
                 }
             }
+            "--cycle-at" => {
+                a.cycle_at = next
+                    .parse::<f32>()
+                    .ok()
+                    .filter(|v| v.is_finite() && *v >= 0.)
+            }
             "--hour" => {
-                a.hour = ["own", "dawn", "noon", "dusk", "night"]
-                    .iter()
-                    .position(|h| *h == next)
-                    .unwrap_or(0)
+                a.hour = crusader_sim::maps::Hour::named(&next)
+                    .unwrap_or(crusader_sim::maps::Hour::Own) as usize
             }
             "--class" => {
                 use crusader_sim::soldier::Class::*;
@@ -377,6 +383,13 @@ fn headless(args: &Args, path: &str) {
     );
     eprintln!("battle built in {:.2}s", t1.elapsed().as_secs_f32());
     if let Screen::Battle(s) = &mut game.screen {
+        // Inspect lighting at a chosen minute without fast-forwarding combat.
+        if let Some(minute) = args.cycle_at {
+            use crusader_sim::maps::Hour;
+            s.battle.spec.lighting =
+                game::lighting_for(s.battle.spec.lighting, Hour::Cycle, minute * 60.);
+            s.battle.hour = Hour::Own;
+        }
         s.mode = match args.view.as_str() {
             "shoulder" => CameraMode::Shoulder,
             "front" => CameraMode::Front,

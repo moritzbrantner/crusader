@@ -6,6 +6,7 @@
 //! | `CRUSADER_NAME` | `Crusader server` | the name in server lists |
 //! | `CRUSADER_PORT` | 4433 | UDP port of the game; queries on the next port |
 //! | `CRUSADER_MAPS` | every field | rotation, comma-separated: `hattin,arsuf,acre,montgisard,kerak,jerusalem` |
+//! | `CRUSADER_HOUR` | cycle | own, dawn, noon, dusk, night or cycle |
 //! | `CRUSADER_ARMY` | 40 | soldiers per army in the field |
 //! | `CRUSADER_DIFFICULTY` | 0.4 | how well the bots fight, 0 to 1 |
 //! | `CRUSADER_CERT_PEM`, `CRUSADER_KEY_PEM` | unset | a CA-signed certificate; unset: a self-signed one whose hash clients pin from the query |
@@ -34,6 +35,8 @@ async fn main() -> Result<(), BoxError> {
         Err(_) => MapId::ALL.to_vec(),
     };
     let rules = Rules {
+        hour: crusader_sim::maps::Hour::named(&setting("CRUSADER_HOUR", "cycle"))
+            .ok_or("invalid CRUSADER_HOUR")?,
         maps,
         army_size: setting("CRUSADER_ARMY", "40").parse()?,
         difficulty: setting("CRUSADER_DIFFICULTY", "0.4")

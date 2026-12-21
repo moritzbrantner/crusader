@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Retuned reinforcement reserves for 20–30 minute battles. Added a 30-minute
+  countdown, proportional scoring at time and overtime for complete ties.
+- Added a synchronized day and night cycle with fixed lighting choices.
+- Earn larger detachments by taking banners and defeating enemies. The map shows
+  your troops in green. Multiplayer requires wire version 4 on both ends.
+
 - Attached Ranger shoulder, arm, hand and shin protection to animated sockets.
   Added finger grips, shield guard heights, planted strike footwork and a longer lance
   whose couched tip follows the simulated hit point.

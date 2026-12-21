@@ -273,8 +273,8 @@ pub fn registry() -> SettingsRegistry {
     define(
         &mut r,
         keys::MENU_HOUR,
-        index(4),
-        SettingValue::Integer(0),
+        index(crusader_sim::maps::Hour::ALL.len() as i64 - 1),
+        SettingValue::Integer(crusader_sim::maps::Hour::Cycle as i64),
         User,
     );
     define(
@@ -712,7 +712,7 @@ mod tests {
         assert_eq!(o.fov, 72.0);
         assert!(!o.invert_y);
         assert_eq!(s.campaign().team, None);
-        assert_eq!(s.menu(), [0, 0, 1, 1, 0]);
+        assert_eq!(s.menu(), [0, 0, 1, 1, 5]);
     }
 
     #[test]

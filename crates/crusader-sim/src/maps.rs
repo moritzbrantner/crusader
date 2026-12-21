@@ -116,6 +116,44 @@ pub struct PointSpec {
     pub owner: Option<Team>,
 }
 
+/// Stable order for saved skirmish choices and the snapshot protocol.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Hour {
+    Own,
+    Dawn,
+    Noon,
+    Dusk,
+    Night,
+    Cycle,
+}
+
+impl Hour {
+    pub const ALL: [Self; 6] = [
+        Self::Own,
+        Self::Dawn,
+        Self::Noon,
+        Self::Dusk,
+        Self::Night,
+        Self::Cycle,
+    ];
+    pub fn named(name: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|hour| hour.label().eq_ignore_ascii_case(name))
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Own => "Own",
+            Self::Dawn => "Dawn",
+            Self::Noon => "Noon",
+            Self::Dusk => "Dusk",
+            Self::Night => "Night",
+            Self::Cycle => "Cycle",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Lighting {
     /// Sun elevation and azimuth in degrees (azimuth 0 = from the north, 90 = from the east).

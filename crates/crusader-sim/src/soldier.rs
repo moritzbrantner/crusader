@@ -648,6 +648,7 @@ pub struct Soldier {
     /// Battle statistics.
     pub kills: u32,
     pub deaths: u32,
+    pub captures: u16,
     /// Variation for looks (beard, colours).
     pub look: u32,
     /// Seconds since this soldier last took damage (for the client's flinch).
@@ -662,7 +663,34 @@ pub struct Soldier {
     pub age: f32,
 }
 
+pub struct Command {
+    pub title: &'static str,
+    pub capacity: usize,
+    pub range: f32,
+}
+
 impl Soldier {
+    /// Rank lasts for this battle, including redeployments.
+    pub fn command(&self) -> Command {
+        match self.kills + 3 * u32::from(self.captures) {
+            0..=2 => Command {
+                title: "Corporal",
+                capacity: 6,
+                range: 45.,
+            },
+            3..=8 => Command {
+                title: "Sergeant",
+                capacity: 12,
+                range: 55.,
+            },
+            _ => Command {
+                title: "Captain",
+                capacity: 20,
+                range: 65.,
+            },
+        }
+    }
+
     pub fn info(&self) -> ClassInfo {
         class_info(self.class)
     }
