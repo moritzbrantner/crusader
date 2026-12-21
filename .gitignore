@@ -1,0 +1,5 @@
+/target
+/out
+*.png.tmp
+/crates/crusader-client/assets/humanoid/
+/crates/crusader-client/assets/kits/
