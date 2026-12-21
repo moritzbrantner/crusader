@@ -44,6 +44,7 @@ pub fn prepare(b: &mut Battle, class: Class) -> Ground {
     b.corpses.clear();
     b.projectiles.clear();
     b.stuck.clear();
+    b.deadline = None;
     b.tickets = [100_000, 100_000];
     // Train in the player's own camp, away from every banner.
     let team = b.soldiers[b.player].team;

@@ -257,3 +257,103 @@ fn an_axe_splinters_a_shield() {
     );
     assert!(!b.soldiers[e].has_shield());
 }
+
+#[test]
+fn a_fresh_directional_guard_opens_a_counterattack() {
+    for class in [Class::Knight, Class::Ghulam] {
+        let (mut b, e) = duel(Class::Knight, class);
+        let mut events = Vec::new();
+        run(
+            &mut b,
+            30,
+            Controls {
+                attack: true,
+                attack_dir: Some(AttackDir::Overhead),
+                ..Controls::default()
+            },
+            &mut events,
+        );
+        run(&mut b, 6, Controls::default(), &mut events);
+        b.soldiers[e].action = Action::Block {
+            dir: AttackDir::Overhead,
+            t: 0.05,
+        };
+        let hp = b.soldiers[e].shield_hp;
+        for _ in 0..25 {
+            run(&mut b, 1, Controls::default(), &mut events);
+            if events.iter().any(|ev| matches!(ev, Event::Blocked { .. })) {
+                break;
+            }
+        }
+        assert!(
+            matches!(b.player().action, Action::Recover { bounced:true, dur, .. } if dur > 0.8),
+            "{class:?} {events:?}"
+        );
+        assert!(matches!(b.soldiers[e].action, Action::Block { .. }));
+        assert_eq!(b.soldiers[e].shield_hp, hp);
+    }
+}
+
+#[test]
+fn switch_to_melee_interrupts_reloading() {
+    let (mut b, _) = duel(Class::Crossbowman, Class::Ghulam);
+    b.soldiers[b.player].loaded = false;
+    let mut events = Vec::new();
+    run(&mut b, 2, Controls::default(), &mut events);
+    assert!(matches!(b.player().action, Action::Reload { .. }));
+    run(
+        &mut b,
+        1,
+        Controls {
+            switch_weapon: true,
+            ..Controls::default()
+        },
+        &mut events,
+    );
+    run(&mut b, 40, Controls::default(), &mut events);
+    assert_eq!(b.player().wield, Wield::Melee);
+    assert!(!b.player().loaded);
+}
+
+#[test]
+fn only_secure_banners_replenish_ammunition() {
+    for class in [Class::Crossbowman, Class::Archer] {
+        let (mut b, e) = duel(class, Class::Ghulam);
+        let team = b.player().team;
+        let capacity = b.player().ammo;
+        b.points[2].owner = Some(team);
+        b.points[2].progress = 1.0;
+        b.soldiers[b.player].ammo -= 1;
+        let mut events = Vec::new();
+        run(&mut b, 250, Controls::default(), &mut events);
+        assert_eq!(b.player().ammo, capacity - 1);
+        b.soldiers[e].alive = false;
+        b.physics.remove_soldier(b.soldiers[e].id);
+        run(&mut b, 500, Controls::default(), &mut events);
+        assert_eq!(b.player().ammo, capacity);
+    }
+}
+
+#[test]
+fn movement_widens_both_weapons_but_only_bows_tire() {
+    use crusader_sim::soldier::{RangedWeapon, ranged_stats};
+    for weapon in [RangedWeapon::CompositeBow, RangedWeapon::Crossbow] {
+        let r = ranged_stats(weapon);
+        let still = r.aim_spread(r.draw, Vec3::ZERO);
+        assert!(r.aim_spread(0.0, Vec3::ZERO) > still);
+        assert!(r.aim_spread(r.draw, Vec3::X) > still);
+        assert_eq!(
+            r.aim_spread(r.draw + 4.0, Vec3::ZERO) > still,
+            weapon == RangedWeapon::CompositeBow
+        );
+    }
+}
+
+#[test]
+fn capture_zone_rejects_high_floors_and_the_outer_edge() {
+    let (b, _) = duel(Class::Knight, Class::Archer);
+    let point = &b.points[2];
+    assert!(point.contains(point.pos));
+    assert!(!point.contains(point.pos + 5.0 * Vec3::Y));
+    assert!(!point.contains(point.pos + crusader_sim::battle::POINT_RADIUS * Vec3::X));
+}

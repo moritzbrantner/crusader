@@ -225,7 +225,22 @@ pub struct RangedStats {
     pub damage: f32,
     /// Standard deviation of the aim at full draw, radians.
     pub spread: f32,
+    pub fatigue_rate: f32,
     pub ammo: u32,
+}
+
+pub const GUARD_START: f32 = 0.05;
+/// A matching melee guard deflects a blow during its opening quarter second.
+pub const PARRY_WINDOW: f32 = 0.25;
+
+impl RangedStats {
+    /// Angular deviation shared by the shot and the aiming reticle.
+    pub fn aim_spread(self, held: f32, velocity: Vec3) -> f32 {
+        let draw = (held / self.draw).clamp(0.0, 1.0);
+        let speed = Vec2::new(velocity.x, velocity.z).length();
+        let fatigue = (held - self.draw - 2.5).max(0.0) * self.fatigue_rate;
+        self.spread * (1.0 + 2.5 * (1.0 - draw)) + speed * 0.003 + fatigue
+    }
 }
 
 pub fn ranged_stats(w: RangedWeapon) -> RangedStats {
@@ -237,6 +252,7 @@ pub fn ranged_stats(w: RangedWeapon) -> RangedStats {
             speed: 78.0,
             damage: 62.0,
             spread: 0.006,
+            fatigue_rate: 0.0,
             ammo: 24,
         },
         RangedWeapon::CompositeBow => RangedStats {
@@ -246,6 +262,7 @@ pub fn ranged_stats(w: RangedWeapon) -> RangedStats {
             speed: 60.0,
             damage: 52.0,
             spread: 0.012,
+            fatigue_rate: 0.004,
             ammo: 36,
         },
     }
@@ -267,11 +284,22 @@ pub enum Class {
     Templar,
     /// Mounted: a Turkoman horse archer with composite bow and sabre.
     HorseArcher,
+    CamelArcher,
 }
 
 impl Class {
     pub fn mounted(self) -> bool {
-        matches!(self, Class::Templar | Class::HorseArcher)
+        matches!(
+            self,
+            Class::Templar | Class::HorseArcher | Class::CamelArcher
+        )
+    }
+    pub fn mount_health(self) -> f32 {
+        if self == Self::CamelArcher {
+            210.0
+        } else {
+            HORSE_HEALTH
+        }
     }
 }
 
@@ -422,7 +450,7 @@ pub fn class_info(c: Class) -> ClassInfo {
         ),
         Templar => (
             Team::Crusaders,
-            "Templar (mounted)",
+            "Templar",
             "Warhorse, lance and kite shield: couch the lance at the gallop",
             MeleeWeapon::Lance,
             None,
@@ -435,10 +463,18 @@ pub fn class_info(c: Class) -> ClassInfo {
             3.0,
             115.0,
         ),
-        HorseArcher => (
+        HorseArcher | CamelArcher => (
             Team::Saracens,
-            "Horse archer (mounted)",
-            "Turkoman horse and composite bow, sabre at need",
+            if c == CamelArcher {
+                "Camel archer"
+            } else {
+                "Horse archer"
+            },
+            if c == CamelArcher {
+                "Hardy dromedary, slower pace, composite bow and sabre"
+            } else {
+                "Turkoman horse and composite bow, sabre at need"
+            },
             MeleeWeapon::Sabre,
             Some(RangedWeapon::CompositeBow),
             None,
@@ -465,21 +501,22 @@ pub fn class_info(c: Class) -> ClassInfo {
     }
 }
 
-pub fn classes(team: Team) -> [Class; 5] {
+pub fn classes(team: Team) -> &'static [Class] {
     match team {
-        Team::Crusaders => [
+        Team::Crusaders => &[
             Class::Knight,
             Class::Sergeant,
             Class::Crossbowman,
             Class::Hospitaller,
             Class::Templar,
         ],
-        Team::Saracens => [
+        Team::Saracens => &[
             Class::Mamluk,
             Class::Spearman,
             Class::Archer,
             Class::Ghulam,
             Class::HorseArcher,
+            Class::CamelArcher,
         ],
     }
 }
@@ -611,6 +648,7 @@ pub struct Soldier {
     /// Battle statistics.
     pub kills: u32,
     pub deaths: u32,
+    pub captures: u16,
     /// Variation for looks (beard, colours).
     pub look: u32,
     /// Seconds since this soldier last took damage (for the client's flinch).
@@ -625,7 +663,34 @@ pub struct Soldier {
     pub age: f32,
 }
 
+pub struct Command {
+    pub title: &'static str,
+    pub capacity: usize,
+    pub range: f32,
+}
+
 impl Soldier {
+    /// Rank lasts for this battle, including redeployments.
+    pub fn command(&self) -> Command {
+        match self.kills + 3 * u32::from(self.captures) {
+            0..=2 => Command {
+                title: "Corporal",
+                capacity: 6,
+                range: 45.,
+            },
+            3..=8 => Command {
+                title: "Sergeant",
+                capacity: 12,
+                range: 55.,
+            },
+            _ => Command {
+                title: "Captain",
+                capacity: 20,
+                range: 65.,
+            },
+        }
+    }
+
     pub fn info(&self) -> ClassInfo {
         class_info(self.class)
     }
@@ -636,6 +701,15 @@ impl Soldier {
 
     pub fn rotation(&self) -> Quat {
         Quat::from_rotation_y(self.yaw)
+    }
+
+    /// Plant a spear by standing still under guard long enough to settle it.
+    pub fn braced(&self) -> bool {
+        self.mount.is_none()
+            && self.grounded
+            && self.vel.length_squared() < 0.25
+            && matches!(self.action, Action::Block{t,..} if t>=0.45)
+            && self.info().melee == MeleeWeapon::Spear
     }
 
     pub fn forward(&self) -> Vec3 {

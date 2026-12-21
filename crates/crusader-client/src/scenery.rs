@@ -7,6 +7,7 @@
 use std::collections::HashMap;
 
 use glam::{Mat4, Quat, Vec2, Vec3, Vec4};
+use noise_kernels::{Lattice, simplex2};
 use render_engine::mesh::MeshData;
 use render_engine::world::MaterialId;
 use render_engine::world::{Appearance, Instance, InstanceId, MeshId, ShadowCasting, World};
@@ -98,6 +99,11 @@ fn terrain_chunks(world: &mut World, terrain: &Terrain) -> Vec<MeshId> {
                     mesh.positions.push(Vec3::new(p.x, h, p.y));
                     mesh.normals.push(terrain.normal(p.x, p.y));
                     mesh.uvs.push(p / 3.0);
+                    const SOIL: Lattice = Lattice::new(0x6719);
+                    let patch =
+                        |scale: f64| simplex2(&SOIL, p.x as f64 / scale, p.y as f64 / scale) as f32;
+                    let shade = 0.86 + 0.21 * patch(26.) + 0.14 * patch(7.);
+                    mesh.colors.push(Vec4::new(shade, shade, shade, 1.));
                     let wt = weights[j * n + i];
                     // Sequential covers: each overlay covers what is below by its share of
                     // everything up to it.
@@ -251,24 +257,56 @@ fn tent(b: &Block, team: Team) -> Builder {
         } else {
             out.quad(a, bb, c, d)
         }
-        // Roof panel, in stripes.
-        let stripes = 5;
-        for s in 0..stripes {
-            let z0 = -h.z + 2.0 * h.z * s as f32 / stripes as f32;
-            let z1 = -h.z + 2.0 * h.z * (s + 1) as f32 / stripes as f32;
-            let col = if s % 2 == 0 { base } else { stripe * 1.2 };
-            let eave = Vec3::new(side * h.x, ground + wall, 0.0);
-            let ridge = Vec3::new(0.0, top, 0.0);
-            let n = Vec3::new(side * (top - ground - wall), h.x, 0.0).normalize();
-            let a = out.vertex(eave + Vec3::Z * z0, n, Vec2::ZERO, col);
-            let bb = out.vertex(eave + Vec3::Z * z1, n, Vec2::X, col);
-            let c = out.vertex(ridge + Vec3::Z * z1, n, Vec2::ONE, col);
-            let d = out.vertex(ridge + Vec3::Z * z0, n, Vec2::Y, col);
-            if side > 0.0 {
-                out.quad(a, d, c, bb)
-            } else {
-                out.quad(a, bb, c, d)
+        // Sag between sewn panels, with a tighter seam over each rope.
+        let panels = 6;
+        let height = top - ground - wall;
+        let slope = Vec3::new(side * height, h.x, 0.).normalize();
+        for panel in 0..panels {
+            let first = out.positions.len() as u32;
+            for row in 0..=6 {
+                let t = row as f32 / 6.;
+                for col in 0..=6 {
+                    let u = col as f32 / 6.;
+                    let z = h.z * (2. * (panel as f32 + u) / panels as f32 - 1.);
+                    let bow = (std::f32::consts::PI * t).sin();
+                    let sag = bow
+                        * (0.095 + 0.065 * (std::f32::consts::PI * u).sin())
+                        * (1. - (z / h.z).powi(8));
+                    let pos = Vec3::new(side * h.x * (1. - t), ground + wall + height * t, z)
+                        - slope * sag;
+                    let n = (slope + Vec3::Z * (0.18 * bow * (std::f32::consts::PI * u).cos()))
+                        .normalize();
+                    let dye = if row == 0 || row == 6 {
+                        stripe
+                    } else if col == 0 || col == 6 {
+                        base * 0.68
+                    } else {
+                        base
+                    };
+                    let idx = out.vertex(pos, n, Vec2::new(z, t * height), dye.with_w(1.));
+                    if row > 0 && col > 0 {
+                        if side > 0. {
+                            out.quad(idx - 8, idx - 1, idx, idx - 7)
+                        } else {
+                            out.quad(idx - 8, idx - 7, idx, idx - 1)
+                        }
+                    }
+                }
             }
+            debug_assert_eq!(out.positions.len() as u32 - first, 49);
+        }
+        let cord = srgb(148, 116, 75);
+        for z in [-h.z, 0., h.z] {
+            let peg = Vec3::new(side * (h.x + 0.65), ground, z);
+            let edge = Vec3::new(side * h.x, ground + wall, z);
+            out.append(
+                &crate::mesh::limb(0.018, 0.018, peg.distance(edge), 5, cord),
+                crate::mesh::along(edge, peg),
+            );
+            out.append(
+                &cuboid(Vec3::new(0.033, 0.13, 0.033), srgb(87, 57, 38), 1.),
+                Mat4::from_translation(peg),
+            );
         }
     }
     // Gable ends (one with a dark doorway).
@@ -282,15 +320,10 @@ fn tent(b: &Block, team: Team) -> Builder {
             Vec3::new(0.0, top, z),
             Vec3::new(-h.x, ground + wall, z),
         ];
-        let center = out.vertex(
-            Vec3::new(0.0, (ground + top) * 0.5, z),
-            n,
-            Vec2::splat(0.5),
-            base,
-        );
+        let center = out.vertex(Vec3::new(0.0, (ground + top) * 0.5, z), n, Vec2::ZERO, base);
         let ids: Vec<u32> = pts
             .iter()
-            .map(|p| out.vertex(*p, n, Vec2::ZERO, base))
+            .map(|p| out.vertex(*p, n, p.truncate(), base))
             .collect();
         for k in 0..5 {
             let (i, j) = (ids[k], ids[(k + 1) % 5]);
@@ -317,7 +350,11 @@ fn tent(b: &Block, team: Team) -> Builder {
             out.tri(a, c, bb)
         }
     }
-    // Ridge pole.
+    let oak = srgb(104, 71, 41);
+    out.append(
+        &cuboid(Vec3::new(0.043, 0.049, h.z + 0.18), oak, 1.),
+        Mat4::from_translation(Vec3::Y * top),
+    );
     out
 }
 
@@ -408,9 +445,12 @@ impl Scenery {
             meshes.push(mesh);
             instances.push(world.add_instance(instance(mesh, m.terrain, Mat4::IDENTITY, true)));
         }
+        let ridges = world.add_mesh(&crate::atmosphere::foothills(terrain));
+        meshes.push(ridges);
+        instances.push(world.add_instance(instance(ridges, m.rock, Mat4::IDENTITY, false)));
         // The sea, out to the horizon.
         if terrain.has_sea {
-            let mut sea = MeshData::shape(render_engine::mesh::Shape::Plane(Vec2::splat(3000.0)));
+            let mut sea = MeshData::shape(render_engine::mesh::Shape::Plane(Vec2::splat(24000.0)));
             sea.colors.clear();
             let mesh = world.add_mesh(&sea);
             meshes.push(mesh);
@@ -577,9 +617,26 @@ fn grass_field(
     let dry = GrassSpecies {
         height: if arid { [0.25, 0.6] } else { [0.35, 0.8] },
         density: if arid { 160.0 } else { 260.0 },
+        clumping: 0.48,
+        cover_clumping: 0.54,
         ..GrassSpecies::TALL_DRY
     };
-    world.set_grass_species(&[GrassSpecies::MEADOW, dry, GrassSpecies::SHORT]);
+    let meadow = GrassSpecies {
+        dryness: 0.38,
+        tip_color: Vec3::new(0.20, 0.29, 0.073),
+        dry_color: Vec3::new(0.41, 0.30, 0.12),
+        root_occlusion: 0.72,
+        height: [0.18, 0.52],
+        broad_blades: 0.13,
+        clumping: 0.38,
+        cover_clumping: 0.44,
+        ..GrassSpecies::MEADOW
+    };
+    let short = GrassSpecies {
+        cover_clumping: 0.34,
+        ..GrassSpecies::SHORT
+    };
+    world.set_grass_species(&[meadow, dry, short]);
     let n = terrain.n;
     let share = |i: usize, j: usize| -> [f32; 3] {
         let mut w = [0.0f32; 3];
@@ -619,12 +676,7 @@ fn grass_field(
                 for i in ti..ti + samples {
                     heights.push(terrain.at(i, j));
                     let w = share(i, j);
-                    let c = [
-                        w[0] * 0.95,
-                        w[1] * if arid { 0.6 } else { 0.85 },
-                        w[2] * 0.8,
-                    ]
-                    .map(|v| (v * 255.0) as u8);
+                    let c = grass_cover(terrain.sample_pos(i, j), w, arid);
                     any |= c.iter().any(|&v| v > 0);
                     coverage.push([c[0], c[1], c[2], 0]);
                 }
@@ -651,4 +703,42 @@ fn grass_field(
 /// How far from the centre the battlefield's grass needs to reach.
 fn layout_extent(_layout: &Layout) -> f32 {
     190.0
+}
+
+/// Two scales of growth break up the grass without moving roads or changing collisions.
+/// Sample in metres so adjacent tiles agree and the patches stay fixed as the camera moves.
+fn grass_cover(p: Vec2, shares: [f32; 3], arid: bool) -> [u8; 3] {
+    if shares == [0.0; 3] {
+        return [0; 3];
+    }
+    const FIELD: Lattice = Lattice::new(0x6772_6173_7301);
+    let sample = |q: Vec2| simplex2(&FIELD, q.x as f64, q.y as f64) as f32;
+    let swath = sample(p / 13.0);
+    let detail = sample(Vec2::new(0.8 * p.x - 0.6 * p.y, 0.6 * p.x + 0.8 * p.y) / 5.3);
+    let growth = (0.90 + 0.42 * swath + 0.24 * detail).clamp(0.25, 1.0);
+    [
+        shares[0] * 0.95,
+        shares[1] * if arid { 0.6 } else { 0.85 },
+        shares[2] * 0.8,
+    ]
+    .map(|v| (v * growth * 255.0).round() as u8)
+}
+
+#[test]
+fn grass_breaks_up_within_meadows_and_dry_slopes_without_spilling_onto_roads() {
+    for (species, arid) in [(0, false), (1, true), (2, false)] {
+        let mut shares = [0.0; 3];
+        shares[species] = 1.0;
+        let mut low = u8::MAX;
+        let mut high = 0;
+        for i in -32..32 {
+            let at = Vec2::new(i as f32 * 2.0, 12.0);
+            let coverage = grass_cover(at, shares, arid);
+            assert_eq!(grass_cover(at, [0.0; 3], arid), [0; 3]);
+            assert_eq!(coverage[(species + 1) % 3], 0);
+            low = low.min(coverage[species]);
+            high = high.max(coverage[species]);
+        }
+        assert!(low > 0 && high - low > 40);
+    }
 }

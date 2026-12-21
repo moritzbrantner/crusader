@@ -1,5 +1,56 @@
 # Changelog
 
+## Unreleased
+
+- Added a WebGL 2 / WebAssembly client on GitHub Pages with 24-a-side conquest
+  and configurable single-life sandbox rounds. Both use the Rust battle simulation.
+  Watch the AI, slow down attacks, switch cameras or take over a fighter.
+
+- Retuned reinforcement reserves for 20–30 minute battles. Added a 30-minute
+  countdown, proportional scoring at time and overtime for complete ties.
+- Added a synchronized day and night cycle with fixed lighting choices.
+- Earn larger detachments by taking banners and defeating enemies. The map shows
+  your troops in green. Multiplayer requires wire version 4 on both ends.
+
+- Attached Ranger shoulder, arm, hand and shin protection to animated sockets.
+  Added finger grips, shield guard heights, planted strike footwork and a longer lance
+  whose couched tip follows the simulated hit point.
+- Added distant ridges, moving daylight clouds, terrain variation, woven clothing and
+  tensioned tent roofs. Retuned sunlight and haze and pulled the mounted camera back.
+- Added ambient occlusion and bloom to Medium and High graphics. Use `--quality`
+  to select a graphics preset for captures and benchmarks.
+- Rebuilt palm crowns and faded allies who block the third-person camera.
+- Added a scalable combat HUD with reinforcement and capture progress, equipment gauges,
+  a compass and a tactical map. Hold M to inspect objectives.
+- Added keyboard and mouse rebinding, conflict swaps and separate aiming sensitivity.
+  The HUD and training lessons follow the saved controls.
+- Preserved quick taps between simulation ticks and cleared held controls on deployment,
+  pause and focus loss.
+
+## 0.4.0-beta.2 — Siege battles
+
+- Extended the campaign and multiplayer rotation with Jaffa and Beirut.
+- Added camel archers, spear bracing against charges and manual and automatic siege fire controlled
+  by the siege camp. The map and HUD warn of incoming stones.
+- Added loading briefings and a deployment lobby with live rosters and camp-only spawns
+  for riders. Solo battles now wait for the first deployment.
+- Softened repetitive terrain seams and varied grass coverage.
+- Clients and servers must both speak wire version 3.
+
+## 0.4.0-beta.1 — first beta
+
+- Added timed directional parries, counterattack feedback, interrupts for aiming and reloading,
+  and ammunition supply at uncontested friendly banners. Short frames retain kick and weapon
+  switch presses until the next local simulation tick.
+- Added directional hit feedback, a soft wounded vignette, movement and fatigue in the reticle,
+  reload progress, clearer casualty reports, and local banner strength and capture state.
+  World markers use the camera’s actual galloping field of view.
+- Added wrapped headgear, bronze helmet trim, cloth moving in different wind phases, warmer
+  low sunlight and glTF normal and metallic-roughness maps.
+- Reduced distant mesh detail, reused animation and cloth buffers, and cut repeated work in
+  bot targeting, spatial queries and movement. The benchmark reports GPU timestamps where available.
+- Multiplayer now requires wire version 2 for parry events. Update clients and hosts together.
+
 ## 0.3.0 — alpha
 
 Play alone or with others, and learn the game properly first.

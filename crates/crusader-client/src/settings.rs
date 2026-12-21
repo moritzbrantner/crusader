@@ -21,6 +21,10 @@ pub mod keys {
     pub const INVERT_Y: &str = "input.invert_y";
     pub const FOV: &str = "camera.field_of_view";
     pub const QUALITY: &str = "graphics.quality";
+    pub const BINDINGS: &str = "input.bindings";
+    pub const HUD_SCALE: &str = "hud.scale";
+    pub const SHOW_HINTS: &str = "hud.hints";
+    pub const AIM_SCALE: &str = "input.aim_multiplier";
     pub const SHOW_FPS: &str = "hud.show_fps";
     pub const MENU_MAP: &str = "menu.map";
     pub const MENU_TEAM: &str = "menu.team";
@@ -102,6 +106,9 @@ pub struct Options {
     pub fov: f32,
     pub quality: Quality,
     pub show_fps: bool,
+    pub hud_scale: i32,
+    pub show_hints: bool,
+    pub aim_scale: i32,
 }
 
 /// The campaign's progress.
@@ -203,11 +210,42 @@ pub fn registry() -> SettingsRegistry {
         SettingValue::Bool(false),
         User,
     );
+    define(
+        &mut r,
+        keys::BINDINGS,
+        SettingKind::Text {
+            min_chars: 0,
+            max_chars: 16384,
+        },
+        SettingValue::Text(String::new()),
+        User,
+    );
+    define(
+        &mut r,
+        keys::HUD_SCALE,
+        SettingKind::Integer { min: 85, max: 120 },
+        SettingValue::Integer(100),
+        User,
+    );
+    define(
+        &mut r,
+        keys::SHOW_HINTS,
+        SettingKind::Bool,
+        SettingValue::Bool(true),
+        User,
+    );
+    define(
+        &mut r,
+        keys::AIM_SCALE,
+        SettingKind::Integer { min: 25, max: 125 },
+        SettingValue::Integer(100),
+        User,
+    );
     let index = |max: i64| SettingKind::Integer { min: 0, max };
     define(
         &mut r,
         keys::MENU_MAP,
-        index(5),
+        index(crusader_sim::maps::MapId::ALL.len() as i64 - 1),
         SettingValue::Integer(0),
         User,
     );
@@ -235,8 +273,8 @@ pub fn registry() -> SettingsRegistry {
     define(
         &mut r,
         keys::MENU_HOUR,
-        index(4),
-        SettingValue::Integer(0),
+        index(crusader_sim::maps::Hour::ALL.len() as i64 - 1),
+        SettingValue::Integer(crusader_sim::maps::Hour::Cycle as i64),
         User,
     );
     define(
@@ -507,6 +545,12 @@ impl Settings {
         }
     }
 
+    pub fn bindings(&self) -> &str {
+        self.choice(keys::BINDINGS)
+    }
+    pub fn set_bindings(&mut self, profile: String) {
+        self.set(keys::BINDINGS, SettingValue::Text(profile));
+    }
     pub fn options(&self) -> Options {
         Options {
             master_volume: self.number(keys::MASTER_VOLUME) as f32,
@@ -516,6 +560,9 @@ impl Settings {
             fov: self.integer(keys::FOV) as f32,
             quality: Quality::from_key(self.choice(keys::QUALITY)),
             show_fps: self.boolean(keys::SHOW_FPS),
+            hud_scale: self.integer(keys::HUD_SCALE) as i32,
+            aim_scale: self.integer(keys::AIM_SCALE) as i32,
+            show_hints: self.boolean(keys::SHOW_HINTS),
         }
     }
 
@@ -536,6 +583,9 @@ impl Settings {
         self.set(keys::INVERT_Y, SettingValue::Bool(o.invert_y));
         self.set(keys::FOV, SettingValue::Integer(o.fov.round() as i64));
         self.set(keys::QUALITY, SettingValue::Choice(o.quality.key().into()));
+        self.set(keys::HUD_SCALE, SettingValue::Integer(o.hud_scale.into()));
+        self.set(keys::AIM_SCALE, SettingValue::Integer(o.aim_scale.into()));
+        self.set(keys::SHOW_HINTS, SettingValue::Bool(o.show_hints));
         self.set(keys::SHOW_FPS, SettingValue::Bool(o.show_fps));
     }
 
@@ -662,7 +712,7 @@ mod tests {
         assert_eq!(o.fov, 72.0);
         assert!(!o.invert_y);
         assert_eq!(s.campaign().team, None);
-        assert_eq!(s.menu(), [0, 0, 1, 1, 0]);
+        assert_eq!(s.menu(), [0, 0, 1, 1, 5]);
     }
 
     #[test]
@@ -675,6 +725,10 @@ mod tests {
             o.invert_y = true;
             o.fov = 90.0;
             o.quality = Quality::High;
+            o.aim_scale = 65;
+            o.hud_scale = 115;
+            o.show_hints = false;
+            s.set_bindings("sample profile".into());
             s.set_options(o);
             s.set_menu([3, 1, 2, 0, 4]);
             s.set_campaign(Campaign {
@@ -694,6 +748,8 @@ mod tests {
         assert!(o.invert_y);
         assert_eq!(o.fov, 90.0);
         assert_eq!(o.quality, Quality::High);
+        assert_eq!((o.aim_scale, o.hud_scale, o.show_hints), (65, 115, false));
+        assert_eq!(s.bindings(), "sample profile");
         assert_eq!(s.menu(), [3, 1, 2, 0, 4]);
         let c = s.campaign();
         assert_eq!(c.team, Some(crusader_sim::Team::Saracens));

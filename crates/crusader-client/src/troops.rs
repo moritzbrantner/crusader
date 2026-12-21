@@ -2,9 +2,10 @@
 //! timed from the simulation's state, and one GPU joint palette per drawn soldier.
 //!
 //! Locomotion plays on the whole body, timed by distance walked so feet do not slide; blows,
-//! blocks, draws and reloads play on the upper body over it. A blow's clip is timed to the
-//! simulation: its wind-up spans the soldier's wind-up, its fastest moment (where the hand
-//! moves quickest, found when the clips load) falls in the middle of the simulation's blow.
+//! blocks and draws layer over it while moving. Planted strikes use the authored footwork.
+//! A blow's clip is timed to the simulation. Its wind-up spans the soldier's wind-up.
+//! Its fastest moment (where the hand moves quickest, found when the clips load)
+//! falls in the middle of the simulation's blow.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -66,6 +67,120 @@ impl Item {
     }
 }
 
+/// Rigid pieces are authored in the Ranger's rest space. Resolve their published
+/// attachment frames once. Keep the existing headgear and cloth silhouettes.
+struct Armour {
+    part: Part,
+    socket: Socket,
+    detail: bool,
+}
+
+fn armour_socket(node: &str) -> Option<(String, bool)> {
+    let (_, piece) = node.split_once('.')?;
+    if piece == "belt" {
+        return Some(("pelvis.armor".into(), false));
+    }
+    let (piece, side) = piece.rsplit_once('_')?;
+    if !matches!(side, "l" | "r") {
+        return None;
+    }
+    let (joint, detail) = match piece {
+        "spaulder" => ("clavicle", false),
+        "pauldron" => ("upperarm", false),
+        "cuff" | "couter" => ("lowerarm", true),
+        "gauntlet" => ("hand", true),
+        "greave" => ("calf", false),
+        _ => return None,
+    };
+    Some((format!("{joint}_{side}.armor"), detail))
+}
+
+fn load_armour(
+    world: &mut World,
+    fig: &Path,
+    textures: &mut Textures,
+    sockets: &HashMap<String, Socket>,
+    kit: &str,
+) -> Vec<Armour> {
+    let path = fig.join(format!("armor.{kit}.default.gltf"));
+    let parts = match humanoid::load_rigid(world, &path, textures) {
+        Ok(parts) => parts,
+        Err(e) => {
+            eprintln!("crusader: optional {kit} armour unavailable ({e})");
+            return vec![];
+        }
+    };
+    parts
+        .into_iter()
+        .filter_map(|part| {
+            let (id, detail) = armour_socket(&part.name)?;
+            let socket = *sockets.get(&id)?;
+            Some(Armour {
+                part,
+                socket,
+                detail,
+            })
+        })
+        .collect()
+}
+
+fn shield_guard(dir: AttackDir) -> &'static str {
+    match dir {
+        AttackDir::Overhead => "Shield_Guard_High_Loop",
+        AttackDir::Thrust => "Shield_Guard_Low_Loop",
+        AttackDir::Left | AttackDir::Right => "Shield_Guard_Mid_Loop",
+    }
+}
+
+fn grip_layers(
+    weapon: MeleeWeapon,
+    shield: bool,
+    ranged: Option<RangedWeapon>,
+) -> [Option<&'static str>; 2] {
+    match ranged {
+        Some(RangedWeapon::Crossbow) => [Some("Grip_Crossbow_R"), Some("Grip_Crossbow_L")],
+        Some(_) => [None, Some("Grip_Bow_L")],
+        None => {
+            let shaft = matches!(weapon, MeleeWeapon::Spear | MeleeWeapon::Lance);
+            let right = if shaft {
+                "Grip_Staff_R"
+            } else {
+                "Grip_Weapon_R"
+            };
+            let left = if shield {
+                Some("Grip_Shield_L")
+            } else if melee_stats(weapon).two_handed {
+                Some(if shaft {
+                    "Grip_Staff_L"
+                } else {
+                    "Grip_Weapon_L"
+                })
+            } else {
+                None
+            };
+            [Some(right), left]
+        }
+    }
+}
+
+/// Keep the grip anchored to the animated palm while matching the simulated
+/// point through the horse's gait. The lance mesh extends three metres from grip.
+fn lance_frame(hand: Mat4, tip: Option<Vec3>) -> Mat4 {
+    let Some(tip) = tip else {
+        return hand;
+    };
+    let grip = hand.w_axis.truncate();
+    let delta = tip - grip;
+    let Some(axis) = delta.try_normalize() else {
+        return hand;
+    };
+    Mat4::from_scale_rotation_translation(
+        Vec3::new(1., delta.length() / 3., 1.),
+        Quat::from_rotation_arc(Vec3::Y, axis),
+        grip,
+    )
+}
+
 struct Timing {
     windup: f32,
     strike: f32,
@@ -89,6 +204,9 @@ pub struct Troops {
     sockets: HashMap<String, Socket>,
     outfits: HashMap<Outfit, Vec<Part>>,
     items: HashMap<Item, (Vec<Part>, Mat4)>,
+    knight_armour: Vec<Armour>,
+    soldier_armour: Vec<Armour>,
+    lance: [MeshId; 2],
     gear: Headgear,
     skins: Vec<SkinId>,
     used: usize,
@@ -97,7 +215,6 @@ pub struct Troops {
     spine3: usize,
     hand_r: usize,
     scratch: Vec<Trs>,
-    layer: Vec<Trs>,
     globals: Vec<Mat4>,
     palette: Vec<Mat4>,
     bind_globals: Vec<Mat4>,
@@ -124,10 +241,30 @@ pub fn assets_dir() -> PathBuf {
         })
 }
 
+/// Rolled edges and overlapping wraps are baked into the gear, without extra draw calls.
+fn band(mesh: &mut Builder, radius: f32, y: f32, half_height: f32, tilt: f32, color: Vec4) {
+    let edge = lathe(
+        &[
+            (radius - 0.012, -half_height),
+            (radius, -half_height * 0.68),
+            (radius + 0.003, 0.0),
+            (radius, half_height * 0.68),
+            (radius - 0.012, half_height),
+        ],
+        24,
+        color,
+        false,
+    );
+    mesh.append(
+        &edge,
+        Mat4::from_translation(Vec3::Y * y) * Mat4::from_rotation_z(tilt),
+    );
+}
+
 fn headgear(world: &mut World) -> Headgear {
     let white = Vec4::ONE;
     let add = |world: &mut World, b: Builder| world.add_mesh(&b.build());
-    let great = lathe(
+    let mut great = lathe(
         &[
             (0.0, -0.17),
             (0.125, -0.17),
@@ -140,15 +277,31 @@ fn headgear(world: &mut World) -> Headgear {
         white,
         false,
     );
+    let bronze = Vec4::new(0.94, 0.59, 0.23, 1.0);
+    band(&mut great, 0.131, 0.076, 0.009, 0.0, bronze);
+    band(&mut great, 0.13, -0.151, 0.008, 0.0, bronze);
+    great.append(
+        &cuboid(Vec3::new(0.009, 0.111, 0.005), bronze, 1.0),
+        Mat4::from_translation(Vec3::new(0.0, -0.036, -0.13)),
+    );
+    // Two recessed-looking eye slits and rows of breaths follow the curvature of the face.
     let mut slit = Builder::new();
-    slit.append(
-        &cuboid(Vec3::new(0.1, 0.008, 0.01), white, 1.0),
-        Mat4::from_translation(Vec3::new(0.0, 0.02, -0.128)),
-    );
-    slit.append(
-        &cuboid(Vec3::new(0.008, 0.06, 0.01), white, 1.0),
-        Mat4::from_translation(Vec3::new(0.0, -0.03, -0.129)),
-    );
+    for side in [-1.0, 1.0] {
+        let visor = cuboid(Vec3::new(0.037, 0.008, 0.003), white, 1.0);
+        let around = |angle: f32, y: f32| {
+            Mat4::from_rotation_y(side * angle) * Mat4::from_translation(Vec3::new(0.0, y, -0.13))
+        };
+        slit.append(&visor, around(0.37, 0.02));
+        let vent = cuboid(Vec3::new(0.004, 0.007, 0.002), white, 1.0);
+        for row in 0..3 {
+            for col in 0..4 {
+                slit.append(
+                    &vent,
+                    around(0.18 + 0.145 * col as f32, -0.04 - 0.026 * row as f32),
+                );
+            }
+        }
+    }
     let mut nasal = lathe(
         &[
             (0.112, -0.02),
@@ -165,7 +318,8 @@ fn headgear(world: &mut World) -> Headgear {
         &cuboid(Vec3::new(0.012, 0.06, 0.01), white, 1.0),
         Mat4::from_translation(Vec3::new(0.0, -0.06, -0.116)),
     );
-    let spike = lathe(
+    band(&mut nasal, 0.119, 0.003, 0.012, 0.0, bronze);
+    let mut spike = lathe(
         &[
             (0.112, -0.02),
             (0.115, 0.04),
@@ -177,7 +331,8 @@ fn headgear(world: &mut World) -> Headgear {
         white,
         false,
     );
-    let turban = lathe(
+    band(&mut spike, 0.047, 0.18, 0.008, 0.0, bronze);
+    let mut turban = lathe(
         &[
             (0.105, -0.0),
             (0.132, 0.02),
@@ -191,6 +346,22 @@ fn headgear(world: &mut World) -> Headgear {
         white,
         false,
     );
+    for (r, y, h, tilt, shade) in [
+        (0.139, 0.032, 0.026, 0.12, 0.74),
+        (0.146, 0.057, 0.023, -0.17, 0.98),
+        (0.138, 0.081, 0.022, 0.16, 0.84),
+        (0.125, 0.105, 0.019, -0.11, 1.0),
+        (0.097, 0.13, 0.014, -0.08, 0.86),
+    ] {
+        band(
+            &mut turban,
+            r,
+            y,
+            h,
+            tilt,
+            Vec4::new(shade, shade, shade, 1.0),
+        );
+    }
     let coif = lathe(
         &[
             (0.1, -0.16),
@@ -227,9 +398,9 @@ fn headgear(world: &mut World) -> Headgear {
 impl Troops {
     /// Loads the figure; `None` (with the reason printed) when its files are missing, and the
     /// game falls back to its procedural soldiers.
-    pub fn load(world: &mut World) -> Option<Self> {
+    pub fn load(world: &mut World, weave: render_engine::world::TextureId) -> Option<Self> {
         let dir = assets_dir();
-        match Self::try_load(world, &dir) {
+        match Self::try_load(world, &dir, weave) {
             Ok(t) => Some(t),
             Err(e) => {
                 eprintln!(
@@ -240,13 +411,17 @@ impl Troops {
         }
     }
 
-    fn try_load(world: &mut World, dir: &Path) -> Result<Self, String> {
+    fn try_load(
+        world: &mut World,
+        dir: &Path,
+        weave: render_engine::world::TextureId,
+    ) -> Result<Self, String> {
         let fig = dir.join("figure");
         let eq = dir.join("equipment");
         let rig_doc = humanoid::Doc::open(&fig.join("humanoid.ranger.male.outfit.knight.gltf"))?;
         let rig = Rig::from_doc(&rig_doc)?;
         drop(rig_doc);
-        let mut textures = Textures::new();
+        let mut textures = Textures::new(weave);
         let mut outfits = HashMap::new();
         for (o, file) in [
             (
@@ -329,9 +504,36 @@ impl Troops {
         rig.globals(&rig.rest, &mut bind_globals);
         let mut troops = Self {
             timing: HashMap::new(),
+            knight_armour: load_armour(world, &fig, &mut textures, &sockets, "knight"),
+            soldier_armour: load_armour(world, &fig, &mut textures, &sockets, "soldier"),
+            lance: [
+                world.add_mesh(
+                    &lathe(
+                        &[
+                            (0.026, -0.6),
+                            (0.023, -0.15),
+                            (0.018, 0.12),
+                            (0.024, 0.15),
+                            (0.014, 2.77),
+                        ],
+                        10,
+                        Vec4::ONE,
+                        true,
+                    )
+                    .build(),
+                ),
+                world.add_mesh(
+                    &lathe(
+                        &[(0.018, 2.68), (0.018, 2.78), (0.035, 2.83), (0., 3.)],
+                        8,
+                        Vec4::ONE,
+                        true,
+                    )
+                    .build(),
+                ),
+            ],
             gear: headgear(world),
             scratch: rig.rest.clone(),
-            layer: rig.rest.clone(),
             globals: Vec::new(),
             palette: Vec::new(),
             bind_globals,
@@ -358,13 +560,14 @@ impl Troops {
         let mut pose = self.rig.rest.clone();
         let mut g = Vec::new();
         for name in names {
+            pose.clone_from(&self.rig.rest);
             let clip = &self.clips[&name];
             let steps = 60;
             let mut prev: Option<Vec3> = None;
             let mut best = (0.0f32, 0.0f32);
             for k in 0..=steps {
                 let t = clip.duration * k as f32 / steps as f32;
-                clip.sample(&self.rig, t, &mut pose, |_| true);
+                clip.sample(t, &mut pose, |_| true);
                 self.rig.globals(&pose, &mut g);
                 let hand = g[self.hand_r].w_axis.truncate();
                 if let Some(p) = prev {
@@ -413,7 +616,7 @@ impl Troops {
         let info = class_info(s.class);
         let stats = melee_stats(info.melee);
         let rig_len = self.rig.names.len();
-        let mut anim = self.states.remove(&key).unwrap_or(Anim {
+        let mut anim = self.states.remove(&key).unwrap_or_else(|| Anim {
             phase: 0.0,
             pose: self.rig.rest.clone(),
             horse_pose: Vec::new(),
@@ -426,7 +629,7 @@ impl Troops {
         let local = rot.inverse() * Vec3::new(s.vel.x, 0.0, s.vel.z);
         let speed = local.length();
         let ranged = s.wield == Wield::Ranged;
-        let shield = info.shield.is_some() && !ranged && !stats.two_handed;
+        let shield = s.shield && info.shield.is_some() && !ranged && !stats.two_handed;
         let idle = match (ranged, info.ranged, info.melee) {
             (true, Some(RangedWeapon::Crossbow), _) => "Crossbow_Idle_Loop",
             (true, _, _) => "Bow_Idle_Loop",
@@ -498,13 +701,14 @@ impl Troops {
                 loco_speed / nominal / c.duration
             };
             anim.phase = (anim.phase + dt * rate).fract();
-            c.sample(&self.rig, anim.phase * c.duration, &mut pose, |_| true);
+            c.sample(anim.phase * c.duration, &mut pose, |_| true);
         }
 
         // Actions over it.
         let blow = |dir: AttackDir| -> &'static str {
             match info.melee {
-                MeleeWeapon::Spear => match dir {
+                MeleeWeapon::Dagger if dir == AttackDir::Thrust => "Dagger_Stab_R",
+                MeleeWeapon::Spear | MeleeWeapon::Lance => match dir {
                     AttackDir::Overhead => "Spear_Thrust_B",
                     _ => "Spear_Thrust_A",
                 },
@@ -539,6 +743,7 @@ impl Troops {
             Some(("Death01", t, true))
         } else {
             match s.action {
+                Action::Ready { .. } if s.lance_tip.is_some() => None,
                 Action::Ready { dir, t } => {
                     let name = blow(dir);
                     let w = self.timing.get(name).map(|x| x.windup).unwrap_or(0.3);
@@ -568,9 +773,9 @@ impl Troops {
                         Some((name, k + (t / dur).min(1.0) * (d - k) * 0.6, false))
                     }
                 }
-                Action::Block { t, .. } => {
+                Action::Block { dir, t } => {
                     if shield {
-                        Some(("Shield_Block_Loop", t, false))
+                        Some((shield_guard(dir), t, false))
                     } else {
                         let d = self.clip(parry).map(|c| c.duration).unwrap_or(1.0);
                         Some((parry, (t * 2.0).min(d * 0.3), false))
@@ -631,7 +836,11 @@ impl Troops {
                 Action::Switch { t } => Some(("Sword_Draw", t * 1.5, false)),
                 Action::Idle => {
                     if ranged && info.ranged == Some(RangedWeapon::Crossbow) {
-                        Some(("Crossbow_Idle_Loop", 0.0, false))
+                        Some((
+                            "Crossbow_Idle_Loop",
+                            anim.phase * self.clip("Crossbow_Idle_Loop").map_or(1., |c| c.duration),
+                            false,
+                        ))
                     } else {
                         None
                     }
@@ -648,11 +857,28 @@ impl Troops {
                 t.min(c.duration)
             };
             let upper = &self.rig.upper;
-            let mut layer = std::mem::take(&mut self.layer);
-            layer.clone_from(&pose);
-            c.sample(&self.rig, t, &mut layer, |j| full || upper[j]);
-            pose = layer.clone();
-            self.layer = layer;
+            let planted = riding.is_none()
+                && s.grounded
+                && speed < 0.25
+                && matches!(
+                    s.action,
+                    Action::Ready { .. }
+                        | Action::Swing { .. }
+                        | Action::Recover { bounced: false, .. }
+                );
+            let whole = (full && riding.is_none()) || planted;
+            c.sample(t, &mut pose, |j| whole || upper[j]);
+        }
+        // Grip clips key fingers only. Keep the drawing hand free for the string.
+        if s.dead_for.is_none() {
+            for name in grip_layers(info.melee, shield, info.ranged.filter(|_| ranged))
+                .into_iter()
+                .flatten()
+            {
+                if let Some(grip) = self.clip(name) {
+                    grip.sample(0., &mut pose, |_| true);
+                }
+            }
         }
 
         // Smooth toward the target pose: clip switches blend over a few frames.
@@ -662,7 +888,7 @@ impl Troops {
             1.0 - (-dt / 0.06).exp()
         };
         if anim.pose.len() != rig_len {
-            anim.pose = pose.clone();
+            anim.pose.clone_from(&pose);
         }
         for j in 0..rig_len {
             anim.pose[j] = anim.pose[j].lerp(&pose[j], k);
@@ -746,7 +972,7 @@ impl Troops {
         if let Some(parts) = self.outfits.get(&outfit) {
             for p in parts {
                 out.push(Instance {
-                    mesh: p.mesh,
+                    mesh: if s.distant { p.far_mesh } else { p.mesh },
                     material: p.material,
                     world_from_local: body,
                     skin: Some(skin),
@@ -786,6 +1012,29 @@ impl Troops {
             appearance: Appearance { tint, fade: 1.0 },
             previous_world_from_local: None,
         };
+        let armour = match outfit {
+            Outfit::KnightLight | Outfit::Knight => self.knight_armour.as_slice(),
+            Outfit::SoldierLight | Outfit::Soldier => self.soldier_armour.as_slice(),
+            _ => &[],
+        };
+        for Armour {
+            part,
+            socket,
+            detail,
+        } in armour
+        {
+            if s.distant && *detail {
+                continue;
+            }
+            let m = body * globals[socket.joint] * socket.offset;
+            out.push(plain(
+                if s.distant { part.far_mesh } else { part.mesh },
+                part.material,
+                m,
+                Vec3::ONE,
+                shadows,
+            ));
+        }
         if !first_person {
             match s.class {
                 Class::Knight | Class::Hospitaller | Class::Templar => {
@@ -828,7 +1077,7 @@ impl Troops {
                         false,
                     ));
                 }
-                Class::Spearman | Class::Archer | Class::HorseArcher => {
+                Class::Spearman | Class::Archer | Class::HorseArcher | Class::CamelArcher => {
                     let t = [
                         Vec3::splat(0.92),
                         Vec3::new(0.9, 0.85, 0.6),
@@ -868,12 +1117,21 @@ impl Troops {
                 .get(id)
                 .map(|s| body * globals[s.joint] * s.offset)
         };
+        if info.melee == MeleeWeapon::Lance
+            && !ranged
+            && let Some(hand) = socket("hand_r.staff")
+        {
+            let m = lance_frame(hand, s.lance_tip);
+            for (mesh, material) in self.lance.into_iter().zip([mats.shaft, mats.steel]) {
+                out.push(plain(mesh, material, m, Vec3::ONE, shadows));
+            }
+        }
         let mut hold = |item: Item, at: Option<Mat4>, tint: Vec3| {
             if let (Some(m), Some((parts, grip))) = (at, self.items.get(&item)) {
                 let m = m * grip.inverse();
                 for p in parts {
                     out.push(Instance {
-                        mesh: p.mesh,
+                        mesh: if s.distant { p.far_mesh } else { p.mesh },
                         material: p.material,
                         world_from_local: m,
                         skin: None,
@@ -915,8 +1173,13 @@ impl Troops {
                 }
             }
             hold(melee_item, socket("hip_l.stowed"), Vec3::ONE);
-        } else {
-            hold(melee_item, socket("hand_r.weapon"), Vec3::ONE);
+        } else if info.melee != MeleeWeapon::Lance {
+            let frame = if melee_item == Item::Spear {
+                "hand_r.staff"
+            } else {
+                "hand_r.weapon"
+            };
+            hold(melee_item, socket(frame), Vec3::ONE);
         }
         if info.ranged.is_some() && !first_person {
             hold(Item::Quiver, socket("back.quiver"), Vec3::ONE);
@@ -950,7 +1213,7 @@ impl Troops {
                         _ => p.material,
                     };
                     out.push(Instance {
-                        mesh: p.mesh,
+                        mesh: if s.distant { p.far_mesh } else { p.mesh },
                         material,
                         world_from_local: m,
                         skin: None,
@@ -1039,7 +1302,7 @@ impl Troops {
                 pick(&[lin(25, 60, 35), lin(30, 30, 35), lin(90, 25, 25)]),
             ),
             Class::Templar => (Outfit::KnightLight, lin(238, 236, 228)),
-            Class::HorseArcher => (
+            Class::HorseArcher | Class::CamelArcher => (
                 if look.is_multiple_of(2) {
                     Outfit::Soldier
                 } else {
@@ -1058,6 +1321,7 @@ impl Troops {
 
 /// What the troops renderer needs of a soldier or a corpse.
 pub struct DrawSoldier {
+    pub distant: bool,
     pub pos: Vec3,
     pub yaw: f32,
     pub pitch: f32,
@@ -1070,6 +1334,7 @@ pub struct DrawSoldier {
     pub grounded: bool,
     pub dead_for: Option<(f32, Vec3)>,
     pub mount: Option<Mount>,
+    pub lance_tip: Option<Vec3>,
     /// Whether the shield (if the class bears one) is still whole.
     pub shield: bool,
 }
@@ -1080,6 +1345,8 @@ pub struct Horse {
     parts: Vec<Part>,
     clips: HashMap<String, Clip>,
     seat: Socket,
+    scratch: Vec<Trs>,
+    globals: Vec<Mat4>,
 }
 
 impl Horse {
@@ -1120,6 +1387,8 @@ impl Horse {
                 parts,
                 clips,
                 seat: Socket { joint, offset },
+                scratch: Vec::new(),
+                globals: Vec::new(),
             })
         };
         match load() {
@@ -1150,21 +1419,41 @@ impl Troops {
         shadows: bool,
         dead: Option<f32>,
     ) -> Option<Mat4> {
-        let horse = self.horse.take()?;
+        let horse = self.horse.as_mut()?;
         let n = horse.rig.names.len();
-        let mut pose = horse.rig.rest.clone();
+        let pose = &mut horse.scratch;
+        pose.clone_from(&horse.rig.rest);
         if let Some(c) = horse.clips.get(clip) {
-            c.sample(&horse.rig, anim.phase * c.duration, &mut pose, |_| true);
+            c.sample(anim.phase * c.duration, pose, |_| true);
         }
         if anim.horse_pose.len() != n || dead.is_some() {
-            anim.horse_pose = pose.clone();
+            anim.horse_pose.clone_from(pose);
         }
         let k = 1.0 - (-dt / 0.08).exp();
         for j in 0..n {
             anim.horse_pose[j] = anim.horse_pose[j].lerp(&pose[j], k);
         }
-        let mut globals = Vec::with_capacity(n);
-        horse.rig.globals(&anim.horse_pose, &mut globals);
+        let globals = &mut horse.globals;
+        horse.rig.globals(&anim.horse_pose, globals);
+        let turn = Quat::from_rotation_y(m.heading + std::f32::consts::PI);
+        let mut body = Mat4::from_rotation_translation(turn, s.pos);
+        if let Some(t) = dead {
+            // Down on its side: rolled about its length at the barrel's height.
+            let k = (t / 0.7).clamp(0.0, 1.0);
+            let k = k * k * (3.0 - 2.0 * k);
+            body = body
+                * Mat4::from_translation(Vec3::new(0.0, 1.0 - 0.62 * k, 0.0))
+                * Mat4::from_rotation_z(-1.45 * k)
+                * Mat4::from_translation(Vec3::new(0.0, -1.0, 0.0));
+        }
+        // The horse's bone frames carry its armature's scale: the seat keeps only place and turn.
+        let (_, seat_rot, seat_pos) =
+            (body * globals[horse.seat.joint] * horse.seat.offset).to_scale_rotation_translation();
+        let seat = Mat4::from_rotation_translation(seat_rot.normalize(), seat_pos);
+        // A camel uses the rider animation's seat, but has its own mesh and gait.
+        if s.class == Class::CamelArcher {
+            return Some(seat);
+        }
         self.palette.clear();
         for j in 0..n {
             self.palette.push(globals[j] * horse.rig.inv_bind[j]);
@@ -1179,21 +1468,10 @@ impl Troops {
             id
         };
         self.used += 1;
-        let turn = Quat::from_rotation_y(m.heading + std::f32::consts::PI);
-        let mut body = Mat4::from_rotation_translation(turn, s.pos);
-        if let Some(t) = dead {
-            // Down on its side: rolled about its length at the barrel's height.
-            let k = (t / 0.7).clamp(0.0, 1.0);
-            let k = k * k * (3.0 - 2.0 * k);
-            body = body
-                * Mat4::from_translation(Vec3::new(0.0, 1.0 - 0.62 * k, 0.0))
-                * Mat4::from_rotation_z(-1.45 * k)
-                * Mat4::from_translation(Vec3::new(0.0, -1.0, 0.0));
-        }
         let tint = team_color(s.team) * 1.3 + Vec3::splat(0.1);
         for p in &horse.parts {
             out.push(Instance {
-                mesh: p.mesh,
+                mesh: if s.distant { p.far_mesh } else { p.mesh },
                 material: p.material,
                 world_from_local: body,
                 skin: Some(skin),
@@ -1209,11 +1487,6 @@ impl Troops {
                 previous_world_from_local: None,
             });
         }
-        // The horse's bone frames carry its armature's scale: the seat keeps only place and turn.
-        let (_, seat_rot, seat_pos) =
-            (body * globals[horse.seat.joint] * horse.seat.offset).to_scale_rotation_translation();
-        let seat = Mat4::from_rotation_translation(seat_rot.normalize(), seat_pos);
-        self.horse = Some(horse);
         Some(seat)
     }
 
@@ -1228,6 +1501,7 @@ impl Troops {
         heading: f32,
         team: Team,
         since: f32,
+        distant: bool,
     ) {
         let mut anim = self.states.remove(&key).unwrap_or(Anim {
             phase: 0.0,
@@ -1237,6 +1511,7 @@ impl Troops {
         });
         anim.seen = true;
         let s = DrawSoldier {
+            distant,
             pos,
             yaw: heading,
             pitch: 0.0,
@@ -1250,6 +1525,7 @@ impl Troops {
             dead_for: Some((since, Vec3::X)),
             shield: false,
             mount: None,
+            lance_tip: None,
         };
         let m = Mount {
             health: 0.0,
@@ -1270,5 +1546,55 @@ impl Troops {
             Some(since),
         );
         self.states.insert(key, anim);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn armour_uses_the_matching_limb_and_retains_the_existing_helmet() {
+        for (piece, socket, detail) in [
+            ("knight.spaulder_l", "clavicle_l.armor", false),
+            ("knight.cuff_r", "lowerarm_r.armor", true),
+            ("soldier.greave_r", "calf_r.armor", false),
+            ("soldier.belt", "pelvis.armor", false),
+        ] {
+            assert_eq!(armour_socket(piece), Some((socket.to_owned(), detail)));
+        }
+        assert_eq!(armour_socket("knight.bascinet"), None);
+        assert_eq!(armour_socket("soldier.kettle-hat"), None);
+    }
+
+    #[test]
+    fn lance_grip_and_point_follow_separate_frames() {
+        let hand = Mat4::from_translation(Vec3::new(1.0, 1.9, -1.));
+        assert_eq!(lance_frame(hand, None), hand);
+        for tip in [Vec3::new(0.9, 1.7, -4.), Vec3::new(4., 1.5, -1.)] {
+            let frame = lance_frame(hand, Some(tip));
+            assert_eq!(frame.transform_point3(Vec3::ZERO), hand.w_axis.truncate());
+            assert!(frame.transform_point3(Vec3::Y * 3.).distance(tip) < 1e-5);
+        }
+    }
+
+    #[test]
+    fn grips_follow_weapon_and_shield_state() {
+        assert_eq!(
+            grip_layers(MeleeWeapon::Spear, true, None),
+            [Some("Grip_Staff_R"), Some("Grip_Shield_L")]
+        );
+        assert_eq!(
+            grip_layers(MeleeWeapon::ArmingSword, false, None),
+            [Some("Grip_Weapon_R"), None]
+        );
+        assert_eq!(
+            grip_layers(MeleeWeapon::Dagger, false, Some(RangedWeapon::CompositeBow)),
+            [None, Some("Grip_Bow_L")]
+        );
+        assert_ne!(
+            shield_guard(AttackDir::Thrust),
+            shield_guard(AttackDir::Overhead)
+        );
     }
 }

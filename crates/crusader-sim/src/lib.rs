@@ -14,6 +14,8 @@ pub mod maps;
 pub mod nav;
 pub mod physics;
 pub mod rng;
+pub mod sandbox;
+pub mod siege;
 pub mod soldier;
 pub mod terrain;
 pub mod training;

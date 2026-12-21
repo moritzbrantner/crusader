@@ -17,16 +17,35 @@ pub enum MapId {
     Montgisard,
     Kerak,
     Jerusalem,
+    Jaffa,
+    Beirut,
 }
 
 impl MapId {
-    pub const ALL: [MapId; 6] = [
+    /// Field identifier shared by game captures, dedicated servers and examples.
+    pub fn named(name: &str) -> Option<Self> {
+        Some(match name.trim().to_lowercase().as_str() {
+            "hattin" => MapId::Hattin,
+            "arsuf" => MapId::Arsuf,
+            "acre" => MapId::Acre,
+            "montgisard" => MapId::Montgisard,
+            "kerak" => MapId::Kerak,
+            "jerusalem" => MapId::Jerusalem,
+            "jaffa" => MapId::Jaffa,
+            "beirut" => MapId::Beirut,
+            _ => return None,
+        })
+    }
+
+    pub const ALL: [MapId; 8] = [
         MapId::Hattin,
         MapId::Arsuf,
         MapId::Acre,
         MapId::Montgisard,
         MapId::Kerak,
         MapId::Jerusalem,
+        MapId::Jaffa,
+        MapId::Beirut,
     ];
 }
 
@@ -97,6 +116,44 @@ pub struct PointSpec {
     pub owner: Option<Team>,
 }
 
+/// Stable order for saved skirmish choices and the snapshot protocol.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Hour {
+    Own,
+    Dawn,
+    Noon,
+    Dusk,
+    Night,
+    Cycle,
+}
+
+impl Hour {
+    pub const ALL: [Self; 6] = [
+        Self::Own,
+        Self::Dawn,
+        Self::Noon,
+        Self::Dusk,
+        Self::Night,
+        Self::Cycle,
+    ];
+    pub fn named(name: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|hour| hour.label().eq_ignore_ascii_case(name))
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Own => "Own",
+            Self::Dawn => "Dawn",
+            Self::Noon => "Noon",
+            Self::Dusk => "Dusk",
+            Self::Night => "Night",
+            Self::Cycle => "Cycle",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Lighting {
     /// Sun elevation and azimuth in degrees (azimuth 0 = from the north, 90 = from the east).
@@ -142,6 +199,8 @@ pub fn spec(id: MapId) -> MapSpec {
         MapId::Montgisard => montgisard(),
         MapId::Kerak => kerak(),
         MapId::Jerusalem => jerusalem(),
+        MapId::Jaffa => jaffa(),
+        MapId::Beirut => beirut(),
     }
 }
 
@@ -715,4 +774,107 @@ fn jerusalem() -> MapSpec {
         attacker: Some(Team::Saracens),
         tickets: [200, 260],
     }
+}
+
+/// A landing across the grain of the coastal road, with a second route inland.
+fn jaffa() -> MapSpec {
+    let mut field = arsuf();
+    field.id = MapId::Jaffa;
+    field.name = "Battle of Jaffa";
+    field.date = "August 1192";
+    field.blurb = "Richard lands on the coast. The Franks must break out from the shore through the ruined town before the defenders close the road.";
+    field.seed = 119_208;
+    field.settlement_at = v(-32., -25.);
+    field.terrain.rolling_amp = 2.8;
+    field.terrain.hills = vec![Hill {
+        at: v(95., -58.),
+        radius: 85.,
+        height: 12.,
+        plateau: 1.4,
+    }];
+    field.bases = [v(-85., 140.), v(145., -95.)];
+    field.points = vec![
+        PointSpec {
+            name: "Landing Beach",
+            at: v(-88., 65.),
+            owner: Some(Team::Crusaders),
+        },
+        PointSpec {
+            name: "Ruined Gate",
+            at: field.settlement_at,
+            owner: None,
+        },
+        PointSpec {
+            name: "Orchard",
+            at: v(42., 48.),
+            owner: None,
+        },
+        PointSpec {
+            name: "Ramla Road",
+            at: v(98., -55.),
+            owner: Some(Team::Saracens),
+        },
+    ];
+    let [beach, gate, orchard, road] = [0, 1, 2, 3].map(|i| field.points[i].at);
+    field.roads = vec![
+        vec![field.bases[0], beach, gate, road, field.bases[1]],
+        vec![beach, orchard, road],
+    ];
+    field
+}
+
+/// The same city wall footprint as Acre, approached along a ravine from the east.
+fn beirut() -> MapSpec {
+    let mut field = acre();
+    field.id = MapId::Beirut;
+    field.name = "Beirut";
+    field.date = "October 1197";
+    field.seed = 119_710;
+    field.terrain.base = 9.0;
+    field.blurb = "A coastal stronghold on the road north from Sidon. Take the ridge to flank the siege camp, or press through the breach to the harbour.";
+    field.terrain.sea = Some(Sea {
+        toward: v(-1., 0.),
+        shore: 145.,
+    });
+    field.terrain.hills = vec![
+        Hill {
+            at: v(100., -72.),
+            radius: 98.,
+            height: 24.,
+            plateau: 1.6,
+        },
+        Hill {
+            at: v(-18., 125.),
+            radius: 65.,
+            height: 11.,
+            plateau: 1.2,
+        },
+    ];
+    field.terrain.valley = Some((vec![v(195., 90.), v(95., 55.), v(24., 24.)], 22., 4.));
+    field.bases[0] = v(135., 112.);
+    field.points[0].at = v(86., 60.);
+    field.points[2].name = "East Tower";
+    field.points[3].name = "Harbour Quarter";
+    field.points[4] = PointSpec {
+        name: "Ridge Pass",
+        at: v(85., -62.),
+        owner: None,
+    };
+    field.roads = vec![
+        vec![
+            field.bases[0],
+            field.points[0].at,
+            v(52., 72.),
+            v(24., 24.),
+            field.points[1].at,
+        ],
+        vec![
+            field.points[0].at,
+            v(113., 18.),
+            field.points[4].at,
+            v(5., -55.),
+        ],
+    ];
+    field.lighting.sun_azimuth = 82.;
+    field
 }

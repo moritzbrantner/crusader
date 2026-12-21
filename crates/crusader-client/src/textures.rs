@@ -179,6 +179,7 @@ pub struct Library {
     pub terrain_normals: TextureId,
     /// A soft round spot for particles.
     pub puff: TextureId,
+    pub weave: TextureId,
 }
 
 impl Library {
@@ -250,6 +251,7 @@ impl Library {
         let terrain_normals = world.add_texture_array(&normals_arr);
         let puff = world.add_texture(&puff_texture());
         Self {
+            weave: crate::textile::weave(world),
             color,
             normal,
             terrain_colors,

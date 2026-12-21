@@ -61,7 +61,7 @@ pub struct Context {
     pub error: Option<String>,
 }
 
-pub const VERSION: &str = concat!("Alpha ", env!("CARGO_PKG_VERSION"));
+pub const VERSION: &str = concat!("Crusader ", env!("CARGO_PKG_VERSION"));
 
 fn side_name(team: Team) -> &'static str {
     match team {
@@ -205,7 +205,7 @@ fn header(ui: &mut Ui, world: &mut World, fonts: &mut Fonts) {
         Font::Regular,
         rgba(225, 205, 170, 1.0),
         Align::Center,
-        "Battles of Outremer, 1177 – 1191",
+        "Battles of Outremer, 1177 – 1197",
     );
 }
 
@@ -285,13 +285,13 @@ fn battle_page(
         if hover && ui.clicked {
             menu.map = i;
         }
-        y += sz.y + 10.0 * k;
+        y += sz.y + 4.0 * k;
     }
     // The chosen field from above: its ground, banners and camps.
     if let Some(tex) = preview {
         let spec = maps::spec(MapId::ALL[menu.map]);
-        let ms = 236.0 * k;
-        let mp = Vec2::new(left + 92.0 * k, y + 8.0 * k);
+        let ms = 158.0 * k;
+        let mp = Vec2::new(left + 131.0 * k, y + 8.0 * k);
         ui.panel(
             mp - Vec2::splat(4.0 * k),
             Vec2::splat(ms + 8.0 * k),
@@ -449,15 +449,15 @@ fn battle_page(
         }
     }
     oy += 62.0 * k;
-    row(ui, world, fonts, "The hour", oy);
-    for (i, name) in HOURS.iter().enumerate() {
-        let p = Vec2::new(rx + 200.0 * k + i as f32 * 114.0 * k, oy);
+    row(ui, world, fonts, "Daylight", oy);
+    for (i, hour) in HOURS.iter().enumerate() {
+        let p = Vec2::new(rx + 200.0 * k + i as f32 * 95.0 * k, oy);
         if ui.button(
             world,
             fonts,
             p,
-            Vec2::new(106.0 * k, 48.0 * k),
-            name,
+            Vec2::new(89.0 * k, 48.0 * k),
+            hour.label(),
             menu.hour == i,
             15.0 * k,
         ) {
@@ -489,7 +489,7 @@ fn battle_page(
     ) {
         menu.page = Page::Main;
     }
-    let help = "Mount & Blade style melee: move the mouse toward a side, then hold the left button to wind a blow from that side and release to strike. Hold the right button to block; without a shield, block toward the red marker. Take and hold the banners to bleed the enemy's reinforcements.";
+    let help = "Battles last about 20–30 minutes. Hold most banners to drain enemy reserves. At 30 minutes the larger percentage remaining wins. Choose Cycle for changing light or a fixed hour to keep it steady.";
     ui.paragraph(
         world,
         fonts,
@@ -521,7 +521,7 @@ fn main_page(
     let mut y = 222.0 * k;
     let c = &ctx.campaign;
     let campaign_line = match c.team {
-        None => "Six battles of the wars of Outremer, 1177 – 1191".to_string(),
+        None => "Eight battles of the wars of Outremer, 1177 – 1197".to_string(),
         Some(_) if crate::campaign::finished(c) => "The war is won".to_string(),
         Some(team) => {
             let next = crusader_sim::maps::spec(crate::campaign::BATTLES[c.next].map);
@@ -556,7 +556,7 @@ fn main_page(
         ),
         (
             "Options",
-            "Sound, mouse, view and graphics".into(),
+            "Controls, HUD, sound and graphics".into(),
             Some(Page::Options),
         ),
         ("Quit", String::new(), None),
@@ -639,7 +639,7 @@ fn main_page(
 fn controls_help(ui: &mut Ui, world: &mut World, fonts: &mut Fonts) {
     let k = ui.scale;
     let size = ui.size;
-    let help = "W A S D move · Shift run · Space jump · Mouse toward a side, then hold left button to wind a blow · Right button blocks · F kick · X or wheel switch arms · V camera · F1 follow me · F2 hold · F3 charge · Tab scores · Esc pause";
+    let help = "Choose Options to customise battle controls, aiming sensitivity and the HUD. Press Esc during battle to pause or change settings.";
     ui.paragraph(
         world,
         fonts,
@@ -652,7 +652,7 @@ fn controls_help(ui: &mut Ui, world: &mut World, fonts: &mut Fonts) {
     );
 }
 
-/// The campaign: the six battles in order, and the next one's briefing.
+/// The campaign: the eight battles in order, and the next one's briefing.
 fn campaign_page(
     ui: &mut Ui,
     world: &mut World,
@@ -753,7 +753,7 @@ fn campaign_page(
                 17.0 * k,
                 Font::Regular,
                 rgba(230, 215, 185, 1.0),
-                "Fight the six battles of the wars between the Kingdom of Jerusalem and Saladin in order, from the rout at Montgisard to the march on Arsuf. Win each to march on to the next; the hosts grow larger and the enemy more seasoned as the war goes on. Your progress is kept between sessions.",
+                "Fight the eight battles of the wars in Outremer in order, from the rout at Montgisard to the advance to Beirut. Win each to march on to the next; the hosts grow larger and the enemy more seasoned as the war goes on. Your progress is kept between sessions.",
             );
             for (i, team) in [Team::Crusaders, Team::Saracens].into_iter().enumerate() {
                 if ui.button(
@@ -778,7 +778,7 @@ fn campaign_page(
                 "The war is won",
             );
             let text = format!(
-                "{} carried every field from Montgisard to Arsuf. You slew {} men and fell {} times along the way.",
+                "{} carried every field from Montgisard to Beirut. You slew {} men and fell {} times along the way.",
                 side_name(team),
                 c.kills,
                 c.deaths
@@ -847,7 +847,7 @@ fn campaign_page(
                 } else {
                     "veteran enemy"
                 },
-                HOURS[b.hour].to_lowercase(),
+                HOURS[b.hour].label().to_lowercase(),
                 c.kills,
                 c.deaths
             );
@@ -924,7 +924,7 @@ pub fn options_panel(
     let k = ui.scale;
     let w = 760.0 * k;
     let row_h = 58.0 * k;
-    let rows = 7.0;
+    let rows = 10.0;
     let h = 70.0 * k + rows * row_h + 10.0 * k;
     ui.panel(origin, Vec2::new(w, h), rgba(16, 12, 9, 0.88), 6.0 * k);
     ui.frame(origin, Vec2::new(w, h), 1.5, rgba(150, 120, 80, 0.6));
@@ -935,6 +935,17 @@ pub fn options_panel(
         origin + Vec2::new(24.0 * k, 44.0 * k),
         "Options",
     );
+    if ui.button(
+        world,
+        fonts,
+        origin + Vec2::new(495., 12.) * k,
+        Vec2::new(235., 46.) * k,
+        "Edit controls",
+        false,
+        18. * k,
+    ) {
+        ui.open_controls = true;
+    }
     let mut y = origin.y + 70.0 * k;
     let label = |ui: &mut Ui, world: &mut World, fonts: &mut Fonts, y: f32, text: &str| {
         ui.text(
@@ -1054,6 +1065,29 @@ pub fn options_panel(
             16.0 * k,
         ) {
             o.show_fps = on;
+        }
+    }
+    for (name, value, min, max) in [
+        ("Aim sensitivity", &mut o.aim_scale, 25, 125),
+        ("HUD scale", &mut o.hud_scale, 85, 120),
+    ] {
+        y += row_h;
+        label(ui, world, fonts, y, name);
+        *value = (*value + 5 * stepper(ui, world, fonts, y, &format!("{value} %"))).clamp(min, max);
+    }
+    y += row_h;
+    label(ui, world, fonts, y, "Combat hints");
+    for (i, (name, on)) in [("Off", false), ("On", true)].into_iter().enumerate() {
+        if ui.button(
+            world,
+            fonts,
+            Vec2::new(cx + i as f32 * 128.0 * k, y),
+            Vec2::new(118.0 * k, 42.0 * k),
+            name,
+            o.show_hints == on,
+            16.0 * k,
+        ) {
+            o.show_hints = on;
         }
     }
     origin.y + h

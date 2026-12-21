@@ -80,15 +80,9 @@ fn plain(color: Vec3, roughness: f32, metallic: f32) -> StandardMaterial {
 
 impl Materials {
     pub fn new(world: &mut World, lib: &Library) -> Self {
-        let hex = |seed| {
-            Stochastic::Hex(HexTiling {
-                seed,
-                ..HexTiling::default()
-            })
-        };
         let layer = |index: u32, tile: f32, seed: u32, rough: f32| SurfaceLayer {
             normal: Some(index),
-            stochastic: hex(seed),
+            stochastic: Stochastic::Hex(ground_tiling(seed)),
             perceptual_roughness: rough,
             ..SurfaceLayer::new(index, tile)
         };
@@ -178,6 +172,7 @@ impl Materials {
                 world,
                 StandardMaterial {
                     double_sided: true,
+                    base_color_texture: Some(lib.weave),
                     ..plain(Vec3::new(0.92, 0.9, 0.84), 0.9, 0.0)
                 },
             ),
@@ -202,7 +197,13 @@ impl Materials {
                 },
             ),
             plate: m(world, plain(Vec3::new(0.62, 0.62, 0.64), 0.32, 0.95)),
-            cloth: m(world, plain(Vec3::ONE, 0.88, 0.0)),
+            cloth: m(
+                world,
+                StandardMaterial {
+                    base_color_texture: Some(lib.weave),
+                    ..plain(Vec3::ONE, 0.88, 0.0)
+                },
+            ),
             skin: m(world, plain(Vec3::new(0.72, 0.5, 0.38), 0.6, 0.0)),
             leather: m(world, plain(Vec3::new(0.28, 0.18, 0.1), 0.72, 0.0)),
             steel: m(world, plain(Vec3::new(0.82, 0.82, 0.84), 0.22, 1.0)),
@@ -242,5 +243,35 @@ pub fn team_color(team: crusader_sim::Team) -> Vec3 {
     match team {
         crusader_sim::Team::Crusaders => Vec3::new(0.62, 0.035, 0.03),
         crusader_sim::Team::Saracens => Vec3::new(0.08, 0.32, 0.12),
+    }
+}
+
+fn ground_tiling(seed: u32) -> HexTiling {
+    // From above, sharply selecting one rotated copy outlines the lattice.
+    // Blend over a broad shoulder and vary the spacing between ground layers.
+    HexTiling {
+        seed,
+        scale: 1.24 + 0.09 * (seed % 4) as f32,
+        exponent: 1.8,
+        contrast: 0.47,
+        skip_below: 0.01,
+        ..HexTiling::default()
+    }
+}
+
+#[test]
+fn the_ground_keeps_both_texture_samples_across_a_seam() {
+    let h = ground_tiling(3);
+    for edge in [0.35, 0.65] {
+        let w = render_engine::material::sampling::hex_weights(
+            Vec3::new(edge, 1.0 - edge, 0.0),
+            h.contrast,
+            h.exponent,
+            h.skip_below,
+        );
+        assert!(
+            w.x.min(w.y) > 0.20,
+            "abrupt ground texture transition: {w:?}"
+        );
     }
 }

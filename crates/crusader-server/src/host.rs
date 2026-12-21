@@ -33,6 +33,7 @@ pub struct Rules {
     /// How well the bots fight, 0..1.
     pub difficulty: f32,
     pub seed: u64,
+    pub hour: crusader_sim::maps::Hour,
 }
 
 impl Default for Rules {
@@ -42,6 +43,7 @@ impl Default for Rules {
             army_size: 40,
             difficulty: 0.4,
             seed: 1,
+            hour: crusader_sim::maps::Hour::Cycle,
         }
     }
 }
@@ -85,6 +87,7 @@ fn new_battle(rules: &Rules, round: usize) -> Battle {
         seed: rules.seed.wrapping_add(round as u64 * 7919),
     });
     // Nobody sits at this end of the wire: the "player" soldier is a bot like the rest.
+    b.hour = rules.hour;
     b.autopilot = true;
     b
 }
@@ -225,14 +228,18 @@ impl BattleHost {
         seat.order = Some(input.order.map(|(n, _)| n).unwrap_or(0));
         self.battle.human_controls[soldier] = input.controls;
         if let Some(kind) = order {
-            self.battle.order_by(
-                soldier,
-                match kind {
-                    OrderKind::FollowMe => Order::FollowMe,
-                    OrderKind::Hold => Order::Hold(glam::Vec2::ZERO),
-                    OrderKind::Charge => Order::Charge,
-                },
-            );
+            match kind {
+                OrderKind::FireEngine => self.battle.fire_engine(soldier, input.controls.yaw),
+                OrderKind::FollowMe => {
+                    self.battle.order_by(soldier, Order::FollowMe);
+                }
+                OrderKind::Hold => {
+                    self.battle.order_by(soldier, Order::Hold(glam::Vec2::ZERO));
+                }
+                OrderKind::Charge => {
+                    self.battle.order_by(soldier, Order::Charge);
+                }
+            }
         }
         if let Some((class, choice)) = input.spawn {
             let s = &self.battle.soldiers[soldier];
@@ -351,7 +358,47 @@ mod tests {
             army_size: 10,
             difficulty: 0.4,
             seed: 3,
+            ..Rules::default()
         }
+    }
+
+    #[test]
+    fn the_host_checks_range_and_fires_once_for_a_repeated_engine_command() {
+        let mut host = BattleHost::new(Rules {
+            maps: vec![MapId::Acre],
+            ..small()
+        })
+        .unwrap();
+        host.add_player(9).unwrap();
+        let i = host.seats[&9].soldier;
+        let mut input = Input {
+            spawn: Some((Class::Knight, 0)),
+            ..Default::default()
+        };
+        host.apply_command(9, 1, &encode_input(&input)).unwrap();
+        let engine = host
+            .battle
+            .layout
+            .props
+            .iter()
+            .find(|p| p.kind == crusader_sim::layout::PropKind::Trebuchet)
+            .unwrap()
+            .pos;
+        let delta = engine - host.battle.points[1].pos;
+        input.controls.yaw = delta.x.atan2(delta.z);
+        input.spawn = None;
+        input.order = Some((1, OrderKind::FireEngine));
+        host.battle.soldiers[i].pos = engine + glam::Vec3::X * 12.;
+        host.apply_command(9, 2, &encode_input(&input)).unwrap();
+        assert!(host.battle.stone.is_none());
+        host.battle.soldiers[i].pos = engine;
+        input.order = Some((2, OrderKind::FireEngine));
+        let bytes = encode_input(&input);
+        host.apply_command(9, 3, &bytes).unwrap();
+        assert!(host.battle.stone.take().unwrap().heavy);
+        host.battle.time += 20.;
+        host.apply_command(9, 4, &bytes).unwrap();
+        assert!(host.battle.stone.is_none());
     }
 
     #[test]

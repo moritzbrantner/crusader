@@ -535,7 +535,7 @@ checksum = "460fbee9c2c2f33933d720630a6a0bac33ba7053db5344fac858d4b8952d77d5"
 
 [[package]]
 name = "crusader-client"
-version = "0.3.0"
+version = "0.4.0-beta.2"
 dependencies = [
  "bytemuck",
  "crusader-server",
@@ -545,8 +545,10 @@ dependencies = [
  "glam",
  "gltf",
  "image",
+ "input-bindings-core",
  "kira",
  "meshopt",
+ "noise-kernels",
  "png",
  "pollster",
  "render-engine",
@@ -560,7 +562,7 @@ dependencies = [
 
 [[package]]
 name = "crusader-server"
-version = "0.3.0"
+version = "0.4.0-beta.2"
 dependencies = [
  "crusader-sim",
  "game-server",
@@ -571,12 +573,22 @@ dependencies = [
 
 [[package]]
 name = "crusader-sim"
-version = "0.3.0"
+version = "0.4.0-beta.2"
 dependencies = [
  "glam",
  "hash-kernels",
  "noise-kernels",
  "physics-engine",
+]
+
+[[package]]
+name = "crusader-web"
+version = "0.4.0-beta.2"
+dependencies = [
+ "crusader-sim",
+ "glam",
+ "serde_json",
+ "wasm-bindgen",
 ]
 
 [[package]]
@@ -593,6 +605,9 @@ name = "cursor-icon"
 version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f27ae1dd37df86211c42e150270f82743308803d90a6f6e6651cd730d5e1732f"
+dependencies = [
+ "serde",
+]
 
 [[package]]
 name = "dasp_sample"
@@ -693,6 +708,9 @@ name = "dpi"
 version = "0.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d8b14ccef22fc6f5a8f4d7d768562a182c04ce9a3b3157b91390b52ddfdf1a76"
+dependencies = [
+ "serde",
+]
 
 [[package]]
 name = "equivalent"
@@ -1271,6 +1289,14 @@ name = "inflections"
 version = "1.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a257582fdcde896fd96463bf2d40eefea0580021c0712a0e2b028b60b47a837a"
+
+[[package]]
+name = "input-bindings-core"
+version = "0.1.0"
+source = "git+https://github.com/moritzbrantner/input-bindings?branch=main#3910b64df021c8a06b32961fc7843872b4ae32cd"
+dependencies = [
+ "serde",
+]
 
 [[package]]
 name = "itoa"
@@ -4000,6 +4026,7 @@ dependencies = [
  "redox_syscall 0.4.1",
  "rustix 0.38.44",
  "sctk-adwaita",
+ "serde",
  "smithay-client-toolkit",
  "smol_str",
  "tracing",

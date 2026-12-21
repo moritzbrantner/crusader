@@ -1,9 +1,9 @@
 [workspace]
-members = ["crates/crusader-sim", "crates/crusader-server", "crates/crusader-client"]
+members = ["crates/crusader-sim", "crates/crusader-server", "crates/crusader-client", "crates/crusader-web"]
 resolver = "3"
 
 [workspace.package]
-version = "0.3.0"
+version = "0.4.0-beta.2"
 edition = "2024"
 rust-version = "1.98"
 license = "MIT"
@@ -21,6 +21,7 @@ hash-kernels = { git = "https://github.com/moritzbrantner/rust-kernels", branch 
 game-audio = { git = "https://github.com/moritzbrantner/game-audio", branch = "main" }
 # Declaring, validating and persisting the player's options and the campaign's progress.
 settings-core = { git = "https://github.com/moritzbrantner/settings", branch = "main" }
+input-bindings-core = { git = "https://github.com/moritzbrantner/input-bindings", branch = "main" }
 # Server-authoritative multiplayer: hosted matches over WebTransport, the wire frames, reconnects.
 game-server = { git = "https://github.com/moritzbrantner/game-server", branch = "main", default-features = false }
 glam = "0.34.1"

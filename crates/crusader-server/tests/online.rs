@@ -25,6 +25,7 @@ fn join_a_hosted_battle_over_webtransport() {
             army_size: 8,
             difficulty: 0.3,
             seed: 5,
+            ..Rules::default()
         },
         identity: Identity::SelfSigned { dir: dir.clone() },
     })

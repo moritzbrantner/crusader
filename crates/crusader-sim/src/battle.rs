@@ -1,5 +1,5 @@
 //! One battle: two armies on a map, fighting over its banners until one side's reinforcements
-//! run out (Battlefront's conquest, fought with Mount & Blade's directional melee).
+//! run out or the battle clock expires.
 
 use glam::{Vec2, Vec3};
 
@@ -14,6 +14,7 @@ use crate::soldier::*;
 use crate::terrain::Terrain;
 
 pub const TICK: f32 = 1.0 / 60.0;
+pub const MATCH_SECONDS: f32 = 30. * 60.;
 const GRAVITY: f32 = 18.0;
 const MISSILE_GRAVITY: f32 = 9.81;
 pub const POINT_RADIUS: f32 = 11.0;
@@ -94,6 +95,9 @@ pub struct Corpse {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Event {
+    StoneImpact {
+        pos: Vec3,
+    },
     Swing {
         soldier: usize,
         pos: Vec3,
@@ -113,6 +117,7 @@ pub enum Event {
         defender: usize,
         pos: Vec3,
         shield: bool,
+        parry: bool,
     },
     Clang {
         soldier: usize,
@@ -181,6 +186,7 @@ pub struct Grid {
     cell: f32,
     n: usize,
     cells: Vec<Vec<usize>>,
+    occupied: Vec<usize>,
 }
 
 impl Grid {
@@ -192,6 +198,7 @@ impl Grid {
             cell,
             n,
             cells: vec![Vec::new(); n * n],
+            occupied: Vec::new(),
         }
     }
 
@@ -204,13 +211,17 @@ impl Grid {
     }
 
     fn rebuild(&mut self, soldiers: &[Soldier]) {
-        for c in &mut self.cells {
-            c.clear();
+        for index in self.occupied.drain(..) {
+            self.cells[index].clear();
         }
         for (i, s) in soldiers.iter().enumerate() {
             if s.alive {
                 let (x, z) = self.key(s.pos);
-                self.cells[z * self.n + x].push(i);
+                let index = z * self.n + x;
+                if self.cells[index].is_empty() {
+                    self.occupied.push(index);
+                }
+                self.cells[index].push(i);
             }
         }
     }
@@ -232,16 +243,24 @@ impl Grid {
 pub struct Battle {
     pub config: BattleConfig,
     pub spec: MapSpec,
+    pub hour: maps::Hour,
+    pub(crate) sandbox: bool,
     pub terrain: Terrain,
     pub layout: Layout,
     pub physics: Physics,
     pub nav: Nav,
     pub soldiers: Vec<Soldier>,
     pub brains: Vec<Brain>,
+    /// Living attackers per target, valid during this tick’s decision pass.
+    pub(crate) attackers: Vec<usize>,
     pub points: Vec<CapturePoint>,
     pub tickets: [i32; 2],
     /// The tickets each side began with.
     pub start_tickets: [i32; 2],
+    /// Training has no deadline.
+    pub(crate) deadline: Option<f32>,
+    pub(crate) battery: Option<crate::siege::Battery>,
+    pub stone: Option<crate::siege::Stone>,
     pub projectiles: Vec<Projectile>,
     pub stuck: Vec<StuckMissile>,
     pub corpses: Vec<Corpse>,
@@ -265,7 +284,7 @@ pub struct Battle {
     pub grid: Grid,
     /// Next reinforcement wave per team.
     pub next_wave: [f32; 2],
-    bleed_t: f32,
+    objective_t: f32,
     /// The blade's world pose at the end of the previous tick, per soldier.
     prev_blade: Vec<Option<(Vec3, Vec3)>>,
     moves: Vec<(u32, Vec3, bool)>,
@@ -296,16 +315,34 @@ fn team_sign(t: Team) -> f32 {
     }
 }
 
+impl CapturePoint {
+    pub fn contains(&self, pos: Vec3) -> bool {
+        let d = pos - self.pos;
+        d.y.abs() < 5.0 && d.x * d.x + d.z * d.z < POINT_RADIUS * POINT_RADIUS
+    }
+
+    pub fn secure_for(&self, team: Team) -> bool {
+        self.owner == Some(team) && self.counts[1 - team_index(team)] == 0
+    }
+}
+
 impl Battle {
     pub fn new(config: BattleConfig) -> Self {
+        Self::build(config, None)
+    }
+
+    pub(crate) fn build(config: BattleConfig, round: Option<crate::sandbox::Round>) -> Self {
         let spec = maps::spec(config.map);
-        let terrain = Terrain::generate(&spec);
-        let layout = layout::build(&spec, &terrain);
+        let mut terrain = Terrain::generate(&spec);
+        let mut layout = layout::build(&spec, &terrain);
+        if round.is_some() {
+            crate::sandbox::prepare_ring(&mut terrain, &mut layout);
+        }
         let physics = Physics::new(&terrain, &layout);
         let mut destinations: Vec<Vec2> = spec.points.iter().map(|p| p.at).collect();
         destinations.extend(spec.bases);
         let nav = Nav::new(&terrain, &layout, spec.play_half, &destinations);
-        let points = spec
+        let points: Vec<_> = spec
             .points
             .iter()
             .enumerate()
@@ -332,6 +369,7 @@ impl Battle {
                     1 | 5 => classes[1],
                     2 | 6 => classes[2],
                     3 => classes[3],
+                    _ if team == Team::Saracens && k % 16 == 15 => Class::CamelArcher,
                     _ => classes[4],
                 };
 
@@ -360,6 +398,7 @@ impl Battle {
                     is_player: false,
                     kills: 0,
                     deaths: 0,
+                    captures: 0,
                     look: rng.next_u64() as u32,
                     hurt_t: 10.0,
                     age: 0.0,
@@ -384,13 +423,17 @@ impl Battle {
         let n = soldiers.len();
         let mut battle = Self {
             config,
-            // Reinforcements scale with the armies: a fielded army's worth of tickets lasts as long
-            // whatever its size.
-            tickets: [
-                (spec.tickets[0] as f32 * config.army_size as f32 / 28.0) as i32,
-                (spec.tickets[1] as f32 * config.army_size as f32 / 28.0) as i32,
-            ],
+            // Casualties scale with army size, banner pressure costs a fixed
+            // ticket every four seconds. Keep each map's relative reserves.
+            tickets: spec
+                .tickets
+                .map(|weight| ((20 * config.army_size + 260) * weight as usize / 220) as i32),
+            deadline: Some(MATCH_SECONDS),
+            hour: maps::Hour::Own,
+            sandbox: round.is_some(),
             base_fields: [np, np + 1],
+            battery: crate::siege::Battery::new(&layout, &points),
+            stone: None,
             grid: Grid::new(spec.play_half + 10.0),
             spec,
             terrain,
@@ -399,6 +442,7 @@ impl Battle {
             nav,
             soldiers,
             brains,
+            attackers: vec![0; n],
             points,
             projectiles: Vec::new(),
             stuck: Vec::new(),
@@ -415,13 +459,21 @@ impl Battle {
             human_controls: vec![Controls::default(); n],
             winner: None,
             next_wave: [12.0, 12.0],
-            bleed_t: 0.0,
+            objective_t: 0.0,
             prev_blade: vec![None; n],
             moves: Vec::new(),
             outcomes: Vec::new(),
             stats: [TeamStats::default(); 2],
             start_tickets: [0, 0],
         };
+        if let Some(round) = round {
+            battle.battery = None;
+            battle.deadline = None;
+            battle.start_tickets = battle.tickets;
+            round.deploy(&mut battle);
+            battle.events.clear();
+            return battle;
+        }
         // Deploy both armies (the player waits for the spawn screen).
         for i in 0..n {
             if i != battle.player {
@@ -453,7 +505,7 @@ impl Battle {
             "Camp",
         )];
         for (k, p) in self.points.iter().enumerate() {
-            if p.owner == Some(team) && p.counts[1 - ti] == 0 {
+            if p.secure_for(team) {
                 out.push((k, p.pos, p.name));
             }
         }
@@ -478,7 +530,7 @@ impl Battle {
         Vec3::new(p.x, self.terrain.height(p.x, p.y) + 0.05, p.y)
     }
 
-    fn spawn(&mut self, i: usize, at: Vec3) {
+    pub(crate) fn spawn(&mut self, i: usize, at: Vec3) {
         let s = &mut self.soldiers[i];
         let info = class_info(s.class);
         s.alive = true;
@@ -503,7 +555,7 @@ impl Battle {
         s.prev_yaw = s.yaw;
         s.pitch = 0.0;
         s.mount = s.class.mounted().then_some(Mount {
-            health: HORSE_HEALTH,
+            health: s.class.mount_health(),
             heading: s.yaw,
             speed: 0.0,
             trample_t: 1.0,
@@ -561,10 +613,22 @@ impl Battle {
 
     /// Advances the battle by one tick.
     pub fn tick(&mut self) {
+        if self.winner.is_some() {
+            return;
+        }
         let dt = TICK;
         self.time += dt;
         self.grid.rebuild(&self.soldiers);
 
+        // Preserve sequential targeting: later soldiers see earlier decisions this tick.
+        self.attackers.fill(0);
+        for (s, brain) in self.soldiers.iter().zip(&self.brains) {
+            if s.alive
+                && let Some(j) = brain.target
+            {
+                self.attackers[j] += 1;
+            }
+        }
         // Brains and the player decide.
         for i in 0..self.soldiers.len() {
             if !self.soldiers[i].alive {
@@ -589,7 +653,14 @@ impl Battle {
             } else if i == self.player && !self.autopilot {
                 self.player_controls
             } else {
-                ai::think(self, i)
+                if let Some(j) = self.brains[i].target {
+                    self.attackers[j] -= 1;
+                }
+                let controls = ai::think(self, i);
+                if let Some(j) = self.brains[i].target {
+                    self.attackers[j] += 1;
+                }
+                controls
             };
             self.soldiers[i].controls = controls;
         }
@@ -618,7 +689,12 @@ impl Battle {
             if let Some(mut m) = s.mount {
                 // The horse: W and S its pace, A and D turn it; Shift gallops.
                 let throttle = c.movement.y;
-                let top = if c.sprint { GALLOP } else { CANTER };
+                let top = if c.sprint { GALLOP } else { CANTER }
+                    * if s.class == Class::CamelArcher {
+                        0.8
+                    } else {
+                        1.0
+                    };
                 let target = if throttle > 0.1 {
                     top * throttle.min(1.0)
                 } else if throttle < -0.1 {
@@ -758,9 +834,65 @@ impl Battle {
         }
         self.trample();
         self.fly_missiles(dt);
-        self.capture(dt);
-        self.reinforce();
+        if self.sandbox {
+            self.finish_round();
+        } else {
+            self.capture(dt);
+            self.bombard();
+            self.reinforce();
+        }
         self.age_debris(dt);
+    }
+
+    pub fn has_battery(&self) -> bool {
+        self.battery.is_some()
+    }
+
+    pub fn siege_aim(&self, soldier: usize, yaw: f32) -> Option<crate::siege::Aim> {
+        self.battery
+            .as_ref()?
+            .aim(self.time, &self.points, self.soldiers.get(soldier)?, yaw)
+    }
+
+    pub fn fire_engine(&mut self, soldier: usize, yaw: f32) {
+        if self.stone.is_none()
+            && self.winner.is_none()
+            && let Some(aim) = self.siege_aim(soldier, yaw)
+            && aim.wait == 0.
+            && let Some(battery) = &mut self.battery
+        {
+            self.stone = Some(battery.launch(self.time, &self.points, aim));
+        }
+    }
+
+    fn bombard(&mut self) {
+        if let Some(stone) = self.stone {
+            if stone.remaining(self.time) > 0. {
+                return;
+            }
+            self.stone = None;
+            self.events.push(Event::StoneImpact { pos: stone.target });
+            for i in 0..self.soldiers.len() {
+                let soldier = &self.soldiers[i];
+                let delta = soldier.pos - stone.target;
+                let scale = 1. - delta.length() / stone.radius();
+                if soldier.alive && scale > 0. {
+                    self.damage(
+                        i,
+                        None,
+                        scale * if stone.heavy { 155. } else { 115. },
+                        BodyPart::Body,
+                        DamageType::Blunt,
+                        soldier.pos,
+                        delta.normalize_or(Vec3::Y),
+                        true,
+                        if stone.heavy { "trebuchet" } else { "mangonel" },
+                    );
+                }
+            }
+        } else if let Some(battery) = &mut self.battery {
+            self.stone = battery.fire(self.time, &self.points);
+        }
     }
 
     /// The action state machine of soldier `i`.
@@ -869,6 +1001,9 @@ impl Battle {
                     action = Action::Idle;
                 }
             }
+            Action::Aim { .. } | Action::Reload { .. } if c.switch_weapon => {
+                action = Action::Switch { t: 0.0 };
+            }
             Action::Aim { t } => {
                 *t += dt;
                 let r = ranged_stats(info.ranged.unwrap_or(RangedWeapon::CompositeBow));
@@ -943,13 +1078,7 @@ impl Battle {
             return;
         }
         let bolt = s.info().ranged == Some(RangedWeapon::Crossbow);
-        let moving = Vec2::new(s.vel.x, s.vel.z).length();
-        let tired = if bolt {
-            0.0
-        } else {
-            ((held - r.draw - 2.5) * 0.004).max(0.0)
-        };
-        let spread = r.spread * (1.0 + 2.5 * (1.0 - draw)) + moving * 0.003 + tired;
+        let spread = r.aim_spread(held, s.vel);
         let dir = s.look_dir();
         let right = s.right();
         let up = right.cross(dir).normalize_or_zero();
@@ -1113,14 +1242,16 @@ impl Battle {
         }
         // Blocked?
         if let Some(shield) = self.blocks(j, attacker_pos, Some(dir)) {
+            let parry = matches!(self.soldiers[j].action, Action::Block { dir: guard, t }
+                if guard == dir.mirrored() && t <= PARRY_WINDOW);
             self.soldiers[i].action = Action::Recover {
                 t: 0.0,
-                dur: 0.6,
+                dur: if parry { 0.95 } else { 0.6 },
                 dir,
                 bounced: true,
             };
             let v = &mut self.soldiers[j];
-            if !shield {
+            if !shield && !parry {
                 v.action = Action::Stagger { t: 0.0, dur: 0.12 };
             }
             let push = (v.pos - attacker_pos).normalize_or_zero();
@@ -1130,8 +1261,9 @@ impl Battle {
                 defender: j,
                 pos: point,
                 shield,
+                parry,
             });
-            if shield {
+            if shield && !parry {
                 // Axes, maces and great swords hew shields apart.
                 let heavy = matches!(
                     self.soldiers[i].info().melee,
@@ -1189,7 +1321,7 @@ impl Battle {
         let Action::Block { dir: bdir, t } = v.action else {
             return None;
         };
-        if t < 0.05 {
+        if t < GUARD_START {
             return None;
         }
         let to = (from - v.pos).normalize_or_zero();
@@ -1317,6 +1449,10 @@ impl Battle {
         let corpse_index = self.corpses.len() - 1;
         let _ = corpse_index;
         self.stuck.retain(|m| m.on.is_none_or(|(s, _, _)| s != j));
+        if self.soldiers[j].is_player {
+            self.dismiss(j);
+        }
+        self.brains[j].order = None;
         self.tickets[ti] -= 1;
         self.stats[ti].deaths += 1;
         if let Some(k) = by {
@@ -1427,6 +1563,7 @@ impl Battle {
                 defender: j,
                 pos: point,
                 shield: true,
+                parry: false,
             });
             return;
         }
@@ -1476,6 +1613,25 @@ impl Battle {
                 }
             });
             if let Some(j) = victim {
+                let defender = &self.soldiers[j];
+                if defender.braced() && defender.forward().dot(-fwd) > 0.7 {
+                    if let Some(m) = &mut self.soldiers[i].mount {
+                        m.speed = 0.;
+                        m.trample_t = 0.;
+                    }
+                    self.damage(
+                        i,
+                        Some(j),
+                        speed * 12.,
+                        BodyPart::Horse,
+                        DamageType::Pierce,
+                        pos + Vec3::Y,
+                        -fwd,
+                        false,
+                        "braced spear",
+                    );
+                    continue;
+                }
                 if let Some(m) = &mut self.soldiers[i].mount {
                     m.trample_t = 0.0;
                     m.speed *= 0.7;
@@ -1567,6 +1723,7 @@ impl Battle {
                         defender: j,
                         pos: at,
                         shield: true,
+                        parry: false,
                     });
                     self.wear_shield(j, if m.bolt { 28.0 } else { 14.0 }, at);
                 } else {
@@ -1663,8 +1820,7 @@ impl Battle {
                 continue;
             }
             for p in &mut self.points {
-                let d = Vec2::new(s.pos.x - p.pos.x, s.pos.z - p.pos.z).length();
-                if d < POINT_RADIUS && (s.pos.y - p.pos.y).abs() < 5.0 {
+                if p.contains(s.pos) {
                     p.counts[team_index(s.team)] += 1;
                 }
             }
@@ -1693,13 +1849,31 @@ impl Battle {
                 });
                 if let Some(t) = p.owner {
                     self.stats[team_index(t)].captures += 1;
+                    for s in &mut self.soldiers {
+                        if s.alive && s.team == t && p.contains(s.pos) {
+                            s.captures = s.captures.saturating_add(1);
+                        }
+                    }
                 }
             }
         }
         // Holding most banners bleeds the enemy's reinforcements.
-        self.bleed_t += dt;
-        if self.bleed_t >= 4.0 {
-            self.bleed_t = 0.0;
+        self.objective_t += dt;
+        if self.objective_t >= 4.0 {
+            self.objective_t -= 4.0;
+            // Each supply pulse gives at most one round, even in overlapping zones.
+            for soldier in &mut self.soldiers {
+                if soldier.alive
+                    && let Some(weapon) = soldier.info().ranged
+                    && soldier.ammo < ranged_stats(weapon).ammo
+                    && self
+                        .points
+                        .iter()
+                        .any(|p| p.secure_for(soldier.team) && p.contains(soldier.pos))
+                {
+                    soldier.ammo += 1;
+                }
+            }
             let held = [
                 self.points
                     .iter()
@@ -1719,18 +1893,39 @@ impl Battle {
         }
     }
 
-    fn reinforce(&mut self) {
-        if self.winner.is_none() {
-            for (t, team) in [Team::Crusaders, Team::Saracens].into_iter().enumerate() {
-                if self.tickets[t] <= 0 {
-                    self.tickets[t] = 0;
-                    self.winner = Some(team.enemy());
-                    self.events.push(Event::Victory { team: team.enemy() });
-                }
-            }
+    fn result(&self) -> Option<Team> {
+        use std::cmp::Ordering;
+        let [a, b] = self.tickets;
+        if a > 0 && b > 0 && self.deadline.is_none_or(|end| self.time < end) {
+            return None;
         }
+        // Compare fractions without rounding on asymmetric siege maps. A true
+        // tie continues until the next lead in reserves, banners or kills.
+        let held = |team| self.points.iter().filter(|p| p.owner == Some(team)).count();
+        let lead = (i64::from(a) * i64::from(self.start_tickets[1]))
+            .cmp(&(i64::from(b) * i64::from(self.start_tickets[0])))
+            .then_with(|| held(Team::Crusaders).cmp(&held(Team::Saracens)))
+            .then_with(|| self.stats[0].kills.cmp(&self.stats[1].kills));
+        match lead {
+            Ordering::Greater => Some(Team::Crusaders),
+            Ordering::Less => Some(Team::Saracens),
+            Ordering::Equal => None,
+        }
+    }
+
+    fn reinforce(&mut self) {
         if self.winner.is_some() {
             return;
+        }
+        if let Some(team) = self.result() {
+            self.tickets = self.tickets.map(|n| n.max(0));
+            self.winner = Some(team);
+            self.events.push(Event::Victory { team });
+            return;
+        }
+        if self.tickets.iter().all(|n| *n <= 0) {
+            // Simultaneous exhaustion with identical scores needs a playable tiebreak.
+            self.tickets = [1, 1];
         }
         for (t, team) in [Team::Crusaders, Team::Saracens].into_iter().enumerate() {
             if self.time < self.next_wave[t] {
@@ -1811,37 +2006,59 @@ fn soldier_name(rng: &mut Rng, team: Team) -> String {
 }
 
 impl Battle {
-    /// The player commands the men of his side within earshot (45 m); returns how many heard.
-    pub fn order(&mut self, order: crate::ai::Order) -> usize {
+    fn dismiss(&mut self, leader: usize) {
+        for brain in &mut self.brains {
+            if brain.leader == leader {
+                brain.order = None;
+            }
+        }
+    }
+
+    pub fn order(&mut self, order: ai::Order) -> usize {
         self.order_by(self.player, order)
     }
 
-    /// Soldier `p` commands the men of his side within earshot (45 m) who are not people
-    /// themselves; returns how many heard.
-    pub fn order_by(&mut self, p: usize, order: crate::ai::Order) -> usize {
-        let (at, team) = (self.soldiers[p].pos, self.soldiers[p].team);
-        if !self.soldiers[p].alive {
+    /// Keep a detachment together between orders, filling vacancies from the
+    /// nearest unassigned allies. Another player's troops stay under their command.
+    pub fn order_by(&mut self, p: usize, order: ai::Order) -> usize {
+        let leader = &self.soldiers[p];
+        if !leader.alive || self.winner.is_some() {
             return 0;
         }
+        let (at, team, command) = (leader.pos, leader.team, leader.command());
         let order = match order {
-            crate::ai::Order::Hold(_) => crate::ai::Order::Hold(Vec2::new(at.x, at.z)),
+            ai::Order::Hold(_) => ai::Order::Hold(Vec2::new(at.x, at.z)),
             o => o,
         };
-        let mut heard = 0;
+        let mut candidates = Vec::new();
         for (i, s) in self.soldiers.iter().enumerate() {
-            if i != p
-                && s.alive
-                && s.team == team
-                && !self.humans[i]
-                && !(i == self.player && !self.autopilot)
-                && (s.pos - at).length() < 45.0
+            let brain = &self.brains[i];
+            if i == p
+                || !s.alive
+                || s.team != team
+                || s.dummy
+                || self.humans[i]
+                || (i == self.player && !self.autopilot)
+                || (brain.order.is_some() && brain.leader != p)
             {
-                self.brains[i].order = Some(order);
-                self.brains[i].leader = p;
-                heard += 1;
+                continue;
+            }
+            let distance = s.pos.distance_squared(at);
+            if distance < command.range.powi(2) {
+                candidates.push((brain.order.is_none(), distance, i));
             }
         }
-        heard
+        candidates.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.total_cmp(&b.1)));
+        candidates.truncate(command.capacity);
+        if candidates.is_empty() {
+            return 0;
+        }
+        self.dismiss(p);
+        for &(_, _, i) in &candidates {
+            self.brains[i].order = Some(order);
+            self.brains[i].leader = p;
+        }
+        candidates.len()
     }
 
     /// How many of the player's men follow an order, and which.
@@ -1852,6 +2069,7 @@ impl Battle {
         for (i, s) in self.soldiers.iter().enumerate() {
             if s.alive
                 && s.team == team
+                && self.brains[i].leader == self.player
                 && let Some(o) = self.brains[i].order
             {
                 first.get_or_insert(o);
@@ -1906,10 +2124,12 @@ impl Battle {
             s.mount = None;
             s.action = Action::Idle;
         }
+        self.brains[i].reset();
         self.humans[i] = true;
         self.human_controls[i] = Controls::default();
         let s = &mut self.soldiers[i];
         s.is_player = true;
+        s.captures = 0;
         s.kills = 0;
         s.deaths = 0;
         Some(i)
@@ -1920,6 +2140,7 @@ impl Battle {
         if i >= self.humans.len() || !self.humans[i] {
             return;
         }
+        self.dismiss(i);
         self.humans[i] = false;
         self.human_controls[i] = Controls::default();
         let now = self.time;
@@ -1930,4 +2151,181 @@ impl Battle {
         s.respawn_at = s.respawn_at.min(now);
         self.brains[i].reset();
     }
+}
+
+#[test]
+fn siege_fire_needs_a_secure_camp_and_hits_only_the_marked_ground() {
+    for map in [MapId::Acre, MapId::Jerusalem, MapId::Beirut, MapId::Kerak] {
+        let mut b = Battle::new(BattleConfig {
+            map,
+            ..Default::default()
+        });
+        let camp = b
+            .points
+            .iter()
+            .position(|p| p.name.contains("Camp"))
+            .unwrap();
+        let enemy = 1 - team_index(b.points[camp].owner.unwrap());
+        b.points[camp].counts[enemy] = 1;
+        b.points[1].counts[enemy] = 2;
+        b.time = 20.;
+        b.bombard();
+        assert!(b.stone.is_none());
+        b.points[camp].counts[enemy] = 0;
+        b.time += 2.;
+        b.bombard();
+        let stone = b.stone.unwrap_or_else(|| panic!("no battery on {map:?}"));
+        assert_eq!(stone.target, b.points[1].pos);
+        assert!(stone.position(b.time + 2.).y > stone.target.y);
+        b.soldiers[1].pos = stone.target;
+        b.soldiers[2].pos = stone.target + Vec3::X * 10.;
+        let safe = b.soldiers[2].health;
+        b.time += stone.flight();
+        b.bombard();
+        assert!(b.stone.is_none());
+        assert!(b.soldiers[1].hurt_t == 0.);
+        assert_eq!(b.soldiers[2].health, safe);
+    }
+}
+
+#[test]
+fn planted_spears_stop_a_frontal_charge_but_leave_the_flank_open() {
+    let mut b = Battle::new(BattleConfig::default());
+    let rider = 7;
+    let foot = b.config.army_size + 1;
+    for s in &mut b.soldiers {
+        s.alive = false;
+    }
+    b.soldiers[rider].alive = true;
+    b.soldiers[rider].pos = Vec3::ZERO;
+    let defender = &mut b.soldiers[foot];
+    defender.alive = true;
+    defender.grounded = true;
+    defender.pos = Vec3::NEG_Z;
+    defender.vel = Vec3::ZERO;
+    defender.yaw = std::f32::consts::PI;
+    defender.action = Action::Block {
+        t: 0.6,
+        dir: AttackDir::Thrust,
+    };
+    let health = defender.health;
+    b.grid.rebuild(&b.soldiers);
+    for front in [true, false] {
+        let mount = b.soldiers[rider].mount.as_mut().unwrap();
+        mount.heading = 0.;
+        mount.speed = 8.;
+        mount.trample_t = 1.;
+        b.trample();
+        if front {
+            assert_eq!(b.soldiers[foot].health, health);
+            assert_eq!(b.soldiers[rider].mount.unwrap().speed, 0.);
+            assert!(b.soldiers[rider].mount.unwrap().health < HORSE_HEALTH);
+            b.soldiers[foot].yaw = 0.;
+        } else {
+            assert!(b.soldiers[foot].health < health);
+        }
+    }
+}
+
+#[test]
+fn operating_an_engine_requires_a_nearby_crew_and_respects_the_reload() {
+    let mut b = Battle::new(BattleConfig {
+        map: MapId::Acre,
+        ..Default::default()
+    });
+    let operator = 1;
+    for kind in [layout::PropKind::Trebuchet, layout::PropKind::Mangonel] {
+        let engine = b.layout.props.iter().find(|p| p.kind == kind).unwrap().pos;
+        let target = b.points[1].pos;
+        let offset = engine - target;
+        let yaw = offset.x.atan2(offset.z);
+        b.soldiers[operator].pos = engine + Vec3::X * 12.;
+        assert!(b.siege_aim(operator, yaw).is_none());
+        b.soldiers[operator].pos = engine + Vec3::X * 2.;
+        b.fire_engine(operator, yaw);
+        let stone = b.stone.take().expect("within reach and aimed at breach");
+        assert_eq!(stone.heavy, kind == layout::PropKind::Trebuchet);
+        assert_eq!(stone.target, target);
+        b.fire_engine(operator, yaw);
+        assert!(b.stone.is_none());
+        b.time += 20.;
+    }
+}
+
+#[test]
+fn deadline_compares_fractions_then_control_and_only_awards_one_victory() {
+    let mut b = Battle::new(BattleConfig::default());
+    b.start_tickets = [1000, 800];
+    b.tickets = [500, 400];
+    for p in &mut b.points {
+        p.owner = None;
+    }
+    b.time = MATCH_SECONDS - 1.;
+    b.points[0].owner = Some(Team::Saracens);
+    assert_eq!(b.result(), None);
+    b.time = MATCH_SECONDS;
+    assert_eq!(b.result(), Some(Team::Saracens));
+    b.points[0].owner = None;
+    assert_eq!(b.result(), None);
+    b.tickets[1] += 1;
+    b.reinforce();
+    b.tick();
+    assert_eq!(b.winner, Some(Team::Saracens));
+    assert_eq!(
+        b.events
+            .iter()
+            .filter(|e| matches!(e, Event::Victory { .. }))
+            .count(),
+        1
+    );
+    assert_eq!(b.time, MATCH_SECONDS);
+}
+
+#[test]
+fn simultaneous_exhaustion_gives_a_tied_field_one_more_ticket_each() {
+    let mut b = Battle::new(BattleConfig::default());
+    for point in &mut b.points {
+        point.owner = None;
+    }
+    b.tickets = [0, 0];
+    b.reinforce();
+    assert_eq!(b.tickets, [1, 1]);
+    assert_eq!(b.winner, None);
+    b.tickets[0] -= 1;
+    b.reinforce();
+    assert_eq!(b.winner, Some(Team::Saracens));
+}
+
+#[test]
+fn captures_expand_command_without_taking_another_leaders_troops() {
+    let mut b = Battle::new(BattleConfig::default());
+    let p = b.player;
+    let team = b.player().team;
+    let at = b.points[0].pos;
+    b.points[0].owner = None;
+    b.points[0].progress = 0.9999;
+    for s in &mut b.soldiers {
+        s.alive = s.team == team;
+        s.pos = at;
+    }
+    b.humans[1] = true;
+    assert_eq!(b.order(ai::Order::FollowMe), 6);
+    assert_eq!(b.order_by(1, ai::Order::Charge), 6);
+    assert_eq!(b.following(), Some((ai::Order::FollowMe, 6)));
+    b.capture(TICK);
+    assert_eq!(b.player().captures, 1);
+    assert_eq!(b.order(ai::Order::Hold(Vec2::ZERO)), 12);
+    b.soldiers[p].kills = 6;
+    assert_eq!(b.order(ai::Order::Charge), 20);
+    assert_eq!(
+        b.brains
+            .iter()
+            .filter(|brain| brain.order.is_some() && brain.leader == 1)
+            .count(),
+        6
+    );
+    b.release_human(1);
+    assert_eq!(b.following(), Some((ai::Order::Charge, 20)));
+    b.kill(p, None, Vec3::Z, BodyPart::Head, "test");
+    assert_eq!(b.following(), None);
 }

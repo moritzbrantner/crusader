@@ -7,6 +7,9 @@
 
 #![allow(clippy::too_many_arguments, clippy::needless_range_loop)]
 
+mod atmosphere;
+mod bindings;
+mod camel;
 mod campaign;
 mod content;
 mod display;
@@ -26,13 +29,13 @@ mod props;
 mod scenery;
 mod settings;
 mod sound;
+mod textile;
 mod textures;
 mod training;
 mod troops;
 mod ui;
 mod vegetation;
 
-use std::collections::HashSet;
 use std::sync::Arc;
 
 use glam::Vec2;
@@ -62,11 +65,14 @@ struct Args {
     shots: usize,
     demo: bool,
     bench: usize,
+    quality: settings::Quality,
     pose: String,
     class: Option<crusader_sim::soldier::Class>,
     hour: usize,
+    cycle_at: Option<f32>,
     /// The menu page a `--view menu` capture shows.
     page: menu::Page,
+    controls: bool,
     /// A campaign in progress for captures: the next battle's index.
     campaign: Option<usize>,
 }
@@ -84,10 +90,13 @@ fn parse() -> Args {
         shots: 1,
         demo: false,
         bench: 0,
+        quality: settings::Quality::Medium,
         pose: "idle".into(),
         class: None,
         hour: 0,
+        cycle_at: None,
         page: menu::Page::Main,
+        controls: false,
         campaign: None,
     };
     let args: Vec<String> = std::env::args().collect();
@@ -96,16 +105,7 @@ fn parse() -> Args {
         let next = args.get(i + 1).cloned().unwrap_or_default();
         match args[i].as_str() {
             "--screenshot" => a.screenshot = Some(next),
-            "--map" => {
-                a.map = match next.as_str() {
-                    "arsuf" => MapId::Arsuf,
-                    "acre" => MapId::Acre,
-                    "montgisard" => MapId::Montgisard,
-                    "kerak" => MapId::Kerak,
-                    "jerusalem" => MapId::Jerusalem,
-                    _ => MapId::Hattin,
-                }
-            }
+            "--map" => a.map = MapId::named(&next).unwrap_or(MapId::Hattin),
             "--seconds" => a.seconds = next.parse().unwrap_or(30.0),
             "--team" => {
                 a.team = if next == "saracens" {
@@ -119,24 +119,36 @@ fn parse() -> Args {
             "--width" => a.width = next.parse().unwrap_or(1600),
             "--height" => a.height = next.parse().unwrap_or(900),
             "--shots" => a.shots = next.parse().unwrap_or(1),
+            "--quality" => {
+                a.quality = match next.as_str() {
+                    "low" => settings::Quality::Low,
+                    "high" => settings::Quality::High,
+                    _ => settings::Quality::Medium,
+                }
+            }
             "--bench" => a.bench = next.parse().unwrap_or(0),
             "--pose" => a.pose = next,
             "--campaign" => a.campaign = next.parse().ok(),
             "--page" => {
+                a.controls = next == "controls";
                 a.page = match next.as_str() {
                     "battle" => menu::Page::Battle,
                     "campaign" => menu::Page::Campaign,
-                    "options" => menu::Page::Options,
+                    "options" | "controls" => menu::Page::Options,
                     "lan" => menu::Page::Lan,
                     "online" => menu::Page::Online,
                     _ => menu::Page::Main,
                 }
             }
+            "--cycle-at" => {
+                a.cycle_at = next
+                    .parse::<f32>()
+                    .ok()
+                    .filter(|v| v.is_finite() && *v >= 0.)
+            }
             "--hour" => {
-                a.hour = ["own", "dawn", "noon", "dusk", "night"]
-                    .iter()
-                    .position(|h| *h == next)
-                    .unwrap_or(0)
+                a.hour = crusader_sim::maps::Hour::named(&next)
+                    .unwrap_or(crusader_sim::maps::Hour::Own) as usize
             }
             "--class" => {
                 use crusader_sim::soldier::Class::*;
@@ -151,6 +163,7 @@ fn parse() -> Args {
                     "archer" => Some(Archer),
                     "ghulam" => Some(Ghulam),
                     "horsearcher" => Some(HorseArcher),
+                    "camel" => Some(CamelArcher),
                     _ => None,
                 }
             }
@@ -213,10 +226,11 @@ fn headless(args: &Args, path: &str) {
     let mut viewport =
         render_engine::renderer::Viewport::new(gpu.renderer(), args.width, args.height);
     viewport.set_wind(Some(render_engine::wind::Wind::default()));
-    viewport.set_grass(Some(render_engine::grass::GrassView::MEDIUM));
+    display::configure(&mut viewport, gpu.renderer(), args.quality);
     let t0 = std::time::Instant::now();
     // Captures use the default options, not the player's.
     let mut game = Game::with_settings(&mut world, settings::Settings::open(None));
+    game.options.quality = args.quality;
     eprintln!("assets loaded in {:.2}s", t0.elapsed().as_secs_f32());
     let size = Vec2::new(args.width as f32, args.height as f32);
     if let Some(next) = args.campaign {
@@ -295,8 +309,44 @@ fn headless(args: &Args, path: &str) {
         save(path, image.width, image.height, &image.rgba);
         return;
     }
+    if matches!(args.view.as_str(), "loading" | "lobby" | "menu") {
+        game.menu.map = MapId::ALL
+            .iter()
+            .position(|m| *m == args.map)
+            .unwrap_or_default();
+    }
+    if matches!(args.view.as_str(), "loading" | "lobby") {
+        use winit::keyboard::KeyCode;
+        game.backdrop_enabled = false;
+        game.menu.team = args.team;
+        game.menu.page = menu::Page::Battle;
+        let mut input = Input::default();
+        input.pressed.push(KeyCode::Enter);
+        let mut frame = game.frame(&mut world, &input, 1. / 60., size);
+        assert!(matches!(game.screen, Screen::Loading(_)));
+        if args.view == "lobby" {
+            input.end_frame();
+            if let Some(class) = args.class {
+                let roster = crusader_sim::soldier::classes(args.team);
+                if let Some(index) = roster.iter().position(|c| *c == class) {
+                    input.pressed.push(hud::CLASS_KEYS[index]);
+                }
+            }
+            frame = game.frame(&mut world, &input, 1. / 60., size);
+            let Screen::Battle(session) = &game.screen else {
+                panic!("lobby did not open")
+            };
+            assert_eq!(session.battle.time, 0.);
+        }
+        let image = gpu
+            .render(&mut viewport, &world, &frame.scene, &frame.instances)
+            .expect("render");
+        save(path, image.width, image.height, &image.rgba);
+        return;
+    }
     if args.view == "menu" {
         game.menu.page = args.page;
+        game.assets.bindings.editing = args.controls;
         if let Ok(servers) = std::env::var("CRUSADER_SERVERS") {
             let list: Vec<String> = servers.split(',').map(str::to_string).collect();
             game.settings.set_servers(&list);
@@ -333,6 +383,13 @@ fn headless(args: &Args, path: &str) {
     );
     eprintln!("battle built in {:.2}s", t1.elapsed().as_secs_f32());
     if let Screen::Battle(s) = &mut game.screen {
+        // Inspect lighting at a chosen minute without fast-forwarding combat.
+        if let Some(minute) = args.cycle_at {
+            use crusader_sim::maps::Hour;
+            s.battle.spec.lighting =
+                game::lighting_for(s.battle.spec.lighting, Hour::Cycle, minute * 60.);
+            s.battle.hour = Hour::Own;
+        }
         s.mode = match args.view.as_str() {
             "shoulder" => CameraMode::Shoulder,
             "front" => CameraMode::Front,
@@ -368,6 +425,20 @@ fn headless(args: &Args, path: &str) {
                 }
             }
             return;
+        }
+        if args.view == "vista" {
+            let field = &s.battle.spec;
+            let at = field.settlement_at;
+            let offset = match field.settlement {
+                crusader_sim::maps::Settlement::Castle => glam::Vec3::new(-56., 23., 83.),
+                crusader_sim::maps::Settlement::WalledCity => glam::Vec3::new(95., 28., 79.),
+                _ => glam::Vec3::new(41., 14., 36.),
+            };
+            let focus = glam::Vec3::new(at.x, s.battle.terrain.height(at.x, at.y) + 3., at.y);
+            let mut eye = focus + offset;
+            eye.y = eye.y.max(s.battle.terrain.height(eye.x, eye.z) + 12.);
+            s.fixed_camera = Some((eye, focus - glam::Vec3::Y * offset.length() * 0.13));
+            s.hide_hud = true;
         }
         if args.view == "sea" {
             let at = s.battle.points[1].pos;
@@ -413,7 +484,7 @@ fn headless(args: &Args, path: &str) {
             return;
         }
     }
-    let input = Input::default();
+    let mut input = Input::default();
     let dt = 1.0 / 30.0;
     let frames = (args.seconds / dt) as usize;
     let shot_every = (frames / args.shots.max(1)).max(1);
@@ -431,6 +502,16 @@ fn headless(args: &Args, path: &str) {
     }
     let t2 = std::time::Instant::now();
     for f in 1..=frames {
+        if args.view == "map"
+            && f == frames
+            && let Screen::Battle(s) = &mut game.screen
+        {
+            s.autopilot = false;
+            s.battle.autopilot = false;
+            input
+                .edges
+                .push((bindings::key(winit::keyboard::KeyCode::KeyM), true));
+        }
         let frame = game.frame(&mut world, &input, dt, size);
         step_fx(&gpu, &mut world, dt);
         let _ = game.take_cues();
@@ -578,45 +659,49 @@ impl ApplicationHandler for App {
                             if event.repeat && code == winit::keyboard::KeyCode::Backspace {
                                 self.input.pressed.push(code);
                             }
-                            self.input.down.insert(code);
+                            if !event.repeat {
+                                self.input.edges.push((bindings::key(code), true));
+                            }
                         }
                         ElementState::Released => {
-                            self.input.down.remove(&code);
+                            self.input.edges.push((bindings::key(code), false));
                         }
                     }
                 }
             }
             WindowEvent::MouseInput { state, button, .. } => {
                 let down = state == ElementState::Pressed;
-                match button {
-                    MouseButton::Left => {
-                        self.input.lmb = down;
-                        if down {
-                            self.input.lmb_pressed = true;
-                        }
-                    }
-                    MouseButton::Right => {
-                        self.input.rmb = down;
-                        if down {
-                            self.input.rmb_pressed = true;
-                        }
-                    }
-                    _ => {}
-                }
+                let id = match button {
+                    MouseButton::Left => 0,
+                    MouseButton::Middle => 1,
+                    MouseButton::Right => 2,
+                    MouseButton::Back => 3,
+                    MouseButton::Forward => 4,
+                    _ => return,
+                };
+                self.input.lmb_pressed |= down && id == 0;
+                self.input.edges.push((bindings::mouse(id), down));
             }
             WindowEvent::CursorMoved { position, .. } => {
                 self.input.mouse_pos = Vec2::new(position.x as f32, position.y as f32);
             }
             WindowEvent::MouseWheel { delta, .. } => {
-                self.input.scroll += match delta {
+                let amount = match delta {
                     MouseScrollDelta::LineDelta(_, y) => y,
                     MouseScrollDelta::PixelDelta(p) => p.y as f32 / 40.0,
                 };
+                if amount != 0. {
+                    let stroke = bindings::wheel(amount > 0.);
+                    self.input
+                        .edges
+                        .extend([(stroke.clone(), true), (stroke, false)]);
+                }
             }
             WindowEvent::Focused(false) => {
-                self.input.down.clear();
-                self.input.lmb = false;
-                self.input.rmb = false;
+                self.input = Input {
+                    focus_lost: true,
+                    ..Default::default()
+                };
                 self.set_capture(false);
             }
             WindowEvent::RedrawRequested => {
@@ -639,6 +724,7 @@ impl ApplicationHandler for App {
                     let (w, h) = st.display.size();
                     let size = Vec2::new(w as f32, h as f32);
                     let frame = st.game.frame(&mut st.world, &self.input, dt, size);
+                    st.display.set_quality(st.game.options.quality);
                     st.display.render(
                         &mut st.world,
                         &frame.scene,
@@ -647,7 +733,7 @@ impl ApplicationHandler for App {
                         frame.clouds,
                     );
                     let options = st.game.options;
-                    st.display.set_quality(options.quality);
+
                     st.sound
                         .set_volume(options.master_volume, options.effects_volume);
                     let cues = st.game.take_cues();
@@ -659,7 +745,6 @@ impl ApplicationHandler for App {
                 }
                 self.set_capture(want_capture);
                 self.input.end_frame();
-                let _: &HashSet<_> = &self.input.down;
             }
             _ => {}
         }
@@ -690,6 +775,7 @@ fn bench(
     }
     let (mut build, mut render) = (0.0f64, 0.0f64);
     let mut instances = 0;
+    let mut last = None;
     for _ in 0..args.bench {
         let t = std::time::Instant::now();
         let frame = game.frame(world, &input, dt, size);
@@ -701,6 +787,7 @@ fn bench(
         build += (t1 - t).as_secs_f64();
         render += (t2 - t1).as_secs_f64();
         instances = frame.instances.len();
+        last = Some(frame);
     }
     let n = args.bench as f64;
     eprintln!(
@@ -710,6 +797,32 @@ fn bench(
         build * 1000.0 / n,
         render * 1000.0 / n
     );
+    // Separate actual GPU work on the final scene from synchronous image readback.
+    if let Some(frame) = last {
+        viewport.set_cloud_shadows(frame.clouds);
+        match gpu.gpu_frame_times(
+            viewport,
+            world,
+            &frame.scene,
+            &frame.instances,
+            args.bench,
+            Some(dt),
+        ) {
+            Ok(mut times) => {
+                times.total.sort_unstable_by(f64::total_cmp);
+                let percentile = |p: usize| times.total[(times.total.len() * p).div_ceil(100) - 1];
+                eprintln!(
+                    "GPU passes (fixed view, particles on): median {:.2} ms, p95 {:.2} ms",
+                    percentile(50),
+                    percentile(95)
+                );
+            }
+            Err(render_engine::headless::Error::NoTimestamps) => {
+                eprintln!("GPU timestamps unavailable")
+            }
+            Err(e) => panic!("GPU timing failed: {e:?}"),
+        }
+    }
 }
 
 /// Stands one soldier of every class in a row before a still camera, frozen in `pose`
@@ -729,6 +842,7 @@ fn lineup(s: &mut game::Session, pose: &str) {
         Class::Ghulam,
         Class::Templar,
         Class::HorseArcher,
+        Class::CamelArcher,
     ];
     for s in &mut b.soldiers {
         s.alive = false;
@@ -740,7 +854,7 @@ fn lineup(s: &mut game::Session, pose: &str) {
         } else {
             b.config.army_size + k - 3
         };
-        let x = (k as f32 - 4.5) * 2.0;
+        let x = (k as f32 - 5.0) * 2.0;
         let p = glam::Vec3::new(at.x + x, b.terrain.height(at.x + x, at.z) + 0.02, at.z);
         let sol = &mut b.soldiers[i];
         sol.alive = true;
@@ -816,10 +930,10 @@ fn scripted(
     let mut hits = 0;
     let mut swings = 0;
     let mut phase = 0usize;
+    let mut previous = [false; 3];
     for f in 0..frames {
         input.end_frame();
-        input.down.clear();
-        input.lmb = false;
+        let mut held = [false; 3];
         let Screen::Battle(s) = &mut game.screen else {
             break;
         };
@@ -827,7 +941,6 @@ fn scripted(
         let me = b.player();
         if !me.alive {
             input.pressed.push(KeyCode::Space);
-            input.down.insert(KeyCode::Space);
         } else {
             // The nearest enemy.
             let target = b
@@ -841,7 +954,17 @@ fn scripted(
                 });
             if let Some(t) = target {
                 let to = t.pos - me.pos;
-                let want = (-to.x).atan2(-to.z);
+                // Follow the field's routes out of camp until a foe is within sight.
+                let dist = to.length();
+                let close = dist < 35.0 && b.physics.line_of_sight(me.eye(), t.eye());
+                let field = b.base_fields[crusader_sim::battle::team_index(t.team)];
+                let direction = if close {
+                    None
+                } else {
+                    b.nav.direction(field, Vec2::new(me.pos.x, me.pos.z))
+                }
+                .unwrap_or(Vec2::new(to.x, to.z));
+                let want = (-direction.x).atan2(-direction.y);
                 let mut d = want - s.yaw;
                 while d > std::f32::consts::PI {
                     d -= std::f32::consts::TAU;
@@ -851,24 +974,38 @@ fn scripted(
                 }
                 // Mouse motion turns the view: yaw -= dx * sensitivity.
                 input.mouse_delta.x = (-d / game.options.sensitivity).clamp(-60.0, 60.0);
-                let dist = to.length();
-                if dist > 1.6 {
-                    input.down.insert(KeyCode::KeyW);
+                if !close || dist > 7.0 {
+                    held[0] = true;
                 }
-                if dist < 3.0 {
+                if !close || dist > 1.6 {
+                    held[1] = true;
+                }
+                if close && dist < 3.0 {
                     // A blow every 0.9 s: flick right, hold, release.
                     phase = (phase + 1) % 27;
                     if phase < 2 {
                         input.mouse_delta.x += 30.0;
                     }
                     if phase == 2 {
-                        input.lmb_pressed = true;
                         swings += 1;
                     }
-                    input.lmb = (2..14).contains(&phase);
+                    held[2] = (2..14).contains(&phase);
                 }
             }
         }
+        for (i, key) in [
+            bindings::key(KeyCode::ShiftLeft),
+            bindings::key(KeyCode::KeyW),
+            bindings::mouse(0),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            if previous[i] != held[i] {
+                input.edges.push((key, held[i]));
+            }
+        }
+        previous = held;
         let frame = game.frame(world, &input, dt, size);
         if let Screen::Battle(s) = &game.screen {
             hits = s.battle.player().kills;

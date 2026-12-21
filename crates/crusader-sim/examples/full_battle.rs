@@ -7,14 +7,10 @@ use crusader_sim::{Battle, BattleConfig};
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    let map = match args.get(1).map(String::as_str) {
-        Some("arsuf") => MapId::Arsuf,
-        Some("acre") => MapId::Acre,
-        Some("montgisard") => MapId::Montgisard,
-        Some("kerak") => MapId::Kerak,
-        Some("jerusalem") => MapId::Jerusalem,
-        _ => MapId::Hattin,
-    };
+    let map = args
+        .get(1)
+        .and_then(|s| MapId::named(s))
+        .unwrap_or(MapId::Hattin);
     let army = args.get(2).and_then(|a| a.parse().ok()).unwrap_or(48);
     let mut b = Battle::new(BattleConfig {
         map,
