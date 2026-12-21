@@ -1,0 +1,252 @@
+//! Browser boundary. The native simulation owns combat, orders, collisions and scoring.
+use crusader_sim::{
+    Battle, BattleConfig, Team,
+    ai::Order,
+    battle::{Event, MATCH_SECONDS, team_index},
+    maps::MapId,
+    sandbox::Round,
+    soldier::*,
+};
+use glam::{Vec2, Vec3};
+use serde_json::{Value, json};
+use wasm_bindgen::prelude::*;
+
+#[wasm_bindgen]
+pub struct Game {
+    battle: Battle,
+    arena: bool,
+    events: Vec<Value>,
+}
+
+fn roster() -> impl Iterator<Item = Class> {
+    [Team::Crusaders, Team::Saracens]
+        .into_iter()
+        .flat_map(classes)
+        .copied()
+        .filter(|c| *c != Class::CamelArcher)
+}
+
+#[wasm_bindgen]
+pub fn options() -> String {
+    let fighters = roster()
+        .map(|c| {
+            let i = class_info(c);
+            json!({"name":i.name,"team":team_index(i.team),"role":i.role})
+        })
+        .collect::<Vec<_>>();
+    json!({"fighters":fighters,"maps":MapId::ALL.map(|id|crusader_sim::maps::spec(id).name)})
+        .to_string()
+}
+
+#[wasm_bindgen]
+impl Game {
+    #[wasm_bindgen(constructor)]
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        map: usize,
+        fighter: usize,
+        opponent: usize,
+        allies: usize,
+        enemies: usize,
+        distance: f32,
+        passive: bool,
+        skill: f32,
+        arena: bool,
+        seed: u32,
+    ) -> Result<Game, String> {
+        let fighter = roster().nth(fighter).ok_or("Unknown fighter")?;
+        let config = BattleConfig {
+            map: *MapId::ALL.get(map).ok_or("Unknown map")?,
+            player_team: class_info(fighter).team,
+            army_size: 24,
+            seed: seed as u64,
+            difficulty: skill.clamp(0., 1.),
+        };
+        let battle = if arena {
+            Round {
+                fighter,
+                opponent: roster().nth(opponent).ok_or("Unknown opponent")?,
+                allies,
+                enemies,
+                distance,
+                passive,
+            }
+            .start(config)?
+        } else {
+            let mut b = Battle::new(config);
+            b.spawn_player(fighter, b.points.len());
+            b
+        };
+        Ok(Self {
+            battle,
+            arena,
+            events: vec![],
+        })
+    }
+
+    pub fn heights(&self) -> Vec<f32> {
+        self.battle.terrain.heights.clone()
+    }
+    pub fn field(&self) -> String {
+        let b = &self.battle;
+        let t = &b.terrain;
+        let blocks = b
+            .layout
+            .blocks
+            .iter()
+            .map(|v| {
+                json!([
+                    v.center.to_array(),
+                    v.half.to_array(),
+                    v.yaw,
+                    format!("{:?}", v.kind),
+                    format!("{:?}", v.stone)
+                ])
+            })
+            .collect::<Vec<_>>();
+        let props = b
+            .layout
+            .props
+            .iter()
+            .filter(|p| {
+                p.collision_radius().is_some()
+                    || matches!(p.kind, crusader_sim::layout::PropKind::Scrub)
+            })
+            .map(|p| json!([p.pos.to_array(), p.scale, format!("{:?}", p.kind), p.yaw]))
+            .collect::<Vec<_>>();
+        json!({"n":t.n,"cell":t.cell,"origin":t.origin.to_array(),"sea":t.has_sea,"blocks":blocks,"props":props,"arena":self.arena,"name":b.spec.name,"date":b.spec.date}).to_string()
+    }
+    pub fn camera(&self, x: f32, y: f32, z: f32, dx: f32, dy: f32, dz: f32) -> f32 {
+        self.battle
+            .physics
+            .ray(Vec3::new(x, y, z), Vec3::new(dx, dy, dz))
+            .map_or(1., |hit| (hit.fraction - 0.05).max(0.))
+    }
+    pub fn command(&mut self, code: u8) {
+        let b = &mut self.battle;
+        match code {
+            1 => {
+                b.order(Order::FollowMe);
+            }
+            2 => {
+                b.order(Order::Hold(Vec2::ZERO));
+            }
+            3 => {
+                b.order(Order::Charge);
+            }
+            4 => b.fire_engine(b.player, b.player().yaw),
+            _ => {}
+        }
+    }
+
+    pub fn tick(&mut self, yaw: f32, pitch: f32, x: f32, y: f32, flags: u32, direction: usize) {
+        let b = &mut self.battle;
+        let dir = AttackDir::ALL.get(direction).copied();
+        b.autopilot = flags & 64 != 0;
+        b.player_controls = Controls {
+            yaw,
+            pitch,
+            movement: Vec2::new(x, y).clamp_length_max(1.),
+            attack_dir: dir,
+            block_dir: dir,
+            attack: flags & 1 != 0,
+            block: flags & 2 != 0,
+            kick: flags & 4 != 0,
+            switch_weapon: flags & 8 != 0,
+            sprint: flags & 16 != 0,
+            jump: flags & 32 != 0,
+        };
+        if !self.arena && !b.player().alive && b.time >= b.player().respawn_at && b.winner.is_none()
+        {
+            b.spawn_player(b.player_class, b.points.len());
+        }
+        b.tick();
+        for e in b.events.drain(..) {
+            let item = match e {
+                Event::Hit {
+                    attacker,
+                    victim,
+                    damage,
+                    pos,
+                    part,
+                    ..
+                } => json!([
+                    "hit",
+                    pos.to_array(),
+                    attacker,
+                    victim,
+                    damage.round(),
+                    format!("{part:?}")
+                ]),
+                Event::Blocked {
+                    attacker,
+                    defender,
+                    parry,
+                    pos,
+                    ..
+                } => json!([
+                    if parry { "parry" } else { "block" },
+                    pos.to_array(),
+                    attacker,
+                    defender
+                ]),
+                Event::Death {
+                    victim,
+                    killer,
+                    pos,
+                } => json!(["death", pos.to_array(), killer, victim]),
+                Event::Swing { pos, soldier, .. } => json!(["swing", pos.to_array(), soldier]),
+                Event::Shot { pos, soldier, .. } => json!(["shot", pos.to_array(), soldier]),
+                Event::StoneImpact { pos } => json!(["impact", pos.to_array()]),
+                _ => continue,
+            };
+            self.events.push(item);
+        }
+    }
+
+    pub fn frame(&mut self) -> String {
+        let b = &self.battle;
+        let actors=b.soldiers.iter().enumerate().map(|(i,s)| {
+            if !s.alive {return Value::Null;}
+            let stats=s.melee();
+            let (action,dir,phase)=match s.action {
+                Action::Ready{dir,t}=>("wind",dir.index(),t/stats.windup),
+                Action::Swing{dir,t,..}=>("strike",dir.index(),t/stats.swing),
+                Action::Recover{dir,t,dur,..}=>("recover",dir.index(),t/dur),
+                Action::Block{dir,t}=>("guard",dir.index(),t),
+                Action::Kick{t,..}=>("kick",0,t/0.55),
+                Action::Stagger{t,dur}=>("hit",0,t/dur),
+                Action::Aim{t}=>("aim",0,t),
+                Action::Reload{t,dur}=>("reload",0,t/dur),
+                _=>("idle",0,0.)
+            };
+            json!({"p":s.pos.to_array(),"yaw":s.yaw,"pitch":s.pitch,"team":team_index(s.team),"class":s.info().name,
+                "weapon":format!("{:?}",s.info().melee),"hp":s.health,"max":s.info().health,"shield":s.shield_hp,"ranged":s.wield==Wield::Ranged,"ammo":s.ammo,
+                "speed":s.vel.length(),"mount":s.mount.map(|m|m.heading),"tip":s.lance_world().map(|(_,t)|t.to_array()),
+                "action":action,"phase":phase.min(1.),"dir":dir,"commanded":b.brains[i].order.is_some() && b.brains[i].leader==b.player})
+        }).collect::<Vec<_>>();
+        let points = b
+            .points
+            .iter()
+            .filter(|_| !self.arena)
+            .map(|p| {
+                json!([
+                    p.pos.to_array(),
+                    p.name,
+                    p.owner.map(team_index),
+                    p.progress
+                ])
+            })
+            .collect::<Vec<_>>();
+        let arrows = b
+            .projectiles
+            .iter()
+            .map(|p| json!([p.pos.to_array(), p.vel.to_array()]))
+            .collect::<Vec<_>>();
+        let events = std::mem::take(&mut self.events);
+        json!({"time":b.time,"remaining":MATCH_SECONDS-b.time,"me":b.player,"team":team_index(b.player().team),
+            "kills":b.player().kills,"rank":b.player().command().title,"command":b.following().map_or(0,|(_,n)|n),
+            "tickets":b.tickets,"alive":[b.alive_count(Team::Crusaders),b.alive_count(Team::Saracens)],
+            "winner":b.winner.map(team_index),"actors":actors,"points":points,"arrows":arrows,"stone":b.stone.map(|s|s.position(b.time).to_array()),"events":events}).to_string()
+    }
+}

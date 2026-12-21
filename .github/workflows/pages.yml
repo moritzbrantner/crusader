@@ -1,0 +1,57 @@
+name: Play Crusader
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Install WebAssembly toolchain
+        run: |
+          rustup target add wasm32-unknown-unknown
+          cli=wasm-bindgen-0.2.130-x86_64-unknown-linux-musl
+          curl -fsSL --retry 3 "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/0.2.130/$cli.tar.gz" -o cli.tar.gz
+          echo "9687f3bb551b9f66f37ed32a40d7913a00f7962db653054e56857bc306c3227f  cli.tar.gz" | sha256sum -c
+          tar -xf cli.tar.gz "$cli/wasm-bindgen"
+          echo "$PWD/$cli" >> "$GITHUB_PATH"
+      - name: Fetch character and environment assets
+        run: CRUSADER_WEB_ONLY=1 scripts/fetch-humanoid.sh
+      - name: Build and exercise both modes
+        working-directory: web
+        run: |
+          npm ci
+          npm run build
+          node smoke.mjs
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: web/dist
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/deploy-pages@v5
+        id: deployment

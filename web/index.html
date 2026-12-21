@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no"
+    />
+    <title>Crusader · Battles of Outremer</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="./game.css" />
+  </head>
+  <body>
+    <canvas id="field" aria-label="Battlefield"></canvas>
+    <div id="shade"></div>
+    <main id="menu">
+      <header>
+        <div class="seal">✠</div>
+        <div>
+          <h1>CRUSADER</h1>
+          <div class="caps">Battles of Outremer</div>
+        </div>
+      </header>
+      <nav>
+        <button id="arena" class="selected">Combat sandbox</button
+        ><button id="battle">Conquest</button>
+      </nav>
+      <section id="presets">
+        <button data-preset="0" class="selected">Duel</button
+        ><button data-preset="1">Shield clash</button
+        ><button data-preset="2">Cavalry</button
+        ><button data-preset="3">Practice</button>
+      </section>
+      <div class="pair">
+        <label>Battlefield<select id="map"></select></label
+        ><label
+          >Light<select id="light">
+            <option>Dusk</option>
+            <option>Noon</option>
+            <option>Moonlight</option>
+            <option>Cycle</option>
+          </select></label
+        >
+      </div>
+      <div class="pair">
+        <label>Your fighter<select id="fighter"></select></label
+        ><label id="rival">Opponent<select id="enemy"></select></label
+        ><label id="bannerInfo" hidden>Battle size<span>24 × 24</span></label>
+      </div>
+      <p id="role"></p>
+      <div id="rules">
+        <div class="pair">
+          <label
+            >Allies <output id="allyN"></output
+            ><input id="allies" type="range" min="0" max="7" value="0"
+          /></label>
+          <label
+            >Enemies <output id="enemyN"></output
+            ><input id="enemies" type="range" min="1" max="8" value="1"
+          /></label>
+        </div>
+        <label
+          >Starting distance <output id="distN"></output
+          ><input id="distance" type="range" min="2" max="28" value="5"
+        /></label>
+      </div>
+      <p id="objective" hidden>
+        Take and hold the banners. Drain enemy reserves or lead on percentage
+        remaining at 30 minutes. Redeploy automatically at camp.
+      </p>
+      <div class="pair">
+        <label
+          >Enemy skill<select id="skill">
+            <option value=".22">Levy</option>
+            <option value=".55" selected>Veteran</option>
+            <option value=".9">Elite</option>
+          </select></label
+        ><label id="behaviour"
+          >Opponent stance<select id="stance">
+            <option>Fight back</option>
+            <option>Training target</option>
+          </select></label
+        >
+      </div>
+      <footer>
+        <button id="play" disabled>Loading…</button
+        ><button id="watch" disabled>Watch AI</button>
+      </footer>
+      <button class="sub" id="controls">Controls &amp; tips</button>
+    </main>
+    <div id="caption">
+      <div class="caps">Live preview</div>
+      <h2 id="place"></h2>
+      <span id="date"></span>
+    </div>
+    <aside id="hud" hidden>
+      <div id="strip"></div>
+      <div id="markers"></div>
+      <div id="foe" hidden>
+        <span id="opponent"></span
+        ><meter id="enemyHealth" min="0" max="1"></meter>
+      </div>
+      <div id="cross">✧</div>
+      <div id="damage"></div>
+      <div id="notice"></div>
+      <div id="stats">
+        <b id="name"></b><span id="hp"></span
+        ><meter id="health" min="0" max="1"></meter>
+        <div id="weapon"></div>
+        <div id="rank"></div>
+      </div>
+      <div id="help"></div>
+      <div id="tools">
+        <button id="slow">1×</button><button id="view">Camera</button
+        ><button id="pause">Ⅱ</button>
+      </div>
+      <div id="touch">
+        <div id="stick">✥</div>
+        <button id="guard">Guard</button><button id="strike">Strike</button
+        ><button id="kick">Kick</button><button id="swap">Swap</button>
+      </div>
+    </aside>
+    <div id="panel" hidden>
+      <article>
+        <div class="seal">✠</div>
+        <h2 id="title"></h2>
+        <div id="copy"></div>
+        <button id="resume">Resume</button><button id="restart">Rematch</button
+        ><button id="setup">Change setup</button>
+      </article>
+    </div>
+    <div id="flash"></div>
+    <div id="loading" role="status">Preparing the field…</div>
+    <script type="module" src="./game.js"></script>
+  </body>
+</html>

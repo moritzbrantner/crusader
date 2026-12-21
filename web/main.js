@@ -1,0 +1,740 @@
+import * as T from "three";
+import init, { Game, options } from "./wasm/crusader_web.js";
+import { arsenal } from "./fighters.js";
+import { Field } from "./world.js";
+
+const $ = (id) => document.getElementById(id);
+const canvas = $("field"),
+  camera = new T.PerspectiveCamera(54, 1, 0.05, 900);
+const keys = new Set(),
+  motion = new T.Vector2();
+let game, world, assets, renderer, state, choices, config;
+let menu = true,
+  paused = false,
+  watch = false,
+  arena = true,
+  speed = 1,
+  ended = 0,
+  hidden = false;
+let yaw = 0,
+  pitch = 0,
+  dir = 1,
+  flags = 0,
+  pulses = 0,
+  acc = 0,
+  elapsed = 0,
+  last = 0,
+  shake = 0,
+  hitstop = 0;
+let ready = false,
+  drag,
+  stick,
+  cameraMode = 0,
+  lastLife = true,
+  muted = false;
+const soundFiles = {
+  swing: "swing1.wav",
+  hit: "impact-punch-heavy-000.ogg",
+  block: "impact-metal-medium-001.ogg",
+  parry: "impact-metal-heavy-001.ogg",
+  shot: "bow.wav",
+  death: "impact-soft-heavy-000.ogg",
+  start: "horn.ogg",
+  win: "victory.ogg",
+  impact: "impact-mining-000.ogg",
+};
+const sounds = {};
+function sound(kind, volume = 0.55) {
+  if (menu || muted) return;
+  const clip = sounds[kind];
+  if (!clip) return;
+  clip.volume = volume;
+  clip.currentTime = 0;
+  clip.playbackRate = speed === 1 ? 1 : 0.72;
+  clip.play().catch(() => {});
+}
+function resize() {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setPixelRatio(
+    Math.min(
+      1.45,
+      devicePixelRatio,
+      Math.sqrt(2350000 / (innerWidth * innerHeight)),
+    ),
+  );
+  renderer.setSize(innerWidth, innerHeight, false);
+}
+function show(id, on) {
+  $(id).hidden = !on;
+}
+function text(id, str) {
+  if ($(id).textContent !== str) $(id).textContent = str;
+}
+const timers = {};
+function message(str, id = "notice", duration = 1600) {
+  text(id, str);
+  clearTimeout(timers[id]);
+  timers[id] = setTimeout(() => text(id, ""), duration);
+}
+function release() {
+  keys.clear();
+  flags = 0;
+  pulses = 0;
+  motion.set(0, 0);
+  drag = stick = null;
+}
+function pilot(yes) {
+  watch = yes;
+  cameraMode = 0;
+  const me = state.actors[state.me];
+  if (yes) document.exitPointerLock?.();
+  if (me) {
+    yaw = me.yaw;
+    pitch = me.pitch;
+  }
+  release();
+  text("view", yes ? "Take over" : "Watch AI");
+  if (!menu)
+    message(yes ? "Director camera  ·  V to take over" : "You have command");
+}
+function setMode(isArena) {
+  arena = isArena;
+  $("arena").classList.toggle("selected", arena);
+  $("battle").classList.toggle("selected", !arena);
+  for (const id of ["presets", "rules", "rival", "behaviour"]) show(id, arena);
+  for (const id of ["objective", "bannerInfo"]) show(id, !arena);
+  text("play", arena ? "Enter the ring" : "To battle");
+}
+function updateLabels() {
+  text("allyN", $("allies").value);
+  text("enemyN", $("enemies").value);
+  text("distN", $("distance").value + " m");
+  text("role", choices.fighters[$("fighter").value].role);
+}
+function opponents() {
+  const side = choices.fighters[$("fighter").value].team;
+  $("enemy").replaceChildren();
+  choices.fighters.forEach((f, i) => {
+    if (f.team !== side) $("enemy").add(new Option(f.name, i));
+  });
+  updateLabels();
+}
+function preset(i) {
+  const [fighter, enemy, allies, enemies, distance, stance] = [
+    [0, 5, 0, 1, 5, 0],
+    [1, 6, 5, 6, 14, 0],
+    [4, 6, 2, 5, 28, 0],
+    [0, 5, 0, 1, 2, 1],
+  ][i];
+  $("fighter").value = fighter;
+  opponents();
+  $("enemy").value = enemy;
+  $("allies").value = allies;
+  $("enemies").value = enemies;
+  $("distance").value = distance;
+  $("stance").selectedIndex = stance;
+  document
+    .querySelectorAll("[data-preset]")
+    .forEach((b) => b.classList.toggle("selected", +b.dataset.preset === i));
+  updateLabels();
+}
+function settings() {
+  return [
+    +$("map").value,
+    +$("fighter").value,
+    +$("enemy").value,
+    +$("allies").value,
+    +$("enemies").value,
+    +$("distance").value,
+    $("stance").selectedIndex === 1,
+    +$("skill").value,
+    arena,
+    21,
+  ];
+}
+function create(args) {
+  release();
+  world?.dispose();
+  game?.free();
+  game = new Game(...args);
+  state = JSON.parse(game.frame());
+  world = new Field(game, state, assets);
+  yaw = state.actors[state.me].yaw;
+  pitch = 0;
+  acc = elapsed = ended = shake = hitstop = 0;
+  last = performance.now();
+  lastLife = true;
+  text("place", world.field.name);
+  text("date", world.field.date);
+  text("notice", "");
+  text("damage", "");
+  $("flash").style.opacity = 0;
+}
+function enter(asAI, retry = false) {
+  if (!ready) return;
+  if (!retry) config = settings();
+  menu = paused = hidden = false;
+  for (const id of ["menu", "shade", "panel", "caption"]) show(id, false);
+  show("hud", false);
+  show("loading", true);
+  text("loading", "Mustering the troops…");
+  if (!asAI && matchMedia("(pointer:fine)").matches) lock();
+  ready = false;
+  requestAnimationFrame(() =>
+    requestAnimationFrame(() => {
+      try {
+        create(config);
+        pilot(asAI);
+        setSpeed(1);
+        show("hud", true);
+        hud();
+        show("loading", false);
+        sound("start", 0.26);
+        ready = true;
+      } catch (e) {
+        failure(e);
+      }
+    }),
+  );
+}
+function home() {
+  document.exitPointerLock?.();
+  release();
+  menu = true;
+  paused = false;
+  show("panel", false);
+  show("hud", false);
+  for (const id of ["menu", "shade", "caption"]) show(id, true);
+  $("flash").style.opacity = 0;
+  preview();
+}
+function preview() {
+  if (!ready || !menu) return;
+  const args = settings();
+  args[8] = true;
+  if (!arena) args.splice(3, 4, 0, 1, 5, false);
+  create(args);
+  watch = true;
+  speed = 0.52;
+}
+function dialog(end = false, tips = false) {
+  paused = true;
+  release();
+  document.exitPointerLock?.();
+  show("panel", true);
+  show("resume", !end);
+  show("restart", !tips);
+  show("setup", !tips);
+  text(
+    "title",
+    tips
+      ? "Field manual"
+      : end
+        ? state.winner === state.team
+          ? "Victory"
+          : "Defeat"
+        : "Paused",
+  );
+  text("resume", tips ? "Back" : "Resume");
+  text(
+    "copy",
+    end
+      ? world.field.name +
+          "  ·  " +
+          clock(state.time) +
+          "  ·  " +
+          state.kills +
+          " kills\n" +
+          (arena
+            ? "Change the odds or fight the same round again."
+            : "The battle is over.")
+      : "WASD move  ·  Shift sprint  ·  Space jump\nMouse or arrow keys to look\nHold left mouse to wind up, release to strike.\nMove the mouse to choose the attack direction.\nRight mouse guards. Time a guard to parry.\nF kick  ·  Q change weapon  ·  G fire siege engine\n1 follow  ·  2 hold  ·  3 charge\nV watch or take over  ·  C change camera\nT slow motion  ·  H clean view  ·  M mute\nR restart sandbox  ·  Esc pause\nTouch: drag to look and use the stick to move.",
+  );
+}
+function resume() {
+  if (menu) {
+    show("panel", false);
+    paused = false;
+    return;
+  }
+  show("panel", false);
+  paused = false;
+  last = performance.now();
+  if (!watch && matchMedia("(pointer:fine)").matches) lock();
+}
+function lock() {
+  try {
+    canvas.requestPointerLock?.()?.catch(() => {});
+  } catch {}
+}
+function setSpeed(n) {
+  speed = n;
+  text("slow", n + "×");
+}
+function toggle() {
+  setSpeed(speed === 1 ? 0.25 : 1);
+}
+function look(dx, dy) {
+  if (watch) return;
+  yaw -= dx * 0.0032;
+  pitch = T.MathUtils.clamp(pitch - dy * 0.0026, -1.15, 1.05);
+  if (Math.hypot(dx, dy) > 3)
+    dir = Math.abs(dx) > Math.abs(dy) ? (dx < 0 ? 0 : 1) : dy < 0 ? 2 : 3;
+}
+function bind() {
+  $("arena").onclick = () => setMode(true);
+  $("battle").onclick = () => setMode(false);
+  $("fighter").onchange = opponents;
+  for (const b of document.querySelectorAll("[data-preset]"))
+    b.onclick = () => {
+      preset(+b.dataset.preset);
+      preview();
+    };
+  $("menu").oninput = () => {
+    updateLabels();
+    document
+      .querySelectorAll("[data-preset]")
+      .forEach((b) => b.classList.remove("selected"));
+  };
+  $("menu").onchange = (e) => {
+    if (e.target.id !== "light") preview();
+  };
+  $("play").onclick = () => enter(false);
+  $("watch").onclick = () => enter(true);
+  $("controls").onclick = () => dialog(false, true);
+  $("setup").onclick = home;
+  $("resume").onclick = resume;
+  $("restart").onclick = () => enter(watch, true);
+  $("slow").onclick = toggle;
+  $("view").onclick = () => pilot(!watch);
+  $("pause").onclick = () => dialog();
+  window.addEventListener("keydown", (e) => {
+    if (e.code === "Escape" || e.code === "KeyP") {
+      if (paused && !ended) resume();
+      else if (!menu && !paused && ready) dialog();
+      return;
+    }
+    if (menu || paused || !ready || e.repeat) return;
+    keys.add(e.code);
+    e.preventDefault();
+    switch (e.code) {
+      case "Space":
+        pulses |= 32;
+        break;
+      case "KeyQ":
+        pulses |= 8;
+        break;
+      case "KeyF":
+        pulses |= 4;
+        break;
+      case "KeyG":
+        game.command(4);
+        break;
+      case "KeyV":
+        pilot(!watch);
+        break;
+      case "KeyC":
+        cameraMode = (cameraMode + 1) % 3;
+        break;
+      case "KeyR":
+        if (arena) enter(watch, true);
+        break;
+      case "KeyT":
+        toggle();
+        break;
+      case "KeyH":
+        hidden = !hidden;
+        show("hud", !hidden);
+        break;
+      case "KeyM":
+        muted = !muted;
+        message(muted ? "Muted" : "Sound on");
+        break;
+      case "Digit1":
+      case "Digit2":
+      case "Digit3":
+        game.command(+e.key);
+        message(["", "Follow me", "Hold ground", "Charge"][+e.key]);
+        break;
+    }
+  });
+  window.addEventListener("keyup", (e) => keys.delete(e.code));
+  window.addEventListener("blur", () => {
+    release();
+    if (!menu && !paused && ready) dialog();
+  });
+  canvas.oncontextmenu = (e) => e.preventDefault();
+  canvas.onpointerdown = (e) => {
+    if (menu || paused || !ready) return;
+    if (e.pointerType === "touch") {
+      drag = e.pointerId;
+      canvas.setPointerCapture(e.pointerId);
+      return;
+    }
+    if (!document.pointerLockElement && !watch) lock();
+    if (e.button === 0) {
+      flags |= 1;
+      pulses |= 1;
+    }
+    if (e.button === 2) flags |= 2;
+  };
+  window.addEventListener("pointerup", (e) => {
+    if (e.pointerId === drag) drag = null;
+    if (e.pointerType === "mouse") flags &= ~(e.button === 2 ? 2 : 1);
+  });
+  canvas.onpointermove = (e) => {
+    if (!menu && !paused && (e.pointerType === "mouse" || e.pointerId === drag))
+      look(e.movementX, e.movementY);
+  };
+  for (const [id, flag] of [
+    ["strike", 1],
+    ["guard", 2],
+    ["kick", 4],
+    ["swap", 8],
+  ]) {
+    const button = $(id);
+    button.onpointerdown = (e) => {
+      button.setPointerCapture(e.pointerId);
+      if (flag < 4) flags |= flag;
+      pulses |= flag;
+    };
+    button.onlostpointercapture = () => (flags &= ~flag);
+  }
+  $("stick").onpointerdown = (e) => {
+    stick = e.pointerId;
+    $("stick").setPointerCapture(stick);
+  };
+  $("stick").onpointermove = (e) => {
+    if (stick === e.pointerId) {
+      const r = $("stick").getBoundingClientRect();
+      motion
+        .set((e.clientX - r.left - 54) / 45, (54 - e.clientY + r.top) / 45)
+        .clampLength(0, 1);
+    }
+  };
+  $("stick").onlostpointercapture = () => {
+    stick = null;
+    motion.set(0, 0);
+  };
+}
+const clock = (t) =>
+  Math.floor(t / 60) + ":" + String(Math.floor(t % 60)).padStart(2, "0");
+const key = (k) => Number(keys.has(k));
+function step(dt) {
+  if (hitstop > 0) {
+    hitstop -= dt;
+    state.events = [];
+    return;
+  }
+  acc += dt * speed;
+  if (!watch)
+    look(
+      (key("ArrowRight") - key("ArrowLeft")) * dt * 600,
+      (key("ArrowDown") - key("ArrowUp")) * dt * 470,
+    );
+  while (acc >= 1 / 60) {
+    game.tick(
+      yaw,
+      pitch,
+      key("KeyD") - key("KeyA") + motion.x,
+      key("KeyW") - key("KeyS") + motion.y,
+      flags | pulses | (key("ShiftLeft") ? 16 : 0) | (watch ? 64 : 0),
+      dir,
+    );
+    pulses = 0;
+    acc -= 1 / 60;
+  }
+  state = JSON.parse(game.frame());
+  const me = state.actors[state.me];
+  if (!lastLife && me) {
+    yaw = me.yaw;
+    pitch = 0;
+  }
+  lastLife = !!me;
+  if (menu) return;
+  for (const [kind, pos, attacker, victim, damage, part] of state.events) {
+    const involved = attacker === state.me || victim === state.me;
+    if (!involved && camera.position.distanceTo(new T.Vector3(...pos)) > 16)
+      continue;
+    sound(kind, involved ? 0.62 : 0.18);
+    if (involved && ["hit", "parry", "block"].includes(kind)) {
+      const taken = victim === state.me;
+      message(
+        kind === "hit"
+          ? (taken ? "−" : "") + damage + " · " + part
+          : kind.toUpperCase(),
+        "damage",
+        540,
+      );
+      shake = kind === "hit" ? 0.065 : 0.03;
+      hitstop = 0.042;
+      if (taken && kind === "hit") $("flash").style.opacity = 0.94;
+    }
+  }
+}
+function compose(dt) {
+  const s = state.actors[state.me];
+  const living = state.actors.filter(Boolean);
+  const focus = s ?? living[0];
+  if (!focus) return;
+  const p = new T.Vector3(...focus.p);
+  const pivot = p
+    .clone()
+    .add(new T.Vector3(0, focus.mount === null ? 1.52 : 2.55, 0));
+  if (menu || watch || !s) {
+    const enemy = living
+      .filter((o) => o.team !== focus.team)
+      .sort(
+        (a, b) =>
+          p.distanceToSquared(new T.Vector3(...a.p)) -
+          p.distanceToSquared(new T.Vector3(...b.p)),
+      )[0];
+    const target = p.clone();
+    let gap = 0;
+    if (enemy) {
+      const q = new T.Vector3(...enemy.p);
+      gap = p.distanceTo(q);
+      if (gap < 36) target.lerp(q, 0.5);
+    }
+    target.y += 1.05;
+    const angle = elapsed * 0.18 + 1.25,
+      dist = 2.6 + Math.min(gap, 22) * 0.86;
+    const offset = new T.Vector3(
+      Math.sin(angle) * dist,
+      0.38 + dist * 0.17,
+      Math.cos(angle) * dist,
+    );
+    if (!menu && cameraMode === 1)
+      offset.set(1, Math.max(13, Math.min(35, gap * 1.25)), 6);
+    if (!menu && cameraMode === 2) {
+      target.copy(pivot);
+      offset.set(0, 1.6, 4).applyAxisAngle(new T.Vector3(0, 1, 0), focus.yaw);
+    }
+    const desired = target.clone().add(offset);
+    if (elapsed < 0.1) camera.position.copy(desired);
+    else camera.position.lerp(desired, 1 - Math.exp(-dt * 3.6));
+    camera.lookAt(target);
+    if (menu && innerWidth > 900) camera.rotateY(0.25);
+  } else {
+    camera.rotation.set(pitch - (cameraMode === 1 ? 0 : 0.13), yaw, 0, "YXZ");
+    const offset = new T.Vector3(
+      cameraMode === 1 ? 0 : 0.65,
+      cameraMode === 1 ? 0.12 : 0.46,
+      cameraMode === 1 ? -0.22 : cameraMode === 2 ? 5 : 2.85,
+    ).applyQuaternion(camera.quaternion);
+    camera.position
+      .copy(pivot)
+      .addScaledVector(
+        offset,
+        game.camera(...pivot.toArray(), ...offset.toArray()),
+      );
+    if (cameraMode !== 1 && s.ranged)
+      camera.lookAt(
+        pivot
+          .clone()
+          .addScaledVector(
+            new T.Vector3(0, 0, -1).applyEuler(
+              new T.Euler(pitch, yaw, 0, "YXZ"),
+            ),
+            28,
+          ),
+      );
+  }
+  camera.position.y += shake * Math.sin(elapsed * 196);
+  shake *= Math.exp(-dt * 20);
+}
+function hud() {
+  const me = state.actors[state.me],
+    counts = arena ? state.alive : state.tickets;
+  const time = clock(arena ? state.time : Math.max(0, state.remaining));
+  const foe =
+    me &&
+    state.actors
+      .filter((o) => o && o.team !== me.team)
+      .sort((a, b) => distance(a) - distance(b))[0];
+  function distance(o) {
+    return Math.hypot(o.p[0] - me.p[0], o.p[2] - me.p[2]);
+  }
+  show("foe", !!foe && distance(foe) < 16);
+  if (foe) {
+    const wind = foe.action === "wind" || foe.action === "strike";
+    text(
+      "opponent",
+      foe.class +
+        "  ·  " +
+        distance(foe).toFixed(1) +
+        " m" +
+        (wind
+          ? "  ·  " +
+            ["Guard right", "Guard left", "Guard high", "Guard low"][foe.dir]
+          : ""),
+    );
+    $("foe").classList.toggle("danger", wind);
+    $("enemyHealth").value = foe.hp / foe.max;
+  }
+  const markers = $("markers"),
+    placed = [];
+  while (markers.children.length > state.points.length)
+    markers.lastChild.remove();
+  state.points.forEach(([p, name, team, progress], i) => {
+    let mark = markers.children[i];
+    if (!mark) {
+      mark = document.createElement("div");
+      markers.append(mark);
+    }
+    const pos = new T.Vector3(...p);
+    pos.y += 6;
+    const meters = camera.position.distanceTo(pos);
+    pos.project(camera);
+    mark.hidden = pos.z > 1 || pos.z < -1 || Math.abs(pos.x) > 0.97;
+    if (mark.hidden) return;
+    const x = (0.5 + pos.x * 0.5) * innerWidth;
+    let y = Math.max(
+      innerHeight * 0.22,
+      Math.min(innerHeight * 0.75, innerHeight * (0.5 - pos.y * 0.5)),
+    );
+    while (
+      placed.some(([a, b]) => Math.abs(a - x) < 88 && Math.abs(b - y) < 28)
+    )
+      y += 29;
+    placed.push([x, y]);
+    mark.style.left = x + "px";
+    mark.style.top = y + "px";
+    mark.style.borderColor = ["#fc9481", "#68d4cb", "#ffe4ae"][team ?? 2];
+    mark.textContent =
+      String.fromCharCode(i + 65) +
+      " · " +
+      (meters < 18
+        ? name + " " + Math.round(Math.abs(progress) * 100) + "%"
+        : Math.round(meters) + " m");
+  });
+  const marks = state.points
+    .map(
+      ([, , team], i) =>
+        '<b style="color:' +
+        ["#ff997d", "#77dbc8", "#ffedcd"][team ?? 2] +
+        '">' +
+        String.fromCharCode(i + 65) +
+        "</b>",
+    )
+    .join(" ");
+  const html =
+    "<i>✠ " +
+    counts[0] +
+    "</i><span>" +
+    time +
+    (marks ? "　" + marks : "") +
+    "</span><em>" +
+    counts[1] +
+    " ☾</em>";
+  if (html !== $("strip").dataset.value) {
+    $("strip").innerHTML = html;
+    $("strip").dataset.value = html;
+  }
+  text(
+    "help",
+    watch
+      ? "V Take over　 C Camera　 T Slow motion　 H Hide HUD"
+      : "WASD Move　 LMB Strike　 RMB Guard　 F Kick　 Esc Help",
+  );
+  show("cross", !watch && !!me);
+  if (!me) {
+    text("name", arena ? "Fallen" : "Reinforcing…");
+    $("health").value = 0;
+    text("hp", "");
+    text("weapon", "");
+    text("rank", "");
+    return;
+  }
+  text("name", me.class);
+  text("hp", Math.ceil(me.hp) + " / " + me.max);
+  $("health").value = me.hp / me.max;
+  text("cross", me.ranged ? "⊕" : ["‹", "›", "⌃", "⌄"][dir]);
+  text(
+    "weapon",
+    me.ranged
+      ? (me.class === "Crossbowman" ? "Crossbow" : "Bow") +
+          "  ·  " +
+          me.ammo +
+          " left　Q Swap"
+      : me.weapon.replace(/([a-z])([A-Z])/g, "$1 $2") +
+          (me.shield > 0 ? "  ·  Shield " + Math.ceil(me.shield) : ""),
+  );
+  text(
+    "rank",
+    watch
+      ? "Director  ·  " + speed + "×"
+      : me.action === "wind"
+        ? "Release to strike"
+        : state.rank +
+          "  ·  " +
+          state.command +
+          " following  ·  " +
+          state.kills +
+          " kills",
+  );
+  $("flash").style.opacity = Math.max(0, +$("flash").style.opacity - 0.045);
+}
+function loop(t) {
+  const dt = Math.max(0, Math.min(0.1, (t - last) / 1000));
+  last = t;
+  if (!paused && ready) {
+    elapsed += dt;
+    step(dt);
+    compose(dt);
+    world.update(state, dt * speed, camera, $("light").selectedIndex);
+    const hero = world.fighters[state.me];
+    if (hero && !menu && !watch && cameraMode === 1) hero.group.visible = false;
+    renderer.render(world.scene, camera);
+    if (!menu && !hidden) hud();
+    if (state.winner !== null) {
+      ended += dt;
+      if (ended > 1.55) {
+        if (menu) preview();
+        else {
+          sound("win");
+          dialog(true);
+        }
+      }
+    }
+  }
+  requestAnimationFrame(loop);
+}
+function failure(e) {
+  console.error(e);
+  show("loading", true);
+  text(
+    "loading",
+    "Could not load Crusader. Check WebGL 2 and reload. " + (e.message || e),
+  );
+}
+async function start() {
+  await init();
+  choices = JSON.parse(options());
+  choices.maps.forEach((name, i) => $("map").add(new Option(name, i)));
+  choices.fighters.forEach((f, i) => $("fighter").add(new Option(f.name, i)));
+  preset(0);
+  setMode(true);
+  renderer = new T.WebGLRenderer({
+    canvas,
+    antialias: true,
+    powerPreference: "high-performance",
+  });
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = T.PCFShadowMap;
+  renderer.toneMapping = T.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.12;
+  resize();
+  window.addEventListener("resize", resize);
+  for (const [key, file] of Object.entries(soundFiles))
+    sounds[key] = new Audio("sounds/" + file);
+  assets = await arsenal(renderer);
+  bind();
+  ready = true;
+  preview();
+  show("loading", false);
+  $("play").disabled = $("watch").disabled = false;
+  requestAnimationFrame(loop);
+}
+start().catch(failure);

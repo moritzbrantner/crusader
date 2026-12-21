@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Added a WebGL 2 / WebAssembly client on GitHub Pages with 24-a-side conquest
+  and configurable single-life sandbox rounds. Both use the Rust battle simulation.
+  Watch the AI, slow down attacks, switch cameras or take over a fighter.
+
 - Retuned reinforcement reserves for 20–30 minute battles. Added a 30-minute
   countdown, proportional scoring at time and overtime for complete ties.
 - Added a synchronized day and night cycle with fixed lighting choices.

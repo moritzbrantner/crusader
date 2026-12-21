@@ -66,6 +66,7 @@ LOCAL_KITS="${WORLDGEN_KITS:-../worldgen/apps/web-three/public/kits}"
 mkdir -p "$KITS"
 for pair in greyhaven-trees:greyhaven-trees.kit.tar woodland-bushes:woodland-bushes.kit.tar limestone-rocks:limestone-rocks.kit.tar sandstone-kit:sandstone.kit.tar; do
   kit="${pair%%:*}"
+  if [[ "${CRUSADER_WEB_ONLY:-0}" == 1 && "$kit" != greyhaven-trees ]]; then continue; fi
   tar="${pair#*:}"
   [[ -s "$KITS/$kit/manifest.json" ]] && continue
   if [[ -s "$LOCAL_KITS/$kit/manifest.json" ]]; then

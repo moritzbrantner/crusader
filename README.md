@@ -1,5 +1,7 @@
 # Crusader — Battles of Outremer
 
+[**Play Crusader in your browser**](https://moritzbrantner.github.io/crusader/) · [Browser controls and build](web/README.md)
+
 A first-person battle game of the crusades. You fight as one soldier in a battle of a hundred
 or more: Battlefront's conquest (banners to take and hold, reinforcement tickets to bleed) with
 Mount & Blade's directional melee (choose the side of every blow with the mouse, block it on
