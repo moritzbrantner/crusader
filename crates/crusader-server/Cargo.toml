@@ -1,0 +1,23 @@
+[package]
+name = "crusader-server"
+description = "Crusader battles hosted on game-server: the battle as a hosted match, LAN and dedicated servers, and the server query protocol"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "crusader-server"
+path = "src/bin/crusader-server.rs"
+
+[dependencies]
+crusader-sim.workspace = true
+glam.workspace = true
+game-server = { workspace = true, features = ["transport"] }
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+# game-server pins wtransport; the same version, for self-signed identities and the client.
+wtransport = { version = "=0.7.2", default-features = false, features = ["quinn", "ring", "self-signed"] }
+
+[lints]
+workspace = true

@@ -1,0 +1,265 @@
+//! The battle's physics world over physics-engine's `approximate::World`: the terrain as a
+//! heightfield, walls, houses and trunks as static boxes, and every living soldier as an
+//! upright capsule character moved in one `move_characters` batch per tick.
+//!
+//! The engine never integrates gravity here (its gravity is zero): the simulation owns each
+//! soldier's vertical speed and asks the engine to resolve the motion against the world and
+//! the other soldiers, as the owner's shooter does.
+
+use std::collections::HashMap;
+
+use glam::{Quat, Vec3};
+use physics_engine::BodyId;
+use physics_engine::CollisionLayers3d;
+use physics_engine::approximate::{
+    Autostep, Body, CharacterMove, CharacterMoveResult, CharacterSettings, Config, HeightfieldDesc,
+    Material, Quaternion, QueryFilter, RayCast, Shape, Vector, World,
+};
+
+use crate::layout::Layout;
+use crate::terrain::Terrain;
+
+/// Static scenery: terrain, walls and trunks.
+const SCENERY: u32 = 1;
+/// Soldiers' capsules.
+const SOLDIERS: u32 = 2;
+
+pub const SOLDIER_RADIUS: f32 = 0.32;
+pub const SOLDIER_HEIGHT: f32 = 1.8;
+
+fn vector(v: Vec3) -> Vector {
+    Vector(v.x, v.y, v.z)
+}
+
+fn vec3(v: Vector) -> Vec3 {
+    Vec3::new(v.0, v.1, v.2)
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct MoveOutcome {
+    /// The capsule's new feet position.
+    pub feet: Vec3,
+    pub grounded: bool,
+    /// The actual horizontal displacement, for blocked detection.
+    pub moved: Vec3,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct WorldHit {
+    pub point: Vec3,
+    pub normal: Vec3,
+    pub fraction: f32,
+}
+
+pub struct Physics {
+    world: World,
+    settings: CharacterSettings,
+    /// Soldier id to its capsule body.
+    soldiers: HashMap<u32, BodyId>,
+    radii: HashMap<u32, f32>,
+    batch: Vec<CharacterMove>,
+    order: Vec<u32>,
+    results: Vec<CharacterMoveResult>,
+}
+
+impl Physics {
+    pub fn new(terrain: &Terrain, layout: &Layout) -> Self {
+        let mut world = World::new(Config {
+            gravity: Vector::ZERO,
+            ..Config::default()
+        })
+        .expect("the battle's physics configuration is valid");
+        let settings = CharacterSettings {
+            max_slope: 50f32.to_radians(),
+            snap_to_ground: Some(0.45),
+            max_push: Some(0.04),
+            ..world.character_settings()
+        };
+        let scenery = CollisionLayers3d::new(SCENERY, SCENERY | SOLDIERS);
+        let half = terrain.half_size();
+        let ground = world
+            .add_heightfield(
+                HeightfieldDesc {
+                    origin: Vector(terrain.origin.x, 0.0, terrain.origin.y),
+                    cell_size: (terrain.cell, terrain.cell),
+                    columns: terrain.n,
+                    rows: terrain.n,
+                    heights: terrain.heights.clone(),
+                    removed_cells: None,
+                    material: Material::default(),
+                },
+                Some(1),
+            )
+            .expect("terrain heightfield is valid");
+        let _ = (ground, half);
+        let mut key = 10u64;
+        for block in layout.blocks.iter().filter(|b| b.solid) {
+            let mut body = Body::keyed(
+                key,
+                Shape::Box(vector(block.half)),
+                vector(block.center),
+                0.0,
+            );
+            let q = Quat::from_rotation_y(block.yaw);
+            body.orientation = Quaternion(q.x, q.y, q.z, q.w);
+            body.layers = scenery;
+            world.add_body(body).expect("static block is valid");
+            key += 1;
+        }
+        for prop in &layout.props {
+            if let Some(r) = prop.collision_radius() {
+                let tall = match prop.kind {
+                    crate::layout::PropKind::Boulder | crate::layout::PropKind::Rock => r * 0.8,
+                    _ => 2.0,
+                };
+                let mut body = Body::keyed(
+                    key,
+                    Shape::Box(Vector(r * 0.8, tall, r * 0.8)),
+                    vector(prop.pos + Vec3::Y * (tall * 0.6)),
+                    0.0,
+                );
+                let q = Quat::from_rotation_y(prop.yaw);
+                body.orientation = Quaternion(q.x, q.y, q.z, q.w);
+                body.layers = scenery;
+                world.add_body(body).expect("prop collider is valid");
+                key += 1;
+            }
+        }
+        Self {
+            world,
+            settings,
+            soldiers: HashMap::new(),
+            radii: HashMap::new(),
+            batch: Vec::new(),
+            order: Vec::new(),
+            results: Vec::new(),
+        }
+    }
+
+    fn capsule(radius: f32) -> Shape {
+        Shape::Capsule {
+            half_segment: SOLDIER_HEIGHT / 2.0 - radius,
+            radius,
+        }
+    }
+
+    /// A rider's capsule is wider (the horse); the height stays a man's, so feet sit alike.
+    pub fn set_soldier_radius(&mut self, id: u32, radius: f32) {
+        self.radii.insert(id, radius);
+    }
+
+    /// Adds soldier `id`'s capsule standing with its feet at `feet`.
+    pub fn add_soldier(&mut self, id: u32, feet: Vec3) {
+        self.remove_soldier(id);
+        let mut body = Body::keyed(
+            1_000_000 + id as u64,
+            Self::capsule(self.radii.get(&id).copied().unwrap_or(SOLDIER_RADIUS)),
+            vector(feet + Vec3::Y * (SOLDIER_HEIGHT / 2.0 + self.settings.offset)),
+            1.0,
+        );
+        body.external = true;
+        body.layers = CollisionLayers3d::new(SOLDIERS, SCENERY | SOLDIERS);
+        let handle = self.world.add_body(body).expect("soldier capsule is valid");
+        self.world
+            .add_character(handle, self.settings)
+            .expect("soldier character is valid");
+        self.soldiers.insert(id, handle);
+    }
+
+    pub fn remove_soldier(&mut self, id: u32) {
+        if let Some(handle) = self.soldiers.remove(&id) {
+            self.world.remove_body(handle);
+        }
+    }
+
+    pub fn has_soldier(&self, id: u32) -> bool {
+        self.soldiers.contains_key(&id)
+    }
+
+    /// Moves every listed soldier by its desired displacement in one batch; returns the
+    /// outcomes in the same order.
+    pub fn move_soldiers(&mut self, moves: &[(u32, Vec3, bool)], out: &mut Vec<MoveOutcome>) {
+        self.batch.clear();
+        self.order.clear();
+        out.clear();
+        for &(id, desired, step) in moves {
+            if let Some(&body) = self.soldiers.get(&id) {
+                self.batch.push(CharacterMove {
+                    body,
+                    desired: vector(desired),
+                    exclude: None,
+                    autostep: step.then_some(Autostep {
+                        max_height: 0.45,
+                        min_width: 0.2,
+                    }),
+                });
+                self.order.push(id);
+            }
+        }
+        let mut results = std::mem::take(&mut self.results);
+        if self
+            .world
+            .move_characters(&self.batch, &mut results)
+            .is_err()
+        {
+            results.clear();
+        }
+        let mut by_id: HashMap<u32, MoveOutcome> = HashMap::with_capacity(results.len());
+        for (k, result) in results.iter().enumerate() {
+            let id = self.order[k];
+            let body = self.world.body(result.body);
+            let center = body.map(|b| vec3(b.position)).unwrap_or(Vec3::ZERO);
+            let moved = vec3(result.translation) + vec3(result.depenetration) + vec3(result.pushed);
+            by_id.insert(
+                id,
+                MoveOutcome {
+                    feet: center - Vec3::Y * (SOLDIER_HEIGHT / 2.0 + self.settings.offset),
+                    grounded: result.grounded,
+                    moved,
+                },
+            );
+        }
+        self.results = results;
+        for &(id, _, _) in moves {
+            if let Some(o) = by_id.get(&id) {
+                out.push(*o);
+            } else {
+                out.push(MoveOutcome {
+                    feet: Vec3::ZERO,
+                    grounded: false,
+                    moved: Vec3::ZERO,
+                });
+            }
+        }
+    }
+
+    /// Places a soldier's capsule at `feet` without sliding (respawn, teleport).
+    pub fn place_soldier(&mut self, id: u32, feet: Vec3) {
+        self.add_soldier(id, feet);
+    }
+
+    /// The first scenery hit along the segment from `from` by `along`.
+    pub fn ray(&self, from: Vec3, along: Vec3) -> Option<WorldHit> {
+        if along.length_squared() < 1e-10 {
+            return None;
+        }
+        let filter = QueryFilter {
+            layers: CollisionLayers3d::new(SOLDIERS, SCENERY),
+            ..QueryFilter::default()
+        };
+        let hit = self
+            .world
+            .cast_ray_first(RayCast::new(vector(from), vector(along)), filter)
+            .ok()??;
+        Some(WorldHit {
+            point: vec3(hit.point),
+            normal: vec3(hit.normal),
+            fraction: hit.fraction,
+        })
+    }
+
+    /// Whether the line between two points is free of scenery.
+    pub fn line_of_sight(&self, a: Vec3, b: Vec3) -> bool {
+        self.ray(a, b - a).is_none()
+    }
+}

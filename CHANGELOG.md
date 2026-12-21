@@ -1,0 +1,105 @@
+# Changelog
+
+## 0.3.0 — alpha
+
+Play alone or with others, and learn the game properly first.
+
+### New
+
+- **Main menu** by way of play: Tutorial, Campaign, Skirmish, Local network, Online, Options.
+- **Tutorial** (was the training ground's five lessons): ten lessons. To the melee lessons
+  (closing in, the four blows, the kick, blocking, a bout) come running and jumping, the
+  crossbow or bow at range, riding at the gallop, the couched lance or arrows from the saddle,
+  and orders to four men. Lessons that need it re-arm you (crossbowman or archer, Templar or
+  horse archer) and move the straw man; the panel counts progress; N skips a lesson. A test
+  plays the whole tutorial through for both sides.
+- **Networked battles** on the owner's game-server, server-authoritative over WebTransport:
+  - the battle as a hosted match (`crusader-server`): people take soldiers from bots, deploy
+    and change sides when they choose, give orders to the bots around them, and keep their
+    side through a rotation of fields; a decided battle gives way to the next after 15 s;
+  - a compact wire format (`crusader_sim::wire`): inputs with press counters that survive a
+    lost datagram, and 20 Hz snapshots of the whole battle with its events (blows, deaths,
+    captures) for effects and sounds, names and the fallen twice a second;
+  - clients mirror the battle and draw between snapshots, and resume a lost connection with the
+    same soldier within 30 s;
+  - **Local network**: host from the game (a server on a thread with a fresh self-signed
+    certificate) and join it, or join games found by broadcast;
+  - **Online**: a saved list of servers by address, each asked for its field, people and ping;
+  - a **dedicated server** binary configured by environment, with a self-signed or a CA-signed
+    certificate;
+  - the **server query**: one padded UDP datagram each way (no amplification), publishing the
+    certificate hash that clients pin for self-signed hosts.
+- **Your name** for networked battles, kept with the options.
+- **Cities rebuilt**: Acre and Jerusalem as blocks of terraced one- and two-storey houses
+  facing their streets, around courtyards with palms and olives; lanes at least 3.2 m wide and
+  main streets of 6.4 m to the gates, the breach and the market. The sandstone kit's arches,
+  doors and windows now show (its texture recoloured to limestone and lime wash, tinted per
+  stone and per house), flat roofs with parapets, small domes and roof rooms, a great lead dome
+  on an octagonal drum in Jerusalem and a citadel tower with a two-domed hall in Acre, a market
+  of striped stalls, jars, sacks, crates and carts. About 110 houses and 20 domes a city.
+- **Painted cloth and shields**: banners with folds and sag, painted for who holds them (white
+  with a red cross; green with a gold border and rosette; plain linen when neutral), camp
+  standards on crossbars; kite shields with Templar arms or one of ten simple knightly arms,
+  Saracen round shields in seven painted patterns with an iron boss.
+- **The open country**: grain fields and walled orchards by villages, farmsteads and cities,
+  ruins, olive groves, patchier thickets, camp stores and palisades, trebuchets and a new
+  mangonel in the siege camps.
+- **Clearer skies**: less haze and a lower exposure on every field.
+- Tests: the wire format round trip and a mirror following a host; people joining a hosted
+  match, deploying, moving and leaving; the field rotation; and a whole game over loopback
+  WebTransport (host, query, pinned certificate, join, deploy, walk, mirror).
+
+### Upstream
+
+- game-audio: kira's Vorbis and PCM codecs, with a decoding test
+  ([game-audio#22](https://github.com/moritzbrantner/game-audio/pull/22)).
+
+## 0.2.0 — alpha
+
+The proof of concept becomes a game you can sit down and play through.
+
+### New
+
+- **Main menu** with Campaign, Battle, Training ground, Options and Quit; the version in the
+  corner; a notice when asset-tooling's soldiers, horses and houses are missing.
+- **Campaign**: the six battles from Montgisard (1177) to Arsuf (1191) in historical order, for
+  the Cross or the Sultan, each with a briefing for your side and its own hour. A victory
+  marches on and a defeat leaves the battle to be fought again; the armies grow and the enemy
+  hardens as the war goes on. The end screen says what the result means for the campaign.
+  Progress, kills and falls are saved the moment a battle is decided.
+- **Training ground**: five lessons in your camp at Montgisard (close with a straw man, strike
+  from all four sides, kick, block four of a sparring partner's blows, win a bout), with a
+  panel saying what to do, a checklist of the sides struck and a marker over whoever the lesson
+  is about. Nobody dies and the battle never ends while you train.
+- **Options**, from the menu and the pause screen: master and effects volume (game-audio's
+  buses), mouse sensitivity, inverted mouse, field of view, graphics quality (grass density and
+  reach, sun shadow distance) and a frame counter.
+- **Saved settings** through the owner's `settings-core`: every option and the last menu
+  choices (`options.json`, user scope) and the campaign (`campaign.json`, save scope),
+  versioned, validated, written atomically; an unreadable file is set aside, not overwritten.
+- **Crash log**: a panic also writes `crash.log` with a backtrace beside the settings and says
+  where. A missing GPU says what is needed.
+
+### Fixed
+
+- **Night looked like late dusk**: the distance fog kept its daytime sand colour, and fog is
+  blended after exposure, so the night sky glowed orange. The fog now follows the hour (warm
+  and dim at sunrise and sunset, dark moonlit blue at night), and the sun's glow in the fog is
+  off at night.
+- **Burning houses barely showed**: they now burn with additive flames over the roof, a column
+  of black smoke that climbs over the walls and can be seen across the city, and a stronger
+  firelight.
+- **Night braziers by the banners blew out the ground around them**: softened.
+- **Screenshots never showed particles**: offscreen captures now step the GPU particles every
+  simulated frame, as the window does.
+- **One frame a second in the window**: not a bug in the game; the compositor throttles a window
+  on a hidden or blanked screen. Documented, with the in-game frame counter to check.
+- **game-audio could not decode any clip** (kira's `ogg`/`wav` containers without the `vorbis`/
+  `pcm` codecs): still worked around here by enabling the codecs; a fix with a regression test
+  is ready for game-audio itself.
+
+## 0.1.0 — proof of concept
+
+Conquest battles on six generated fields of the Levant with directional melee, shields that
+splinter, bows and crossbows, cavalry with couched lances, orders, ten classes and the hour of
+the day.
