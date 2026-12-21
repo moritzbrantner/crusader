@@ -316,12 +316,14 @@ fn distant_mesh(data: &MeshData) -> Option<MeshData> {
 }
 
 pub struct Textures {
+    weave: render_engine::world::TextureId,
     cache: [HashMap<PathBuf, render_engine::world::TextureId>; 2],
 }
 
 impl Textures {
-    pub fn new() -> Self {
+    pub fn new(weave: render_engine::world::TextureId) -> Self {
         Self {
+            weave,
             cache: Default::default(),
         }
     }
@@ -362,16 +364,22 @@ fn material(
     textures: &mut Textures,
     index: Option<usize>,
     mesh: &mut MeshData,
-    cache: &mut HashMap<(Option<usize>, bool), (MaterialId, bool)>,
+    cache: &mut HashMap<(Option<usize>, bool, bool), (MaterialId, bool)>,
 ) -> (MaterialId, bool) {
     let m = index.map(|i| &d.json["materials"][i]);
     let normal = m.and_then(|m| m["normalTexture"]["index"].as_u64());
     let tangents = normal.is_some() && mesh.generate_tangents().is_ok();
-    let key = (index, tangents);
+    let name = m.and_then(|m| m["name"].as_str()).unwrap_or("");
+    let cloth = matches!(name, "faction" | "habit" | "gambeson")
+        && mesh.uvs.is_empty()
+        && !mesh.joints.is_empty();
+    if cloth {
+        crate::textile::dress(mesh);
+    }
+    let key = (index, tangents, cloth);
     if let Some(m) = cache.get(&key) {
         return *m;
     }
-    let name = m.and_then(|m| m["name"].as_str()).unwrap_or("");
     let pbr = m.map(|m| &m["pbrMetallicRoughness"]);
     let factor = pbr
         .and_then(|p| p["baseColorFactor"].as_array())
@@ -420,7 +428,7 @@ fn material(
         } else {
             factor
         },
-        base_color_texture: tex,
+        base_color_texture: tex.or_else(|| cloth.then_some(textures.weave)),
         perceptual_roughness: rough.max(0.35),
         metallic: if metallic_roughness_texture.is_some()
             && pbr.is_some_and(|p| p["metallicFactor"].is_null())

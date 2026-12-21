@@ -172,6 +172,7 @@ impl Materials {
                 world,
                 StandardMaterial {
                     double_sided: true,
+                    base_color_texture: Some(lib.weave),
                     ..plain(Vec3::new(0.92, 0.9, 0.84), 0.9, 0.0)
                 },
             ),
@@ -196,7 +197,13 @@ impl Materials {
                 },
             ),
             plate: m(world, plain(Vec3::new(0.62, 0.62, 0.64), 0.32, 0.95)),
-            cloth: m(world, plain(Vec3::ONE, 0.88, 0.0)),
+            cloth: m(
+                world,
+                StandardMaterial {
+                    base_color_texture: Some(lib.weave),
+                    ..plain(Vec3::ONE, 0.88, 0.0)
+                },
+            ),
             skin: m(world, plain(Vec3::new(0.72, 0.5, 0.38), 0.6, 0.0)),
             leather: m(world, plain(Vec3::new(0.28, 0.18, 0.1), 0.72, 0.0)),
             steel: m(world, plain(Vec3::new(0.82, 0.82, 0.84), 0.22, 1.0)),

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Added distant ridges, moving daylight clouds, terrain variation, woven clothing and
+  tensioned tent roofs. Retuned sunlight and haze and pulled the mounted camera back.
+- Added ambient occlusion and bloom to Medium and High graphics. Use `--quality`
+  to select a graphics preset for captures and benchmarks.
+- Rebuilt palm crowns and faded allies who block the third-person camera.
 - Added a scalable combat HUD with reinforcement and capture progress, equipment gauges,
   a compass and a tactical map. Hold M to inspect objectives.
 - Added keyboard and mouse rebinding, conflict swaps and separate aiming sensitivity.

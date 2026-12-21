@@ -99,6 +99,11 @@ fn terrain_chunks(world: &mut World, terrain: &Terrain) -> Vec<MeshId> {
                     mesh.positions.push(Vec3::new(p.x, h, p.y));
                     mesh.normals.push(terrain.normal(p.x, p.y));
                     mesh.uvs.push(p / 3.0);
+                    const SOIL: Lattice = Lattice::new(0x6719);
+                    let patch =
+                        |scale: f64| simplex2(&SOIL, p.x as f64 / scale, p.y as f64 / scale) as f32;
+                    let shade = 0.86 + 0.21 * patch(26.) + 0.14 * patch(7.);
+                    mesh.colors.push(Vec4::new(shade, shade, shade, 1.));
                     let wt = weights[j * n + i];
                     // Sequential covers: each overlay covers what is below by its share of
                     // everything up to it.
@@ -252,24 +257,56 @@ fn tent(b: &Block, team: Team) -> Builder {
         } else {
             out.quad(a, bb, c, d)
         }
-        // Roof panel, in stripes.
-        let stripes = 5;
-        for s in 0..stripes {
-            let z0 = -h.z + 2.0 * h.z * s as f32 / stripes as f32;
-            let z1 = -h.z + 2.0 * h.z * (s + 1) as f32 / stripes as f32;
-            let col = if s % 2 == 0 { base } else { stripe * 1.2 };
-            let eave = Vec3::new(side * h.x, ground + wall, 0.0);
-            let ridge = Vec3::new(0.0, top, 0.0);
-            let n = Vec3::new(side * (top - ground - wall), h.x, 0.0).normalize();
-            let a = out.vertex(eave + Vec3::Z * z0, n, Vec2::ZERO, col);
-            let bb = out.vertex(eave + Vec3::Z * z1, n, Vec2::X, col);
-            let c = out.vertex(ridge + Vec3::Z * z1, n, Vec2::ONE, col);
-            let d = out.vertex(ridge + Vec3::Z * z0, n, Vec2::Y, col);
-            if side > 0.0 {
-                out.quad(a, d, c, bb)
-            } else {
-                out.quad(a, bb, c, d)
+        // Sag between sewn panels, with a tighter seam over each rope.
+        let panels = 6;
+        let height = top - ground - wall;
+        let slope = Vec3::new(side * height, h.x, 0.).normalize();
+        for panel in 0..panels {
+            let first = out.positions.len() as u32;
+            for row in 0..=6 {
+                let t = row as f32 / 6.;
+                for col in 0..=6 {
+                    let u = col as f32 / 6.;
+                    let z = h.z * (2. * (panel as f32 + u) / panels as f32 - 1.);
+                    let bow = (std::f32::consts::PI * t).sin();
+                    let sag = bow
+                        * (0.095 + 0.065 * (std::f32::consts::PI * u).sin())
+                        * (1. - (z / h.z).powi(8));
+                    let pos = Vec3::new(side * h.x * (1. - t), ground + wall + height * t, z)
+                        - slope * sag;
+                    let n = (slope + Vec3::Z * (0.18 * bow * (std::f32::consts::PI * u).cos()))
+                        .normalize();
+                    let dye = if row == 0 || row == 6 {
+                        stripe
+                    } else if col == 0 || col == 6 {
+                        base * 0.68
+                    } else {
+                        base
+                    };
+                    let idx = out.vertex(pos, n, Vec2::new(z, t * height), dye.with_w(1.));
+                    if row > 0 && col > 0 {
+                        if side > 0. {
+                            out.quad(idx - 8, idx - 1, idx, idx - 7)
+                        } else {
+                            out.quad(idx - 8, idx - 7, idx, idx - 1)
+                        }
+                    }
+                }
             }
+            debug_assert_eq!(out.positions.len() as u32 - first, 49);
+        }
+        let cord = srgb(148, 116, 75);
+        for z in [-h.z, 0., h.z] {
+            let peg = Vec3::new(side * (h.x + 0.65), ground, z);
+            let edge = Vec3::new(side * h.x, ground + wall, z);
+            out.append(
+                &crate::mesh::limb(0.018, 0.018, peg.distance(edge), 5, cord),
+                crate::mesh::along(edge, peg),
+            );
+            out.append(
+                &cuboid(Vec3::new(0.033, 0.13, 0.033), srgb(87, 57, 38), 1.),
+                Mat4::from_translation(peg),
+            );
         }
     }
     // Gable ends (one with a dark doorway).
@@ -283,15 +320,10 @@ fn tent(b: &Block, team: Team) -> Builder {
             Vec3::new(0.0, top, z),
             Vec3::new(-h.x, ground + wall, z),
         ];
-        let center = out.vertex(
-            Vec3::new(0.0, (ground + top) * 0.5, z),
-            n,
-            Vec2::splat(0.5),
-            base,
-        );
+        let center = out.vertex(Vec3::new(0.0, (ground + top) * 0.5, z), n, Vec2::ZERO, base);
         let ids: Vec<u32> = pts
             .iter()
-            .map(|p| out.vertex(*p, n, Vec2::ZERO, base))
+            .map(|p| out.vertex(*p, n, p.truncate(), base))
             .collect();
         for k in 0..5 {
             let (i, j) = (ids[k], ids[(k + 1) % 5]);
@@ -318,7 +350,11 @@ fn tent(b: &Block, team: Team) -> Builder {
             out.tri(a, c, bb)
         }
     }
-    // Ridge pole.
+    let oak = srgb(104, 71, 41);
+    out.append(
+        &cuboid(Vec3::new(0.043, 0.049, h.z + 0.18), oak, 1.),
+        Mat4::from_translation(Vec3::Y * top),
+    );
     out
 }
 
@@ -409,9 +445,12 @@ impl Scenery {
             meshes.push(mesh);
             instances.push(world.add_instance(instance(mesh, m.terrain, Mat4::IDENTITY, true)));
         }
+        let ridges = world.add_mesh(&crate::atmosphere::foothills(terrain));
+        meshes.push(ridges);
+        instances.push(world.add_instance(instance(ridges, m.rock, Mat4::IDENTITY, false)));
         // The sea, out to the horizon.
         if terrain.has_sea {
-            let mut sea = MeshData::shape(render_engine::mesh::Shape::Plane(Vec2::splat(3000.0)));
+            let mut sea = MeshData::shape(render_engine::mesh::Shape::Plane(Vec2::splat(24000.0)));
             sea.colors.clear();
             let mesh = world.add_mesh(&sea);
             meshes.push(mesh);
@@ -583,6 +622,12 @@ fn grass_field(
         ..GrassSpecies::TALL_DRY
     };
     let meadow = GrassSpecies {
+        dryness: 0.38,
+        tip_color: Vec3::new(0.20, 0.29, 0.073),
+        dry_color: Vec3::new(0.41, 0.30, 0.12),
+        root_occlusion: 0.72,
+        height: [0.18, 0.52],
+        broad_blades: 0.13,
         clumping: 0.38,
         cover_clumping: 0.44,
         ..GrassSpecies::MEADOW

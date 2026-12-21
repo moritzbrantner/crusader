@@ -6,13 +6,14 @@ Mount & Blade's directional melee (choose the side of every blow with the mouse,
 the right side, kick through a shield wall), crossbows and composite bows, on eight generated
 battlefields of the Levant.
 
-![Melee before the walls of Acre](docs/screenshots/melee.jpg)
+![Mounted combat on the approach to Acre](docs/screenshots/acre-battle.jpg)
 
 | | |
 | --- | --- |
+| ![Advancing on foot at Arsuf](docs/screenshots/arsuf.jpg) | ![Melee at Acre](docs/screenshots/melee.jpg) |
 | ![A Templar couches his lance](docs/screenshots/cav.jpg) | ![A Turkoman horse archer draws at the canter](docs/screenshots/ha.jpg) |
 | ![Every class with its arms raised to block: painted kite and round shields](docs/screenshots/lineup.jpg) | ![The main menu over a live battle](docs/screenshots/menu.jpg) |
-| ![Acre burning: terraced houses, domes, the market and the Sultan's banner](docs/screenshots/city.jpg) | ![Camel and horse archers at Jaffa](docs/screenshots/camel.jpg) |
+| ![The walled harbour city of Acre at sunset](docs/screenshots/city.jpg) | ![Camel and horse archers at Jaffa](docs/screenshots/camel.jpg) |
 | ![Jaffa loading briefing](docs/screenshots/loading.jpg) | ![Choosing a camel archer in the deployment lobby](docs/screenshots/lobby.jpg) |
 
 Built on the owner's stack:
@@ -63,7 +64,10 @@ The main menu offers:
 - **Online**: keep a list of servers by address; each is asked what it is playing (field,
   people, ping) every few seconds, and Join takes you in.
 - **Options**: master and effects volume, mouse sensitivity and inversion, field of view,
-  graphics quality (grass and shadow reach) and a frame counter. Also in the pause menu.
+  graphics quality and a frame counter. Also in the pause menu. Low keeps the sky, distant
+  terrain and colour grading. Medium and High add ambient occlusion on supported devices
+  and a soft glow around highlights. High increases grass coverage, shadow distance,
+  occlusion samples and bloom resolution.
 
 ### Preparing for battle
 
@@ -246,14 +250,14 @@ heavy --gpu target/release/crusader --screenshot out.png --view duel --shots 12 
 cargo run --release -- --sound-check                  # play every cue, report decoding problems
 ```
 
-`--view` is `vista`, `loading`, `lobby`, `first`, `shoulder`, `front`, `lineup`, `duel`, `duel-first`, `scripted`, `fire` (a
+`--view` is `map`, `vista`, `loading`, `lobby`, `first`, `shoulder`, `front`, `lineup`, `duel`, `duel-first`, `scripted`, `fire` (a
 burning house in a besieged city), `training` (the tutorial, played by the soldier's own brain),
 `lan` (hosts a game, joins it over the network and deploys) or `menu` (with `--page
-main|battle|campaign|options|lan|online`, `--campaign N` for a campaign at battle N, and
+main|battle|campaign|options|controls|lan|online`, `--campaign N` for a campaign at battle N, and
 `CRUSADER_SERVERS=a,b` for the online list); `--map` is `hattin`, `arsuf`, `acre`, `montgisard`, `kerak`, `jerusalem`, `jaffa` or `beirut`; `--team
 saracens`; `--class templar` (any class); `--hour dawn|noon|dusk|night`; `--size` soldiers per
-army. Captures use the default options, not yours, and step the GPU particles every simulated
-frame. `CRUSADER_FPS=1` prints the frame rate; `CRUSADER_ASSETS` points at another humanoid
+army. Captures start with default options and step GPU particles every simulated frame.
+Use `--quality low|medium|high` for screenshots and benchmarks. Medium is the default. `CRUSADER_FPS=1` prints the frame rate; `CRUSADER_ASSETS` points at another humanoid
 folder.
 
 For performance checks, build first and run GPU commands one at a time under
@@ -263,6 +267,15 @@ median and p95 GPU pass times for the final fixed view with particles running. T
 do not measure windowed FPS. Repeat with `--map hattin --size 96` for a larger open battle.
 For CPU-only comparisons, `cargo test --release --locked -p crusader-sim --test battle
 every_map_builds_and_runs -- --nocapture` prints tick costs and combat totals for all eight maps.
+
+The window and captures share the graphics presets in `display::configure`.
+The camera follows a mounted soldier from farther back to keep the rider and the road visible.
+In third person, allies fade when they pass between the camera and your soldier.
+Distant ridges grow from the terrain boundary in `atmosphere.rs`. New maps use the same
+boundary samples and coastline without extending the collision mesh. The daylight cloud
+layer is a textured cap above the camera. The engine's physical sky lights the scene.
+For a new untextured garment, register its material in `humanoid::material` to generate
+fabric coordinates in the bind pose before mesh simplification.
 
 Outfits, mounts and equipment share the glTF detail path in `humanoid.rs`. Add new models
 through the existing skinned or rigid loader. Large parts get a compact mesh at load time,

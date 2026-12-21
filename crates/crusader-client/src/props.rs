@@ -250,29 +250,58 @@ pub fn build(world: &mut World, m: &Materials, kind: PropKind, biome: Biome) -> 
             }
             push(add(world, wood, m.bark, true));
             let mut fronds = Builder::new();
-            for k in 0..11 {
-                let a = k as f32 / 11.0 * std::f32::consts::TAU;
-                let out = Vec3::new(a.cos(), 0.0, a.sin());
-                let side = Vec3::new(-a.sin(), 0.0, a.cos());
-                // A frond: a drooping strip of quads.
-                let mut prev_c = p;
-                let segs = 6;
-                let len = 3.0;
-                let mut last: Option<(u32, u32)> = None;
-                for s in 0..=segs {
-                    let t = s as f32 / segs as f32;
-                    let c = p + out * (t * len) + Vec3::Y * (0.6 * t - 1.6 * t * t);
-                    let w = 0.45 * (1.0 - t * 0.8) * (t * 4.0).min(1.0);
-                    let n = side.cross(c - prev_c).normalize_or(Vec3::Y);
-                    let n = if n.y < 0.0 { -n } else { n };
-                    let col = pal.leaf * (0.85 + 0.15 * t);
-                    let l = fronds.vertex(c - side * w, n, Vec2::new(0.0, t), col);
-                    let r = fronds.vertex(c + side * w, n, Vec2::new(1.0, t), col);
-                    if let Some((pl, pr)) = last {
-                        fronds.quad(pl, pr, r, l);
+            // New leaves stand upright. Older leaves arch outwards and hang
+            // below the crown, with paired leaflets along each central rib.
+            for k in 0..22 {
+                let age = k as f32 / 21.;
+                let a = k as f32 * 2.399963;
+                let out = Vec3::new(a.cos(), 0., a.sin());
+                let side = Vec3::new(-a.sin(), 0., a.cos());
+                let length = 1.1 + 2.25 * (age * 2.).min(1.) - 0.8 * age;
+                let center = |t: f32| {
+                    p + out * (length * t)
+                        + Vec3::Y * (t * (3.25 - 2.65 * age) - t * t * (0.95 + 1.86 * age))
+                };
+                let dye = pal
+                    .leaf
+                    .lerp(srgb(158, 116, 53), ((age - 0.7) * 2.6).max(0.));
+                for j in 0..14 {
+                    let t = j as f32 / 14.;
+                    let root = center(t);
+                    let end = center(t + 1. / 14.);
+                    let normal = side.cross(end - root).normalize_or(Vec3::Y);
+                    let w = side * (0.058 - 0.04 * t);
+                    let col = (dye * (0.64 + 0.65 * t)).with_w(1.);
+                    let mut vertex = |at| fronds.vertex(at, normal, Vec2::ZERO, col);
+                    let a = vertex(root - w);
+                    let b = vertex(root + w);
+                    let c = vertex(end + w);
+                    let d = vertex(end - w);
+                    fronds.quad(a, b, c, d);
+                    if j == 0 {
+                        continue;
                     }
-                    last = Some((l, r));
-                    prev_c = c;
+                    let span = 0.15 + 0.37 * (t * std::f32::consts::PI).sin();
+                    for sign in [-1., 1.] {
+                        let tip = root
+                            + (side * sign + out * (0.55 + t) - Vec3::Y * (0.45 + age * 0.52))
+                                * span;
+                        let mid = root.lerp(tip, 0.55) + Vec3::Y * 0.09;
+                        let tip_color = (col * 1.35).with_w(1.);
+                        let i = fronds.vertex(root, normal, Vec2::ZERO, col);
+                        let j = fronds.vertex(end, normal, Vec2::ZERO, col);
+                        let m = fronds.vertex(mid, normal, Vec2::ZERO, col);
+                        let n =
+                            fronds.vertex(mid + (end - root) * 0.84, normal, Vec2::ZERO, tip_color);
+                        let v = fronds.vertex(tip, normal, Vec2::ZERO, tip_color);
+                        if sign > 0. {
+                            fronds.quad(i, m, n, j);
+                            fronds.tri(m, v, n);
+                        } else {
+                            fronds.quad(i, j, n, m);
+                            fronds.tri(m, n, v);
+                        }
+                    }
                 }
             }
             push(add(world, fronds, m.banner_like_foliage(), true));

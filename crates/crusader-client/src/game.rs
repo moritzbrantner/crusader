@@ -49,6 +49,7 @@ impl Input {
 }
 
 pub struct Assets {
+    sky: crate::atmosphere::CloudBank,
     pub bindings: crate::bindings::Bindings,
     /// The surfaces' handles, kept with the world's textures.
     #[allow(dead_code)]
@@ -78,10 +79,11 @@ impl Assets {
         let flags = std::array::from_fn(|i| crate::props::Flag::new(world, i as f32 * 2.1));
         let pole = world.add_mesh(&crate::mesh::limb(0.05, 0.04, 6.5, 6, Vec4::ONE).build());
         let pool = world.add_mesh(&blood_pool());
-        let troops = crate::troops::Troops::load(world);
+        let troops = crate::troops::Troops::load(world, lib.weave);
         let vegetation = crate::vegetation::Vegetation::load(world);
         let houses = crate::houses::HouseKit::load(world);
         Self {
+            sky: crate::atmosphere::CloudBank::new(world),
             bindings: crate::bindings::Bindings::load(profile),
             lib,
             mats,
@@ -1354,7 +1356,12 @@ fn camera(s: &mut Session, alpha: f32, now: f32) -> (Vec3, Vec3) {
             }
             CameraMode::Shoulder => {
                 let right = Vec3::new(s.yaw.cos(), 0.0, -s.yaw.sin());
-                let mut cam = eye - look * 2.6 + right * 0.55 + Vec3::Y * 0.25;
+                let (distance, lift) = if me.mount.is_some() {
+                    (4.5, 0.72)
+                } else {
+                    (3.1, 0.38)
+                };
+                let mut cam = eye - look * distance + right * 0.66 + Vec3::Y * lift;
                 let ground = b.terrain.height(cam.x, cam.z) + 0.4;
                 cam.y = cam.y.max(ground);
                 if let Some(hit) = b.physics.ray(eye, cam - eye) {
@@ -1410,6 +1417,35 @@ pub(crate) fn inst(
     }
 }
 
+/// Distance to the sightline between the camera and the player's torso.
+/// Dither friendly obstructions only, leaving opponents fully visible.
+fn ally_visibility(eye: Vec3, focus: Vec3, feet: Vec3, mounted: bool) -> f32 {
+    let line = focus - eye;
+    let horizontal = Vec2::new(line.x, line.z);
+    let offset = feet - eye;
+    let t = (Vec2::new(offset.x, offset.z).dot(horizontal) / horizontal.length_squared().max(0.01))
+        .clamp(0., 1.);
+    let at = eye + t * line;
+    let height = if mounted { 2.6 } else { 1.95 };
+    let nearest = feet + Vec3::Y * (at.y - feet.y).clamp(0., height);
+    let radius = if mounted { 0.87 } else { 0.53 };
+    let clear = ((at.distance(nearest) - radius) / 0.42).clamp(0., 1.);
+    clear.max(((t - 0.78) / 0.22).clamp(0., 1.))
+}
+
+#[test]
+fn camera_clears_the_path_to_the_player() {
+    let eye = Vec3::new(0., 2.2, 3.);
+    let focus = Vec3::Y * 1.45;
+    let between = Vec3::Z * 1.5;
+    assert_eq!(ally_visibility(eye, focus, between, false), 0.);
+    assert_eq!(
+        ally_visibility(eye, focus, between + Vec3::X * 2., true),
+        1.
+    );
+    assert_eq!(ally_visibility(eye, focus, -Vec3::Z, true), 1.);
+}
+
 fn build_frame(
     s: &mut Session,
     assets: &mut Assets,
@@ -1452,7 +1488,29 @@ fn build_frame(
         + b.player()
             .mount
             .map_or(0.0, |m| (m.speed - 5.0).max(0.0) * 0.012);
-    for sol in &b.soldiers {
+    let player = b.player();
+    let focus = player.prev_pos.lerp(player.pos, alpha) + Vec3::Y * (1.4 + player.rise());
+    let fade_ally = |parts: &mut [Instance], i: usize, sol: &Soldier| {
+        if i == b.player
+            || sol.team != player.team
+            || !player.alive
+            || s.fixed_camera.is_some()
+            || s.mode == CameraMode::FirstPerson
+            || sol.pos.distance_squared(eye) > 49.
+        {
+            return;
+        }
+        let fade = ally_visibility(
+            eye,
+            focus,
+            sol.prev_pos.lerp(sol.pos, alpha),
+            sol.mount.is_some(),
+        );
+        for part in parts {
+            part.appearance.fade *= fade;
+        }
+    };
+    for (i, sol) in b.soldiers.iter().enumerate() {
         if sol.alive
             && sol.class == Class::CamelArcher
             && let Some(m) = sol.mount
@@ -1461,6 +1519,7 @@ fn build_frame(
             if pos.distance_squared(eye) < 220. * 220. {
                 let root = Mat4::from_translation(pos)
                     * Mat4::from_rotation_y(m.heading + std::f32::consts::PI);
+                let first_part = instances.len();
                 assets.camel.draw(
                     &mut instances,
                     assets.mats.cloth,
@@ -1469,6 +1528,7 @@ fn build_frame(
                     m.speed,
                     pos.distance_squared(eye) < 1600.,
                 );
+                fade_ally(&mut instances[first_part..], i, sol);
             }
         }
     }
@@ -1521,6 +1581,7 @@ fn build_frame(
                 mount: sol.mount,
                 shield: sol.shield_hp > 0.0,
             };
+            let first_part = instances.len();
             troops.draw(
                 world,
                 &mut instances,
@@ -1531,6 +1592,7 @@ fn build_frame(
                 first_person,
                 dist < 100.0,
             );
+            fade_ally(&mut instances[first_part..], i, sol);
         }
         for c in &b.corpses {
             let dist = (c.pos - eye).length();
@@ -1617,6 +1679,7 @@ fn build_frame(
         } else {
             Detail::Full
         };
+        let first_part = instances.len();
         figures::emit(
             &mut instances,
             &assets.figures,
@@ -1629,6 +1692,7 @@ fn build_frame(
             detail,
             dist < 90.0,
         );
+        fade_ally(&mut instances[first_part..], i, sol);
     }
     // Blood spreading beneath the fallen.
     for c in b.corpses.iter().filter(|c| !c.horse) {
@@ -1763,6 +1827,9 @@ fn build_frame(
     let lighting = s.lighting;
     let night = lighting.sun_elevation < 0.0;
     let sun_dir = maps::sun_direction(&lighting);
+    if !night {
+        instances.push(assets.sky.instance(eye, lighting.sun_elevation, now));
+    }
     let mut point_lights = Vec::new();
     if night {
         // By night the banners are lit by braziers.
@@ -1841,8 +1908,10 @@ fn build_frame(
         clear_color: fog_color.truncate(),
         sun: (!night).then_some(Sun {
             direction: -sun_dir,
-            color: Vec3::new(1.0, 0.72, 0.48)
-                .lerp(Vec3::ONE, (lighting.sun_elevation / 35.0).clamp(0.0, 1.0)),
+            color: Vec3::new(1.0, 0.69, 0.39).lerp(
+                Vec3::new(1., 0.96, 0.90),
+                (lighting.sun_elevation / 35.0).clamp(0.0, 1.0),
+            ),
             illuminance: RAW_SUNLIGHT,
             shadows: Some(SunShadows {
                 max_distance: s.options.quality.shadow_distance(),
@@ -1855,7 +1924,11 @@ fn build_frame(
             color: Vec3::new(0.75, 0.8, 1.0),
             illuminance: 0.35,
         }),
-        sky: Some(Sky::default()),
+        sky: Some(Sky {
+            ground_albedo: Vec3::new(0.23, 0.19, 0.14),
+            environment_intensity: Some(if night { 1. } else { 1.09 }),
+            ..Default::default()
+        }),
         point_lights,
         spot_lights: Vec::new(),
         shadow_maps: ShadowMapSizes::default(),
@@ -1872,7 +1945,7 @@ fn build_frame(
                 Vec4::new(1.0, 0.85, 0.6, 0.6)
             },
             directional_light_exponent: 12.0,
-            falloff: FogFalloff::from_visibility(haze * 3.5),
+            falloff: FogFalloff::from_visibility(haze * 1.65),
         }),
         overlay: Vec::new(),
         time: now,
@@ -2003,9 +2076,9 @@ fn blood_pool() -> render_engine::mesh::MeshData {
 /// sea air, at sunrise and sunset it warms and dims, and by night it is a dark moonlit blue.
 pub fn fog_color_for(biome: crusader_sim::maps::Biome, sun_elevation: f32) -> Vec4 {
     let day = match biome {
-        crusader_sim::maps::Biome::Green => Vec3::new(0.55, 0.6, 0.65),
-        crusader_sim::maps::Biome::Coastal => Vec3::new(0.62, 0.66, 0.7),
-        _ => Vec3::new(0.75, 0.66, 0.52),
+        crusader_sim::maps::Biome::Green => Vec3::new(0.37, 0.48, 0.61),
+        crusader_sim::maps::Biome::Coastal => Vec3::new(0.42, 0.54, 0.67),
+        _ => Vec3::new(0.55, 0.53, 0.52),
     };
     let golden = Vec3::new(0.62, 0.44, 0.3);
     let night = Vec3::new(0.012, 0.017, 0.032);

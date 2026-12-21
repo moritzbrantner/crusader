@@ -7,6 +7,7 @@
 
 #![allow(clippy::too_many_arguments, clippy::needless_range_loop)]
 
+mod atmosphere;
 mod bindings;
 mod camel;
 mod campaign;
@@ -28,6 +29,7 @@ mod props;
 mod scenery;
 mod settings;
 mod sound;
+mod textile;
 mod textures;
 mod training;
 mod troops;
@@ -63,6 +65,7 @@ struct Args {
     shots: usize,
     demo: bool,
     bench: usize,
+    quality: settings::Quality,
     pose: String,
     class: Option<crusader_sim::soldier::Class>,
     hour: usize,
@@ -86,6 +89,7 @@ fn parse() -> Args {
         shots: 1,
         demo: false,
         bench: 0,
+        quality: settings::Quality::Medium,
         pose: "idle".into(),
         class: None,
         hour: 0,
@@ -113,6 +117,13 @@ fn parse() -> Args {
             "--width" => a.width = next.parse().unwrap_or(1600),
             "--height" => a.height = next.parse().unwrap_or(900),
             "--shots" => a.shots = next.parse().unwrap_or(1),
+            "--quality" => {
+                a.quality = match next.as_str() {
+                    "low" => settings::Quality::Low,
+                    "high" => settings::Quality::High,
+                    _ => settings::Quality::Medium,
+                }
+            }
             "--bench" => a.bench = next.parse().unwrap_or(0),
             "--pose" => a.pose = next,
             "--campaign" => a.campaign = next.parse().ok(),
@@ -209,10 +220,11 @@ fn headless(args: &Args, path: &str) {
     let mut viewport =
         render_engine::renderer::Viewport::new(gpu.renderer(), args.width, args.height);
     viewport.set_wind(Some(render_engine::wind::Wind::default()));
-    viewport.set_grass(Some(render_engine::grass::GrassView::MEDIUM));
+    display::configure(&mut viewport, gpu.renderer(), args.quality);
     let t0 = std::time::Instant::now();
     // Captures use the default options, not the player's.
     let mut game = Game::with_settings(&mut world, settings::Settings::open(None));
+    game.options.quality = args.quality;
     eprintln!("assets loaded in {:.2}s", t0.elapsed().as_secs_f32());
     let size = Vec2::new(args.width as f32, args.height as f32);
     if let Some(next) = args.campaign {
@@ -699,6 +711,7 @@ impl ApplicationHandler for App {
                     let (w, h) = st.display.size();
                     let size = Vec2::new(w as f32, h as f32);
                     let frame = st.game.frame(&mut st.world, &self.input, dt, size);
+                    st.display.set_quality(st.game.options.quality);
                     st.display.render(
                         &mut st.world,
                         &frame.scene,
@@ -707,7 +720,7 @@ impl ApplicationHandler for App {
                         frame.clouds,
                     );
                     let options = st.game.options;
-                    st.display.set_quality(options.quality);
+
                     st.sound
                         .set_volume(options.master_volume, options.effects_volume);
                     let cues = st.game.take_cues();

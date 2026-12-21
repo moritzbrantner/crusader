@@ -62,7 +62,7 @@ impl Display {
         renderer.set_async_pipelines(true);
         let mut viewport = Viewport::new(&renderer, config.width, config.height);
         viewport.set_wind(Some(render_engine::wind::Wind::default()));
-        viewport.set_grass(Some(render_engine::grass::GrassView::MEDIUM));
+
         Self {
             window,
             surface,
@@ -75,11 +75,11 @@ impl Display {
         }
     }
 
-    /// Draws grass as densely and as far as `quality` asks.
+    /// Update persistent GPU resources only when the graphics preset changes.
     pub fn set_quality(&mut self, quality: crate::settings::Quality) {
         if self.quality != Some(quality) {
             self.quality = Some(quality);
-            self.viewport.set_grass(Some(quality.grass()));
+            configure(&mut self.viewport, &self.renderer, quality);
         }
     }
 
@@ -132,4 +132,44 @@ impl Display {
         self.window.pre_present_notify();
         self.queue.present(frame);
     }
+}
+
+/// Keep captures and the live renderer on the same lighting path.
+pub fn configure(view: &mut Viewport, renderer: &Renderer, quality: crate::settings::Quality) {
+    use crate::settings::Quality;
+    use render_engine::renderer::{AmbientOcclusion, AmbientOcclusionQuality, Bloom};
+    view.set_grass(Some(quality.grass()));
+    view.set_deband_dither(true);
+    let mut grade = render_engine::grading::ColorGrading::default();
+    grade.shadows.saturation = 0.84;
+    grade.shadows.gamma = 1.025;
+    grade.midtones.contrast = 1.09;
+    grade.highlights.saturation = 0.88;
+    grade.global.post_saturation = 1.06;
+    view.set_color_grading(grade);
+    let ao = match quality {
+        Quality::Low => None,
+        Quality::Medium => Some(AmbientOcclusionQuality::Medium),
+        Quality::High => Some(AmbientOcclusionQuality::High),
+    };
+    if let Err(reason) = view.set_ambient_occlusion(
+        renderer,
+        ao.map(|quality| AmbientOcclusion {
+            quality,
+            radius: 1.05,
+            thickness: 0.36,
+            ..Default::default()
+        }),
+    ) {
+        eprintln!("Ambient occlusion unavailable: {reason:?}");
+    }
+    view.set_bloom(
+        renderer,
+        ao.map(|_| Bloom {
+            intensity: 0.065,
+            threshold: 0.88,
+            max_mip_dimension: if quality == Quality::High { 512 } else { 256 },
+            ..Bloom::EMISSIVE
+        }),
+    );
 }

@@ -280,9 +280,9 @@ fn headgear(world: &mut World) -> Headgear {
 impl Troops {
     /// Loads the figure; `None` (with the reason printed) when its files are missing, and the
     /// game falls back to its procedural soldiers.
-    pub fn load(world: &mut World) -> Option<Self> {
+    pub fn load(world: &mut World, weave: render_engine::world::TextureId) -> Option<Self> {
         let dir = assets_dir();
-        match Self::try_load(world, &dir) {
+        match Self::try_load(world, &dir, weave) {
             Ok(t) => Some(t),
             Err(e) => {
                 eprintln!(
@@ -293,13 +293,17 @@ impl Troops {
         }
     }
 
-    fn try_load(world: &mut World, dir: &Path) -> Result<Self, String> {
+    fn try_load(
+        world: &mut World,
+        dir: &Path,
+        weave: render_engine::world::TextureId,
+    ) -> Result<Self, String> {
         let fig = dir.join("figure");
         let eq = dir.join("equipment");
         let rig_doc = humanoid::Doc::open(&fig.join("humanoid.ranger.male.outfit.knight.gltf"))?;
         let rig = Rig::from_doc(&rig_doc)?;
         drop(rig_doc);
-        let mut textures = Textures::new();
+        let mut textures = Textures::new(weave);
         let mut outfits = HashMap::new();
         for (o, file) in [
             (
