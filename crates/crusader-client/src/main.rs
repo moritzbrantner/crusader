@@ -7,6 +7,7 @@
 
 #![allow(clippy::too_many_arguments, clippy::needless_range_loop)]
 
+mod bindings;
 mod camel;
 mod campaign;
 mod content;
@@ -33,7 +34,6 @@ mod troops;
 mod ui;
 mod vegetation;
 
-use std::collections::HashSet;
 use std::sync::Arc;
 
 use glam::Vec2;
@@ -68,6 +68,7 @@ struct Args {
     hour: usize,
     /// The menu page a `--view menu` capture shows.
     page: menu::Page,
+    controls: bool,
     /// A campaign in progress for captures: the next battle's index.
     campaign: Option<usize>,
 }
@@ -89,6 +90,7 @@ fn parse() -> Args {
         class: None,
         hour: 0,
         page: menu::Page::Main,
+        controls: false,
         campaign: None,
     };
     let args: Vec<String> = std::env::args().collect();
@@ -115,10 +117,11 @@ fn parse() -> Args {
             "--pose" => a.pose = next,
             "--campaign" => a.campaign = next.parse().ok(),
             "--page" => {
+                a.controls = next == "controls";
                 a.page = match next.as_str() {
                     "battle" => menu::Page::Battle,
                     "campaign" => menu::Page::Campaign,
-                    "options" => menu::Page::Options,
+                    "options" | "controls" => menu::Page::Options,
                     "lan" => menu::Page::Lan,
                     "online" => menu::Page::Online,
                     _ => menu::Page::Main,
@@ -325,6 +328,7 @@ fn headless(args: &Args, path: &str) {
     }
     if args.view == "menu" {
         game.menu.page = args.page;
+        game.assets.bindings.editing = args.controls;
         if let Ok(servers) = std::env::var("CRUSADER_SERVERS") {
             let list: Vec<String> = servers.split(',').map(str::to_string).collect();
             game.settings.set_servers(&list);
@@ -455,7 +459,7 @@ fn headless(args: &Args, path: &str) {
             return;
         }
     }
-    let input = Input::default();
+    let mut input = Input::default();
     let dt = 1.0 / 30.0;
     let frames = (args.seconds / dt) as usize;
     let shot_every = (frames / args.shots.max(1)).max(1);
@@ -473,6 +477,16 @@ fn headless(args: &Args, path: &str) {
     }
     let t2 = std::time::Instant::now();
     for f in 1..=frames {
+        if args.view == "map"
+            && f == frames
+            && let Screen::Battle(s) = &mut game.screen
+        {
+            s.autopilot = false;
+            s.battle.autopilot = false;
+            input
+                .edges
+                .push((bindings::key(winit::keyboard::KeyCode::KeyM), true));
+        }
         let frame = game.frame(&mut world, &input, dt, size);
         step_fx(&gpu, &mut world, dt);
         let _ = game.take_cues();
@@ -620,45 +634,49 @@ impl ApplicationHandler for App {
                             if event.repeat && code == winit::keyboard::KeyCode::Backspace {
                                 self.input.pressed.push(code);
                             }
-                            self.input.down.insert(code);
+                            if !event.repeat {
+                                self.input.edges.push((bindings::key(code), true));
+                            }
                         }
                         ElementState::Released => {
-                            self.input.down.remove(&code);
+                            self.input.edges.push((bindings::key(code), false));
                         }
                     }
                 }
             }
             WindowEvent::MouseInput { state, button, .. } => {
                 let down = state == ElementState::Pressed;
-                match button {
-                    MouseButton::Left => {
-                        self.input.lmb = down;
-                        if down {
-                            self.input.lmb_pressed = true;
-                        }
-                    }
-                    MouseButton::Right => {
-                        self.input.rmb = down;
-                        if down {
-                            self.input.rmb_pressed = true;
-                        }
-                    }
-                    _ => {}
-                }
+                let id = match button {
+                    MouseButton::Left => 0,
+                    MouseButton::Middle => 1,
+                    MouseButton::Right => 2,
+                    MouseButton::Back => 3,
+                    MouseButton::Forward => 4,
+                    _ => return,
+                };
+                self.input.lmb_pressed |= down && id == 0;
+                self.input.edges.push((bindings::mouse(id), down));
             }
             WindowEvent::CursorMoved { position, .. } => {
                 self.input.mouse_pos = Vec2::new(position.x as f32, position.y as f32);
             }
             WindowEvent::MouseWheel { delta, .. } => {
-                self.input.scroll += match delta {
+                let amount = match delta {
                     MouseScrollDelta::LineDelta(_, y) => y,
                     MouseScrollDelta::PixelDelta(p) => p.y as f32 / 40.0,
                 };
+                if amount != 0. {
+                    let stroke = bindings::wheel(amount > 0.);
+                    self.input
+                        .edges
+                        .extend([(stroke.clone(), true), (stroke, false)]);
+                }
             }
             WindowEvent::Focused(false) => {
-                self.input.down.clear();
-                self.input.lmb = false;
-                self.input.rmb = false;
+                self.input = Input {
+                    focus_lost: true,
+                    ..Default::default()
+                };
                 self.set_capture(false);
             }
             WindowEvent::RedrawRequested => {
@@ -701,7 +719,6 @@ impl ApplicationHandler for App {
                 }
                 self.set_capture(want_capture);
                 self.input.end_frame();
-                let _: &HashSet<_> = &self.input.down;
             }
             _ => {}
         }
@@ -887,10 +904,10 @@ fn scripted(
     let mut hits = 0;
     let mut swings = 0;
     let mut phase = 0usize;
+    let mut previous = [false; 3];
     for f in 0..frames {
         input.end_frame();
-        input.down.clear();
-        input.lmb = false;
+        let mut held = [false; 3];
         let Screen::Battle(s) = &mut game.screen else {
             break;
         };
@@ -898,7 +915,6 @@ fn scripted(
         let me = b.player();
         if !me.alive {
             input.pressed.push(KeyCode::Space);
-            input.down.insert(KeyCode::Space);
         } else {
             // The nearest enemy.
             let target = b
@@ -933,10 +949,10 @@ fn scripted(
                 // Mouse motion turns the view: yaw -= dx * sensitivity.
                 input.mouse_delta.x = (-d / game.options.sensitivity).clamp(-60.0, 60.0);
                 if !close || dist > 7.0 {
-                    input.down.insert(KeyCode::ShiftLeft);
+                    held[0] = true;
                 }
                 if !close || dist > 1.6 {
-                    input.down.insert(KeyCode::KeyW);
+                    held[1] = true;
                 }
                 if close && dist < 3.0 {
                     // A blow every 0.9 s: flick right, hold, release.
@@ -945,13 +961,25 @@ fn scripted(
                         input.mouse_delta.x += 30.0;
                     }
                     if phase == 2 {
-                        input.lmb_pressed = true;
                         swings += 1;
                     }
-                    input.lmb = (2..14).contains(&phase);
+                    held[2] = (2..14).contains(&phase);
                 }
             }
         }
+        for (i, key) in [
+            bindings::key(KeyCode::ShiftLeft),
+            bindings::key(KeyCode::KeyW),
+            bindings::mouse(0),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            if previous[i] != held[i] {
+                input.edges.push((key, held[i]));
+            }
+        }
+        previous = held;
         let frame = game.frame(world, &input, dt, size);
         if let Screen::Battle(s) = &game.screen {
             hits = s.battle.player().kills;

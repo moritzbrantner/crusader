@@ -114,6 +114,10 @@ impl Remote {
         }
         c.kick = false;
         c.switch_weapon = false;
+        let previous = self.input.controls;
+        if c.jump != previous.jump || c.attack != previous.attack || c.block != previous.block {
+            self.send_t = NET_INTERVAL;
+        }
         self.input.controls = c;
         // Deployed: stop asking.
         if battle.player().alive && battle.player().is_player {

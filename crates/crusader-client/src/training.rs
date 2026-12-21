@@ -70,40 +70,40 @@ impl Lesson {
     fn text(self, team: Team) -> &'static str {
         match (self, team) {
             (Lesson::Move, _) => {
-                "Walk with W A S D and look with the mouse. Hold Shift to run, press Space to jump. Run a dozen paces and jump once."
+                "Walk with {forward} {left} {back} {right} and look with the mouse. Hold {sprint} to run, press {jump} to jump. Run a dozen paces and jump once."
             }
             (Lesson::Approach, _) => {
                 "Step up to the straw man the gold marker shows, within a pace of him."
             }
             (Lesson::Strikes, _) => {
-                "Move the mouse toward a side, then hold the left button to wind the blow and release to strike. Left, right, from above (mouse up) and a thrust (mouse down). Stand close."
+                "Move the mouse toward a side, then hold {attack} to wind the blow and release to strike. Left, right, from above (mouse up) and a thrust (mouse down). Stand close."
             }
             (Lesson::Kick, _) => {
-                "A kick breaks a turtling enemy's guard and staggers him. Press F (or E) close to the straw man."
+                "A kick breaks a turtling enemy's guard and staggers him. Press {kick} close to the straw man."
             }
             (Lesson::Block, _) => {
-                "Your sparring partner attacks. Hold the right button to block. Without a shield, move the mouse toward the side the red marker shows. Block four blows."
+                "Your sparring partner attacks. Hold {guard} to block. Without a shield, move the mouse toward the side the red marker shows. Block four blows."
             }
             (Lesson::Spar, _) => {
                 "Match the red marker and raise your guard just before impact to parry. Strike back while he recovers. Defeat your partner."
             }
             (Lesson::Bow, Team::Crusaders) => {
-                "A crossbow is in your hands (X changes to your sidearm and back). Hold the left button to level it, aim a little above the straw man, release to shoot; it reloads by itself. Hit him twice."
+                "A crossbow is in your hands ({switch} changes to your sidearm and back). Hold {attack} to level it, aim a little above the straw man, release to shoot; it reloads by itself. Hit him twice."
             }
             (Lesson::Bow, Team::Saracens) => {
-                "A bow is in your hands (X changes to your sidearm and back). Hold the left button to draw, aim a little above the straw man, release to loose; an arm tires if you hold too long. Hit him twice."
+                "A bow is in your hands ({switch} changes to your sidearm and back). Hold {attack} to draw, aim a little above the straw man, release to loose; an arm tires if you hold too long. Hit him twice."
             }
             (Lesson::Ride, _) => {
-                "You are mounted. W and S set the pace, A and D rein the horse round, Shift gallops; the mouse looks freely. Ride at a full gallop for a few heartbeats."
+                "You are mounted. {forward} and {back} set the pace, {left} and {right} rein the horse round, {sprint} gallops; the mouse looks freely. Ride at a full gallop for a few heartbeats."
             }
             (Lesson::Mounted, Team::Crusaders) => {
-                "Gallop at the straw man and hold the left button: at speed your lance couches and strikes with all the horse's weight. Strike him."
+                "Gallop at the straw man and hold {attack}: at speed your lance couches and strikes with all the horse's weight. Strike him."
             }
             (Lesson::Mounted, Team::Saracens) => {
-                "Ride past the straw man and shoot from the saddle: hold the left button to draw, release to loose. Hit him."
+                "Ride past the straw man and shoot from the saddle: hold {attack} to draw, release to loose. Hit him."
             }
             (Lesson::Command, _) => {
-                "These men take your orders. Press F1: 'Follow me!' Then send them in with F3: 'Charge!' (F2 holds them where you stand.)"
+                "These men take your orders. Press {follow}: 'Follow me!' Then send them in with {charge}: 'Charge!' ({hold} holds them where you stand.)"
             }
             (Lesson::Done, _) => {
                 "You are ready for the field. Take what you learned into a skirmish, the campaign, or a battle with others."
@@ -369,7 +369,14 @@ impl Drill {
     }
 
     /// The panel at the top of the screen; true when the player asks to leave.
-    pub fn draw(&self, ui: &mut Ui, world: &mut World, fonts: &mut Fonts, size: Vec2) -> bool {
+    pub fn draw(
+        &self,
+        ui: &mut Ui,
+        world: &mut World,
+        fonts: &mut Fonts,
+        size: Vec2,
+        keys: &crate::bindings::Bindings,
+    ) -> bool {
         let k = ui.scale;
         let w = 740.0 * k;
         let h = if self.done() { 190.0 } else { 168.0 } * k;
@@ -379,7 +386,14 @@ impl Drill {
         let step = Lesson::ORDER
             .iter()
             .position(|l| *l == self.lesson)
-            .map(|i| format!("Lesson {} of {} · N skips it", i + 1, Lesson::ORDER.len()))
+            .map(|i| {
+                format!(
+                    "Lesson {} of {} · {} skips it",
+                    i + 1,
+                    Lesson::ORDER.len(),
+                    keys.name("skip")
+                )
+            })
             .unwrap_or_else(|| "The training ground".into());
         ui.text(
             world,
@@ -409,7 +423,7 @@ impl Drill {
             15.0 * k,
             Font::Regular,
             rgba(232, 218, 190, 1.0),
-            self.lesson.text(self.team),
+            &keys.hints(self.lesson.text(self.team)),
         );
         if self.lesson == Lesson::Strikes {
             // Each side: lit once it has landed.

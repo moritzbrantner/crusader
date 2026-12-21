@@ -26,6 +26,7 @@ Built on the owner's stack:
 | Procedural | [rust-kernels](https://github.com/moritzbrantner/rust-kernels) | `noise-kernels` simplex fields and `hash-kernels` keys shaping each battlefield |
 | Audio | [game-audio](https://github.com/moritzbrantner/game-audio) | the spatial sound director on kira, its volume buses for the options |
 | Settings | [settings](https://github.com/moritzbrantner/settings) | `settings-core`: the options, your name, your servers and the campaign declared, validated, versioned and saved atomically |
+| Controls | [input-bindings](https://github.com/moritzbrantner/input-bindings) | `input-bindings-core` resolves keyboard and mouse actions, checks conflicts and stores changes from defaults in a profile |
 | Networking | [game-server](https://github.com/moritzbrantner/game-server) | server-authoritative matches over WebTransport (HTTP/3, QUIC datagrams): admission, command sequencing, snapshot fragmentation, reconnects within a grace window, graceful drain |
 
 **0.4.0-beta.2** includes solo training, a campaign, skirmishes and networked battles.
@@ -132,19 +133,42 @@ crashes it writes `crash.log` there.
 
 ### Controls
 
+Open **Options → Edit controls** in the main menu or while paused. Select a binding,
+then press a physical key or mouse button. If another action uses that input, choose
+**Swap** to exchange them or **Cancel** to keep both. Esc cancels recording.
+Changes save immediately to `options.json`. **Restore defaults** resets battle controls.
+Menu navigation, deployment shortcuts, Esc to pause and wheel weapon switching stay fixed.
+
+**Aim sensitivity** adjusts look speed while drawing a ranged weapon. Set **HUD scale**
+from 85% to 120% or turn off **Combat hints** without hiding health or ammunition.
+
+![Battle HUD at Jaffa](docs/screenshots/hud.jpg)
+
+Hold **M** to see a north-up map with banner ownership, distance and incoming stones.
+Gold marks your position and facing. Blue dots are allies. Only nearby enemies appear.
+The battle continues while the map is open.
+
+| Tactical map | Battle controls |
+| --- | --- |
+| ![Map of Jaffa](docs/screenshots/tactical-map.jpg) | ![Keyboard and mouse bindings](docs/screenshots/controls.jpg) |
+
+Default controls
+
 | | |
 | --- | --- |
 | Mouse | look |
 | W A S D | move; Shift runs; Space jumps |
 | Left button | **strike**: move the mouse toward a side (left, right, up for overhead, down for a thrust), then hold to wind the blow and release to strike. A fully wound blow lands harder; running into it adds weight |
-| Right button | **block**: a shield stops any blow from the front until it splinters (axes, maces and great swords hew shields apart; the thin bar over your health); without one, block toward the side the blow comes from (the red marker by the crosshair) |
+| Right button | **block**: a shield stops any blow from the front until it splinters (axes, maces and great swords hew shields apart; the blue shield gauge); without one, block toward the side the blow comes from (the red marker by the crosshair) |
 | G | fire a nearby siege engine at the indicated banner |
 | F (or E) | kick: breaks a blocking enemy's guard |
 | F1 / F2 / F3 | order the men of your side within earshot: follow me, hold this ground, charge |
 | X / 1 / 2 / wheel | change between missile weapon and sidearm |
 | Hold left button (bow/crossbow) | draw and aim; release to loose. Bows tire if held too long; crossbows reload on their own |
 | V | first person / over the shoulder |
-| Tab | the roll of the fallen |
+| M | hold for the tactical map |
+| Tab | hold for the scoreboard |
+| N | skip the current training lesson |
 | Esc | pause |
 
 ### Classes
@@ -255,3 +279,14 @@ cost with `--bench`, or turn on the frame counter in the options while playing.
 Ground, masonry and rock surfaces: Poly Haven (CC0). Combat sounds: Kenney's Impact Sounds,
 OpenGameArt's RPG Sound Pack and Battle Sound Effects, StumpyStrust's horn (all CC0). Fonts:
 Noto Serif (OFL). Figures, outfits, clips and arms: asset-tooling's humanoid releases.
+
+### Extending battle controls
+
+Add an action with a stable ID and default inputs to its group in
+`crates/crusader-client/src/bindings.rs`. Read it with `pressed` for a single command or
+`held` for continuous input. The editor uses the same registry. In HUD and training
+text, pass placeholders such as `{guard}` to `Bindings::hints` to show the current primary
+binding. Keep slot order stable so saved profiles still refer to the same controls.
+
+Use `--view first`, `--view map` or `--view menu --page controls` with `--screenshot`
+to inspect the three views.

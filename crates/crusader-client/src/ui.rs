@@ -126,6 +126,7 @@ pub enum Align {
 }
 
 pub struct Ui {
+    pub open_controls: bool,
     pub quads: Vec<OverlayQuad>,
     pub size: Vec2,
     pub mouse: Vec2,
@@ -137,6 +138,7 @@ impl Ui {
     pub fn new(size: Vec2, mouse: Vec2, clicked: bool) -> Self {
         let scale = (size.y / 1080.0).min(size.x / 1600.0).clamp(0.4, 2.0);
         Self {
+            open_controls: false,
             quads: Vec::new(),
             size,
             mouse,

@@ -764,7 +764,7 @@ pub fn roster(ui: &mut Ui, world: &mut World, fonts: &mut Fonts, s: &crate::game
                 fonts,
                 at(y),
                 320. * k,
-                &format!("+ {} more   ·   Tab for roster", n - 3),
+                &format!("+ {} more   ·   Open scoreboard for roster", n - 3),
             );
             y += 23.;
         }

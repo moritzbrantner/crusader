@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Added a scalable combat HUD with reinforcement and capture progress, equipment gauges,
+  a compass and a tactical map. Hold M to inspect objectives.
+- Added keyboard and mouse rebinding, conflict swaps and separate aiming sensitivity.
+  The HUD and training lessons follow the saved controls.
+- Preserved quick taps between simulation ticks and cleared held controls on deployment,
+  pause and focus loss.
+
 ## 0.4.0-beta.2 — Siege battles
 
 - Extended the campaign and multiplayer rotation with Jaffa and Beirut.

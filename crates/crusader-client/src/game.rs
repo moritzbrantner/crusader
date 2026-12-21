@@ -3,8 +3,6 @@
 //! effects and sounds from the battle's events, and the screens (main menu, deployment,
 //! battle, results).
 
-use std::collections::HashSet;
-
 use glam::{Mat4, Vec2, Vec3, Vec4};
 use render_engine::scene::*;
 use render_engine::world::{Appearance, Instance, MeshId, ShadowCasting, World};
@@ -25,23 +23,17 @@ use crate::ui::{Fonts, Ui};
 
 #[derive(Default)]
 pub struct Input {
-    pub down: HashSet<KeyCode>,
+    pub edges: Vec<(input_bindings_core::InputStroke, bool)>,
+    pub focus_lost: bool,
     pub pressed: Vec<KeyCode>,
     pub mouse_delta: Vec2,
     pub mouse_pos: Vec2,
-    pub lmb: bool,
-    pub rmb: bool,
     pub lmb_pressed: bool,
-    pub rmb_pressed: bool,
-    pub scroll: f32,
     /// Characters typed this frame, for text fields.
     pub typed: String,
 }
 
 impl Input {
-    pub fn key(&self, k: KeyCode) -> bool {
-        self.down.contains(&k)
-    }
     pub fn hit(&self, k: KeyCode) -> bool {
         self.pressed.contains(&k)
     }
@@ -50,13 +42,14 @@ impl Input {
         self.pressed.clear();
         self.mouse_delta = Vec2::ZERO;
         self.lmb_pressed = false;
-        self.rmb_pressed = false;
-        self.scroll = 0.0;
+        self.edges.clear();
+        self.focus_lost = false;
         self.typed.clear();
     }
 }
 
 pub struct Assets {
+    pub bindings: crate::bindings::Bindings,
     /// The surfaces' handles, kept with the world's textures.
     #[allow(dead_code)]
     pub lib: Library,
@@ -76,7 +69,7 @@ pub struct Assets {
 }
 
 impl Assets {
-    pub fn new(world: &mut World) -> Self {
+    pub fn new(world: &mut World, profile: &str) -> Self {
         let lib = Library::load(world);
         let mats = Materials::new(world, &lib);
         let figures = figures::Meshes::new(world);
@@ -89,6 +82,7 @@ impl Assets {
         let vegetation = crate::vegetation::Vegetation::load(world);
         let houses = crate::houses::HouseKit::load(world);
         Self {
+            bindings: crate::bindings::Bindings::load(profile),
             lib,
             mats,
             figures,
@@ -131,17 +125,26 @@ pub struct Message {
 /// Local frames can be shorter than a simulation tick.
 #[derive(Default)]
 struct Presses {
+    jump: bool,
+    attack: bool,
+    block: bool,
     kick: bool,
     switch: bool,
 }
 
 impl Presses {
     fn record(&mut self, input: Controls) {
+        self.jump |= input.jump;
+        self.attack |= input.attack;
+        self.block |= input.block;
         self.kick |= input.kick;
         self.switch |= input.switch_weapon;
     }
 
     fn consume(&mut self, mut held: Controls) -> Controls {
+        held.jump = std::mem::take(&mut self.jump);
+        held.attack |= std::mem::take(&mut self.attack);
+        held.block |= std::mem::take(&mut self.block);
         held.kick = std::mem::take(&mut self.kick);
         held.switch_weapon = std::mem::take(&mut self.switch);
         held
@@ -327,7 +330,7 @@ impl Game {
         let [map, team, size, difficulty, hour] = settings.menu();
         let options = settings.options();
         Self {
-            assets: Assets::new(world),
+            assets: Assets::new(world, settings.bindings()),
             screen: Screen::Menu,
             briefing_picture: None,
             menu: MenuState {
@@ -529,6 +532,13 @@ impl Game {
                 }
             }
         }
+        let raw = input;
+        let muted = Input::default();
+        let input = if self.assets.bindings.editing {
+            &muted
+        } else {
+            raw
+        };
         let mut ui = Ui::new(size, input.mouse_pos, input.lmb_pressed);
         let frame = match &mut self.screen {
             Screen::Loading(_) => unreachable!(),
@@ -852,6 +862,19 @@ impl Game {
                 ));
             }
         }
+        if self.assets.bindings.editing {
+            let mut editor = Ui::new(size, raw.mouse_pos, raw.lmb_pressed);
+            if let Some(profile) =
+                self.assets
+                    .bindings
+                    .editor(&mut editor, world, &mut self.assets.fonts, raw)
+            {
+                self.settings.set_bindings(profile);
+            }
+            ui = editor;
+        } else if ui.open_controls {
+            self.assets.bindings.editing = true;
+        }
         frame.scene.overlay = ui.quads;
         frame
     }
@@ -899,10 +922,19 @@ fn battle_frame(
     ui: &mut Ui,
     now: f32,
 ) -> bool {
-    let sensitivity = s.options.sensitivity;
+    let sensitivity = s.options.sensitivity
+        * if matches!(s.battle.player().action, Action::Aim { .. }) {
+            s.options.aim_scale as f32 / 100.
+        } else {
+            1.
+        };
     let invert = if s.options.invert_y { -1.0 } else { 1.0 };
     let _ = ui;
     s.frame_dt = dt.min(0.1);
+    if input.focus_lost {
+        s.paused = true;
+        s.swing_hint = Vec2::ZERO;
+    }
     if input.hit(KeyCode::Escape) {
         if s.options_open {
             s.options_open = false;
@@ -910,20 +942,30 @@ fn battle_frame(
             s.paused = !s.paused;
         }
     }
-    s.show_scores = input.key(KeyCode::Tab);
-    if input.hit(KeyCode::KeyN)
+    use crate::bindings::Context;
+    let alive = s.battle.player().alive;
+    let context = if s.paused || s.autopilot || s.battle.winner.is_some() {
+        Context::Inactive
+    } else if alive {
+        Context::Combat
+    } else {
+        Context::Deployment
+    };
+    let keys = &mut assets.bindings;
+    keys.tick(input, context, now);
+    s.show_scores = keys.held("scores");
+    if keys.pressed("skip")
         && let Some(d) = &mut s.drill
     {
         d.skip();
     }
-    if input.hit(KeyCode::KeyV) {
+    if context == Context::Combat && keys.pressed("view") {
         s.mode = match s.mode {
             CameraMode::FirstPerson => CameraMode::Shoulder,
             CameraMode::Shoulder | CameraMode::Front => CameraMode::FirstPerson,
         };
     }
-    let alive = s.battle.player().alive;
-    if !s.paused && alive && !s.autopilot {
+    if context == Context::Combat {
         s.yaw -= input.mouse_delta.x * sensitivity;
         s.pitch = (s.pitch - input.mouse_delta.y * sensitivity * invert).clamp(-1.4, 1.4);
     }
@@ -934,39 +976,29 @@ fn battle_frame(
         pitch: s.pitch,
         ..Controls::default()
     };
-    if alive && !s.paused && !s.autopilot {
-        let mut mv = Vec2::ZERO;
-        if input.key(KeyCode::KeyW) {
-            mv.y += 1.0;
-        }
-        if input.key(KeyCode::KeyS) {
-            mv.y -= 1.0;
-        }
-        if input.key(KeyCode::KeyD) {
-            mv.x += 1.0;
-        }
-        if input.key(KeyCode::KeyA) {
-            mv.x -= 1.0;
-        }
-        c.movement = mv;
-        c.sprint = input.key(KeyCode::ShiftLeft) || input.key(KeyCode::ShiftRight);
-        c.jump = input.key(KeyCode::Space);
-        c.attack = input.lmb;
-        c.block = input.rmb;
-        if input.lmb_pressed || input.rmb_pressed || (input.rmb && s.swing_hint.length() > 6.0) {
+    if context == Context::Combat {
+        c.movement = keys.movement();
+        c.sprint = keys.held("sprint");
+        c.jump = keys.pressed("jump");
+        c.attack = keys.held("attack") || keys.pressed("attack");
+        c.block = keys.held("guard") || keys.pressed("guard");
+        if keys.pressed("attack")
+            || keys.pressed("guard")
+            || (c.block && s.swing_hint.length() > 6.)
+        {
             s.last_dir = dir_from(s.swing_hint, s.last_dir);
         }
         c.attack_dir = Some(s.last_dir);
         c.block_dir = Some(s.last_dir);
-        c.kick = input.hit(KeyCode::KeyF) || input.hit(KeyCode::KeyE);
+        c.kick = keys.pressed("kick");
         // Orders to the men around (Mount & Blade's F1 to F3).
         use crusader_sim::ai::Order;
         for (key, order, shout) in [
-            (KeyCode::F1, Order::FollowMe, "Follow me!"),
-            (KeyCode::F2, Order::Hold(Vec2::ZERO), "Hold this ground!"),
-            (KeyCode::F3, Order::Charge, "Charge!"),
+            ("follow", Order::FollowMe, "Follow me!"),
+            ("hold", Order::Hold(Vec2::ZERO), "Hold this ground!"),
+            ("charge", Order::Charge, "Charge!"),
         ] {
-            if input.hit(key) {
+            if keys.pressed(key) {
                 if let Some(r) = &mut s.remote {
                     r.order(order);
                     s.messages.push(Message {
@@ -992,17 +1024,14 @@ fn battle_frame(
                 }
             }
         }
-        if input.hit(KeyCode::KeyG) {
+        if keys.pressed("engine") {
             if let Some(remote) = &mut s.remote {
                 remote.command(crusader_sim::wire::OrderKind::FireEngine);
             } else {
                 s.battle.fire_engine(s.battle.player, s.yaw);
             }
         }
-        c.switch_weapon = input.hit(KeyCode::KeyX)
-            || input.hit(KeyCode::Digit1)
-            || input.hit(KeyCode::Digit2)
-            || input.scroll.abs() > 0.0;
+        c.switch_weapon = keys.pressed("switch");
     }
     // Keep a soldier's input across the ticks of this frame, but presses only once.
     if s.remote.is_none() && alive && !s.paused && !s.autopilot {
@@ -2028,6 +2057,9 @@ pub fn request_spawn(s: &mut Session, class: Class, choice: usize) {
 fn short_frames_keep_presses_until_one_tick_consumes_them() {
     let mut pending = Presses::default();
     pending.record(Controls {
+        jump: true,
+        attack: true,
+        block: true,
         kick: true,
         ..Controls::default()
     });
@@ -2040,7 +2072,9 @@ fn short_frames_keep_presses_until_one_tick_consumes_them() {
         ..Controls::default()
     };
     let first = pending.consume(held);
+    assert!(first.jump && first.attack && first.block);
     assert!(first.kick && first.switch_weapon && first.sprint);
     let next = pending.consume(held);
+    assert!(!next.jump && !next.attack && !next.block);
     assert!(!next.kick && !next.switch_weapon && next.sprint);
 }

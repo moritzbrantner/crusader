@@ -489,7 +489,7 @@ fn battle_page(
     ) {
         menu.page = Page::Main;
     }
-    let help = "Mount & Blade style melee: move the mouse toward a side, then hold the left button to wind a blow from that side and release to strike. Hold the right button to block; without a shield, block toward the red marker. Take and hold the banners to bleed the enemy's reinforcements.";
+    let help = "Mount & Blade style melee: move the mouse toward a side, then hold your attack button to wind a blow from that side and release to strike. Hold your guard button to block; without a shield, block toward the red marker. Take and hold the banners to bleed the enemy's reinforcements.";
     ui.paragraph(
         world,
         fonts,
@@ -556,7 +556,7 @@ fn main_page(
         ),
         (
             "Options",
-            "Sound, mouse, view and graphics".into(),
+            "Controls, HUD, sound and graphics".into(),
             Some(Page::Options),
         ),
         ("Quit", String::new(), None),
@@ -639,7 +639,7 @@ fn main_page(
 fn controls_help(ui: &mut Ui, world: &mut World, fonts: &mut Fonts) {
     let k = ui.scale;
     let size = ui.size;
-    let help = "W A S D move · Shift run · Space jump · Mouse toward a side, then hold left button to wind a blow · Right button blocks · F kick · X or wheel switch arms · V camera · F1 follow me · F2 hold · F3 charge · Tab scores · Esc pause";
+    let help = "Choose Options to customise battle controls, aiming sensitivity and the HUD. Press Esc during battle to pause or change settings.";
     ui.paragraph(
         world,
         fonts,
@@ -924,7 +924,7 @@ pub fn options_panel(
     let k = ui.scale;
     let w = 760.0 * k;
     let row_h = 58.0 * k;
-    let rows = 7.0;
+    let rows = 10.0;
     let h = 70.0 * k + rows * row_h + 10.0 * k;
     ui.panel(origin, Vec2::new(w, h), rgba(16, 12, 9, 0.88), 6.0 * k);
     ui.frame(origin, Vec2::new(w, h), 1.5, rgba(150, 120, 80, 0.6));
@@ -935,6 +935,17 @@ pub fn options_panel(
         origin + Vec2::new(24.0 * k, 44.0 * k),
         "Options",
     );
+    if ui.button(
+        world,
+        fonts,
+        origin + Vec2::new(495., 12.) * k,
+        Vec2::new(235., 46.) * k,
+        "Edit controls",
+        false,
+        18. * k,
+    ) {
+        ui.open_controls = true;
+    }
     let mut y = origin.y + 70.0 * k;
     let label = |ui: &mut Ui, world: &mut World, fonts: &mut Fonts, y: f32, text: &str| {
         ui.text(
@@ -1054,6 +1065,29 @@ pub fn options_panel(
             16.0 * k,
         ) {
             o.show_fps = on;
+        }
+    }
+    for (name, value, min, max) in [
+        ("Aim sensitivity", &mut o.aim_scale, 25, 125),
+        ("HUD scale", &mut o.hud_scale, 85, 120),
+    ] {
+        y += row_h;
+        label(ui, world, fonts, y, name);
+        *value = (*value + 5 * stepper(ui, world, fonts, y, &format!("{value} %"))).clamp(min, max);
+    }
+    y += row_h;
+    label(ui, world, fonts, y, "Combat hints");
+    for (i, (name, on)) in [("Off", false), ("On", true)].into_iter().enumerate() {
+        if ui.button(
+            world,
+            fonts,
+            Vec2::new(cx + i as f32 * 128.0 * k, y),
+            Vec2::new(118.0 * k, 42.0 * k),
+            name,
+            o.show_hints == on,
+            16.0 * k,
+        ) {
+            o.show_hints = on;
         }
     }
     origin.y + h

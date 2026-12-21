@@ -17,7 +17,7 @@ render-engine.workspace = true
 glam.workspace = true
 noise-kernels.workspace = true
 wgpu = "30.0.1"
-winit = "0.30.13"
+winit = { version = "0.30.13", features = ["serde"] }
 pollster = "1.0.1"
 # The drawn UI's fonts: glyphs rasterized into an atlas on demand.
 fontdue = "0.9.5"
@@ -29,6 +29,7 @@ image = { version = "0.25.10", default-features = false, features = ["jpeg", "pn
 gltf = { version = "=1.4.1", default-features = false, features = ["utils", "names", "allow_empty_texture"] }
 serde_json = "1.0.157"
 settings-core.workspace = true
+input-bindings-core.workspace = true
 crusader-server.workspace = true
 bytemuck = "1.25.2"
 meshopt = "=0.7.0"

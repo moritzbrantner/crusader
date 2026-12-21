@@ -209,6 +209,19 @@ pub fn draw(
     size: Vec2,
     camera: &render_engine::scene::Camera,
 ) {
+    if assets.bindings.held("map")
+        && s.battle.player().alive
+        && !s.paused
+        && !s.show_scores
+        && s.battle.winner.is_none()
+    {
+        tactical_map(s, assets, world, ui);
+        return;
+    }
+    let base_scale = ui.scale;
+    if s.battle.player().alive && !s.paused && s.battle.winner.is_none() {
+        ui.scale *= s.options.hud_scale as f32 / 100.;
+    }
     let k = ui.scale;
     let fonts = &mut assets.fonts;
     let b = &s.battle;
@@ -243,13 +256,19 @@ pub fn draw(
                 Align::Center,
                 &letter(i).to_string(),
             );
-            ui.shadowed(
+            ui.panel(
+                sp + Vec2::new(-25., 15.) * k,
+                Vec2::new(50., 19.) * k,
+                rgba(17, 14, 10, 0.83),
+                3. * k,
+            );
+            ui.text(
                 world,
                 fonts,
-                sp + Vec2::new(0.0, r + 15.0 * k),
+                sp + Vec2::new(0.0, r + 14.0 * k),
                 13.0 * k,
-                Font::Regular,
-                rgba(240, 230, 210, 0.9),
+                Font::Bold,
+                rgba(255, 242, 210, 1.),
                 Align::Center,
                 &format!("{:.0} m", d),
             );
@@ -270,7 +289,7 @@ pub fn draw(
     }
     // Friends: a small marker over their heads.
     for o in &b.soldiers {
-        if !o.alive || o.team != my_team || o.is_player {
+        if !o.alive || o.team != my_team || o.id as usize == b.player {
             continue;
         }
         let d = (o.pos - eye).length();
@@ -291,105 +310,7 @@ pub fn draw(
 
     // Reinforcements and banners along the top (not on the training ground).
     if !training {
-        let top = 18.0 * k;
-        let bar_w = 230.0 * k;
-        let bar_h = 14.0 * k;
-        let np = b.points.len() as f32;
-        let strip = np * 40.0 * k;
-        let total = bar_w * 2.0 + strip + 40.0 * k;
-        let x0 = center.x - total / 2.0;
-        ui.panel(
-            Vec2::new(x0 - 12.0 * k, top - 10.0 * k),
-            Vec2::new(total + 24.0 * k, 58.0 * k),
-            rgba(10, 8, 6, 0.55),
-            8.0 * k,
-        );
-        for (t, team) in [Team::Crusaders, Team::Saracens].into_iter().enumerate() {
-            let start = b.start_tickets[t].max(1) as f32;
-            let frac = (b.tickets[t] as f32 / start).clamp(0.0, 1.0);
-            let x = if t == 0 {
-                x0
-            } else {
-                x0 + bar_w + strip + 40.0 * k
-            };
-            ui.rect(
-                Vec2::new(x, top + 18.0 * k),
-                Vec2::new(bar_w, bar_h),
-                rgba(30, 26, 22, 0.9),
-            );
-            let fill = bar_w * frac;
-            let fx = if t == 0 { x + bar_w - fill } else { x };
-            ui.rect(
-                Vec2::new(fx, top + 18.0 * k),
-                Vec2::new(fill, bar_h),
-                team_rgba(Some(team), 0.95),
-            );
-            let label = format!("{}  {}", team.name(), b.tickets[t]);
-            let align = if t == 0 { Align::Right } else { Align::Left };
-            let tx = if t == 0 { x + bar_w } else { x };
-            let col = if team == my_team {
-                rgba(255, 245, 220, 1.0)
-            } else {
-                rgba(220, 210, 190, 0.9)
-            };
-            ui.shadowed(
-                world,
-                fonts,
-                Vec2::new(tx, top + 12.0 * k),
-                15.0 * k,
-                Font::Bold,
-                col,
-                align,
-                &label,
-            );
-        }
-        for (i, p) in b.points.iter().enumerate() {
-            let cx = x0 + bar_w + 20.0 * k + (i as f32 + 0.5) * 40.0 * k;
-            let r = 14.0 * k;
-            let c = Vec2::new(cx, top + 25.0 * k);
-            ui.panel(
-                c - Vec2::splat(r + 2.0),
-                Vec2::splat(r * 2.0 + 4.0),
-                rgba(0, 0, 0, 0.6),
-                r + 2.0,
-            );
-            ui.panel(
-                c - Vec2::splat(r),
-                Vec2::splat(r * 2.0),
-                team_rgba(p.owner, 0.95),
-                r,
-            );
-            ui.text(
-                world,
-                fonts,
-                c + Vec2::new(0.0, 6.0 * k),
-                16.0 * k,
-                Font::Bold,
-                rgba(255, 250, 235, 1.0),
-                Align::Center,
-                &letter(i).to_string(),
-            );
-            // Progress toward the side gaining it.
-            let prog = p.progress;
-            if p.owner.is_none() || prog.abs() < 0.999 {
-                let w = 26.0 * k;
-                ui.rect(
-                    c + Vec2::new(-w / 2.0, r + 4.0 * k),
-                    Vec2::new(w, 3.0 * k),
-                    rgba(0, 0, 0, 0.7),
-                );
-                let team = if prog >= 0.0 {
-                    Team::Crusaders
-                } else {
-                    Team::Saracens
-                };
-                ui.rect(
-                    c + Vec2::new(-w / 2.0, r + 4.0 * k),
-                    Vec2::new(w * prog.abs(), 3.0 * k),
-                    team_rgba(Some(team), 1.0),
-                );
-            }
-        }
+        campaign_strip(ui, world, fonts, b);
     }
 
     // Messages.
@@ -501,6 +422,7 @@ pub fn draw(
         draw_alive(s, ui, size, assets.vignette, camera);
         draw_status(s, assets, world, ui, size);
     }
+    ui.scale = base_scale;
     let b = &s.battle;
     if b.winner.is_none() && !b.player().alive && !s.paused {
         draw_deploy(s, assets, world, ui, size);
@@ -511,7 +433,7 @@ pub fn draw(
     }
     if let Some(d) = &s.drill
         && !s.paused
-        && d.draw(ui, world, fonts, size)
+        && d.draw(ui, world, fonts, size, &assets.bindings)
     {
         s.leave_requested = true;
     }
@@ -613,10 +535,18 @@ fn draw_alive(
                 } else {
                     Vec2::new(2.0 * k, 10.0 * k)
                 };
+                let pad = Vec2::splat(k.max(1.));
+                ui.rect(p - sz / 2. - pad, sz + pad * 2., rgba(0, 0, 0, 0.72));
                 ui.rect(p - sz / 2.0, sz, white);
             }
         }
         _ => {
+            ui.panel(
+                center - Vec2::splat(4. * k),
+                Vec2::splat(8. * k),
+                rgba(0, 0, 0, 0.72),
+                4. * k,
+            );
             ui.panel(
                 center - Vec2::splat(2.5 * k),
                 Vec2::splat(5.0 * k),
@@ -732,7 +662,7 @@ pub fn draw_status(s: &Session, assets: &mut Assets, world: &mut World, ui: &mut
         let action = if aim.wait > 0. {
             format!("Reloading  {:.0} s", aim.wait.ceil())
         } else {
-            "G  ·  Fire".to_string()
+            assets.bindings.hints("{engine}  ·  Fire")
         };
         ui.shadowed(
             world,
@@ -857,146 +787,514 @@ pub fn draw_status(s: &Session, assets: &mut Assets, world: &mut World, ui: &mut
             rgba(255, 242, 199, 1.0),
         );
     }
-    let info = me.info();
-    let life = (me.health / info.health).clamp(0.0, 1.0);
-    let x = 30.0 * k;
-    let y = size.y - 90.0 * k;
-    ui.panel(
-        Vec2::new(x - 12.0 * k, y - 34.0 * k),
-        Vec2::new(408.0 * k, 92.0 * k),
-        rgba(10, 8, 6, 0.55),
-        8.0 * k,
+    vitals(s, assets, world, ui);
+}
+
+// Warm brass rules and dark backplates keep the same contrast in sun and shadow.
+fn plate(ui: &mut Ui, pos: Vec2, size: Vec2) {
+    let k = ui.scale;
+    ui.panel(pos + Vec2::Y * 3. * k, size, rgba(0, 0, 0, 0.42), 5. * k);
+    ui.panel(pos, size, rgba(22, 19, 16, 0.93), 4. * k);
+    ui.frame(pos, size, 1.3 * k, rgba(170, 137, 87, 0.85));
+    for x in [pos.x, pos.x + size.x - 28. * k] {
+        ui.rect(
+            Vec2::new(x, pos.y),
+            Vec2::new(28., 2.) * k,
+            rgba(243, 204, 134, 1.),
+        );
+    }
+}
+
+fn meter(ui: &mut Ui, p: Vec2, sz: Vec2, value: f32, color: Vec4, reverse: bool, segments: usize) {
+    let filled = sz.x * value.clamp(0., 1.);
+    ui.rect(p, sz, rgba(73, 62, 49, 1.));
+    let x = if reverse { sz.x - filled } else { 0. };
+    ui.rect(p + Vec2::X * x, Vec2::new(filled, sz.y), color);
+    ui.rect(
+        p + Vec2::X * x,
+        Vec2::new(filled, ui.scale * 1.5),
+        rgba(255, 235, 188, 0.35),
     );
-    ui.shadowed(
+    for i in 1..segments {
+        ui.rect(
+            p + Vec2::X * (sz.x * i as f32 / segments as f32),
+            Vec2::new(ui.scale.max(1.), sz.y),
+            rgba(21, 17, 13, 0.8),
+        );
+    }
+}
+
+fn standard(ui: &mut Ui, team: Team, pos: Vec2) {
+    let k = ui.scale;
+    let base = team_rgba(Some(team), 1.);
+    let ivory = rgba(255, 239, 197, 1.);
+    ui.rect(pos, Vec2::new(34., 38.) * k, base);
+    for j in 0..8 {
+        let inset = j as f32 * 2.;
+        ui.rect(
+            pos + Vec2::new(inset, 38. + j as f32) * k,
+            Vec2::new(34. - 2. * inset, 1.1) * k,
+            base,
+        );
+    }
+    match team {
+        Team::Crusaders => {
+            ui.rect(pos + Vec2::new(14., 6.) * k, Vec2::new(6., 27.) * k, ivory);
+            ui.rect(pos + Vec2::new(6., 13.) * k, Vec2::new(22., 6.) * k, ivory);
+        }
+        Team::Saracens => {
+            ui.panel(
+                pos + Vec2::new(5., 7.) * k,
+                Vec2::splat(24. * k),
+                ivory,
+                12. * k,
+            );
+            ui.panel(
+                pos + Vec2::new(11., 5.) * k,
+                Vec2::splat(22. * k),
+                base,
+                11. * k,
+            );
+        }
+    }
+}
+
+fn campaign_strip(ui: &mut Ui, world: &mut World, fonts: &mut crate::ui::Fonts, b: &Battle) {
+    let k = ui.scale;
+    let width = 524. + b.points.len() as f32 * 46.;
+    let start = Vec2::new((ui.size.x - width * k) * 0.5, 17. * k);
+    plate(ui, start, Vec2::new(width, 70.) * k);
+    for (i, team) in [Team::Crusaders, Team::Saracens].into_iter().enumerate() {
+        let left = i == 0;
+        let x = if left { 60. } else { width - 243. };
+        let at = |dx, y| start + Vec2::new(x + dx, y) * k;
+        standard(
+            ui,
+            team,
+            start + Vec2::new(if left { 13. } else { width - 47. }, 11.) * k,
+        );
+        let own = team == b.player().team;
+        let shade = if own {
+            rgba(255, 223, 157, 1.)
+        } else {
+            rgba(225, 219, 207, 1.)
+        };
+        ui.text(
+            world,
+            fonts,
+            at(if left { 0. } else { 183. }, 32.),
+            17. * k,
+            Font::Bold,
+            shade,
+            if left { Align::Left } else { Align::Right },
+            team.name(),
+        );
+        ui.text(
+            world,
+            fonts,
+            at(if left { 183. } else { 0. }, 34.),
+            25. * k,
+            Font::Bold,
+            rgba(255, 247, 224, 1.),
+            if left { Align::Right } else { Align::Left },
+            &b.tickets[i].max(0).to_string(),
+        );
+        meter(
+            ui,
+            at(0., 45.),
+            Vec2::new(183., 10.) * k,
+            b.tickets[i] as f32 / b.start_tickets[i].max(1) as f32,
+            team_rgba(Some(team), 1.),
+            left,
+            5,
+        );
+    }
+    for (i, p) in b.points.iter().enumerate() {
+        let pos = start + Vec2::new(266. + 46. * i as f32, 14.) * k;
+        let contested = p.counts.iter().all(|n| *n > 0);
+        ui.panel(pos, Vec2::splat(37. * k), team_rgba(p.owner, 1.), 5. * k);
+        let border = if contested {
+            rgba(255, 207, 83, 1.)
+        } else {
+            rgba(229, 212, 176, 0.55)
+        };
+        ui.frame(
+            pos,
+            Vec2::splat(37. * k),
+            if contested { 3. * k } else { k },
+            border,
+        );
+        ui.text(
+            world,
+            fonts,
+            pos + Vec2::new(18.5, 25.) * k,
+            19. * k,
+            Font::Bold,
+            rgba(255, 249, 230, 1.),
+            Align::Center,
+            &letter(i).to_string(),
+        );
+        if p.progress.abs() < 0.999 || contested {
+            let team = if p.progress >= 0. {
+                Team::Crusaders
+            } else {
+                Team::Saracens
+            };
+            meter(
+                ui,
+                pos + Vec2::Y * 42. * k,
+                Vec2::new(37., 4.) * k,
+                p.progress.abs(),
+                team_rgba(Some(team), 1.),
+                false,
+                1,
+            );
+        }
+    }
+}
+
+fn tactical_map(s: &Session, assets: &mut Assets, world: &mut World, ui: &mut Ui) {
+    let b = &s.battle;
+    let k = ui.scale;
+    let origin = ui.size * 0.5 - Vec2::new(610., 382.) * k;
+    let at = |x, y| origin + Vec2::new(x, y) * k;
+    ui.rect(Vec2::ZERO, ui.size, rgba(8, 6, 5, 0.65));
+    plate(ui, origin, Vec2::new(1220., 764.) * k);
+    draw_map(s, assets, world, ui, at(25., 25.), 714. * k, true);
+    let gold = rgba(242, 201, 133, 1.);
+    let white = rgba(251, 241, 213, 1.);
+    let fonts = &mut assets.fonts;
+    ui.text(
         world,
         fonts,
-        Vec2::new(x, y - 10.0 * k),
-        18.0 * k,
+        at(780., 72.),
+        30. * k,
+        Font::Title,
+        white,
+        Align::Left,
+        b.spec.name,
+    );
+    ui.text(
+        world,
+        fonts,
+        at(780., 112.),
+        16. * k,
         Font::Bold,
-        rgba(245, 232, 200, 1.0),
+        gold,
+        Align::Left,
+        &format!(
+            "{}   /   {}   /   {:02}:{:02}",
+            b.spec.date,
+            b.player().team.name(),
+            b.time as u32 / 60,
+            b.time as u32 % 60
+        ),
+    );
+    for (i, p) in b.points.iter().enumerate() {
+        let y = 156. + i as f32 * 92.;
+        ui.rect(
+            at(780., y),
+            Vec2::new(406., 1.) * k,
+            rgba(137, 111, 75, 0.75),
+        );
+        ui.panel(
+            at(780., y + 18.),
+            Vec2::splat(44. * k),
+            team_rgba(p.owner, 1.),
+            4. * k,
+        );
+        ui.text(
+            world,
+            fonts,
+            at(802., y + 48.),
+            23. * k,
+            Font::Bold,
+            white,
+            Align::Center,
+            &letter(i).to_string(),
+        );
+        ui.text(
+            world,
+            fonts,
+            at(840., y + 34.),
+            18. * k,
+            Font::Bold,
+            white,
+            Align::Left,
+            p.name,
+        );
+        let status = if b.stone.is_some_and(|v| v.target == p.pos) {
+            "Incoming stone"
+        } else if p.counts.iter().all(|n| *n > 0) {
+            "Contested"
+        } else {
+            p.owner.map_or("Neutral", Team::name)
+        };
+        ui.text(
+            world,
+            fonts,
+            at(840., y + 62.),
+            16. * k,
+            Font::Regular,
+            gold,
+            Align::Left,
+            &format!("{}   ·   {:.0} m", status, p.pos.distance(b.player().pos)),
+        );
+    }
+    ui.text(
+        world,
+        fonts,
+        at(780., 663.),
+        16. * k,
+        Font::Bold,
+        gold,
+        Align::Left,
+        "NORTH UP     /     GOLD MARKS YOUR POSITION",
+    );
+    ui.text(
+        world,
+        fonts,
+        at(780., 706.),
+        17. * k,
+        Font::Regular,
+        white,
+        Align::Left,
+        &assets.bindings.hints("Release {map} to return to battle"),
+    );
+}
+
+fn compass_bearing(yaw: f32) -> u32 {
+    (-yaw.to_degrees()).rem_euclid(360.).round() as u32 % 360
+}
+
+#[test]
+fn compass_matches_the_north_up_map() {
+    for (degrees, expected) in [(0_f32, 0), (-90., 90), (90., 270), (180., 180), (360.1, 0)] {
+        assert_eq!(compass_bearing(degrees.to_radians()), expected);
+    }
+}
+
+fn vitals(s: &Session, assets: &mut Assets, world: &mut World, ui: &mut Ui) {
+    let b = &s.battle;
+    let me = b.player();
+    let info = me.info();
+    let k = ui.scale;
+    let extra = usize::from(info.shield.is_some()) + usize::from(me.mount.is_some());
+    let height = 111. + extra as f32 * 24. + if s.options.show_hints { 36. } else { 0. };
+    let pos = Vec2::new(28. * k, ui.size.y - (height + 27.) * k);
+    let at = |x, y| pos + Vec2::new(x, y) * k;
+    let gold = rgba(241, 201, 129, 1.);
+    let white = rgba(255, 244, 218, 1.);
+    let fonts = &mut assets.fonts;
+    plate(ui, pos, Vec2::new(409., height) * k);
+    standard(ui, me.team, at(16., 13.));
+    ui.text(
+        world,
+        fonts,
+        at(65., 35.),
+        22. * k,
+        Font::Bold,
+        white,
         Align::Left,
         info.name,
     );
-    let arm = match me.wield {
-        Wield::Melee => melee_stats(info.melee).name.to_string(),
-        Wield::Ranged => {
-            let r = ranged_stats(info.ranged.unwrap_or(RangedWeapon::CompositeBow));
-            format!(
-                "{}  {} {}",
-                r.name,
-                me.ammo,
-                if info.ranged == Some(RangedWeapon::Crossbow) {
-                    "bolts"
-                } else {
-                    "arrows"
-                }
-            )
-        }
-    };
-    ui.shadowed(
+    ui.text(
         world,
         fonts,
-        Vec2::new(x + 380.0 * k, y - 10.0 * k),
-        14.0 * k,
-        Font::Regular,
-        rgba(220, 210, 185, 1.0),
+        at(392., 35.),
+        19. * k,
+        Font::Bold,
+        white,
         Align::Right,
-        &arm,
+        &format!("{:.0} / {:.0}", me.health.ceil(), info.health),
     );
-    ui.rect(
-        Vec2::new(x, y + 4.0 * k),
-        Vec2::new(380.0 * k, 12.0 * k),
-        rgba(30, 20, 18, 0.9),
+    let health = me.health / info.health;
+    meter(
+        ui,
+        at(65., 45.),
+        Vec2::new(327., 13.) * k,
+        health,
+        if health < 0.3 {
+            rgba(255, 66, 34, 1.)
+        } else {
+            rgba(207, 53, 40, 1.)
+        },
+        false,
+        10,
     );
-    let hcol = if life > 0.35 {
-        rgba(200, 50, 40, 1.0)
-    } else {
-        rgba(240, 70, 50, 1.0)
+    let mut y = 86.;
+    let mut gauge = |title: &str, value: f32, color| {
+        ui.text(
+            world,
+            fonts,
+            at(17., y),
+            15. * k,
+            Font::Bold,
+            gold,
+            Align::Left,
+            title,
+        );
+        meter(
+            ui,
+            at(104., y - 10.),
+            Vec2::new(226., 8.) * k,
+            value,
+            color,
+            false,
+            5,
+        );
+        ui.text(
+            world,
+            fonts,
+            at(392., y),
+            15. * k,
+            Font::Bold,
+            white,
+            Align::Right,
+            &format!("{:.0}%", 100. * value.clamp(0., 1.)),
+        );
+        y += 24.;
     };
-    ui.rect(
-        Vec2::new(x, y + 4.0 * k),
-        Vec2::new(380.0 * k * life, 12.0 * k),
-        hcol,
-    );
-    // The shield: what is left of it, over the health bar.
     if let Some(kind) = info.shield {
         let full = if kind == ShieldKind::Kite {
             SHIELD_HP_KITE
         } else {
             SHIELD_HP_ROUND
         };
-        let sl = (me.shield_hp / full).clamp(0.0, 1.0);
-        ui.rect(
-            Vec2::new(x, y),
-            Vec2::new(380.0 * k, 3.0 * k),
-            rgba(30, 20, 18, 0.9),
-        );
-        ui.rect(
-            Vec2::new(x, y),
-            Vec2::new(380.0 * k * sl, 3.0 * k),
-            rgba(150, 130, 100, 1.0),
-        );
+        gauge("Shield", me.shield_hp / full, rgba(134, 182, 214, 1.));
     }
-    // The horse: its health under the rider's.
     if let Some(m) = me.mount {
-        let hl = (m.health / me.class.mount_health()).clamp(0.0, 1.0);
-        ui.rect(
-            Vec2::new(x, y + 19.0 * k),
-            Vec2::new(380.0 * k, 5.0 * k),
-            rgba(30, 20, 18, 0.9),
-        );
-        ui.rect(
-            Vec2::new(x, y + 19.0 * k),
-            Vec2::new(380.0 * k * hl, 5.0 * k),
-            rgba(170, 120, 60, 1.0),
+        gauge(
+            if me.class == Class::CamelArcher {
+                "Camel"
+            } else {
+                "Horse"
+            },
+            m.health / me.class.mount_health(),
+            rgba(219, 159, 80, 1.),
         );
     }
-    let tip = match (me.wield, info.ranged.is_some(), me.mount.is_some()) {
-        _ if me.braced() => "Spear braced  ·  Face the charge and hold still",
-        _ if info.melee == MeleeWeapon::Spear => {
-            "Stand still and hold RMB to brace against a charge"
-        }
-        (Wield::Melee, _, true) if info.melee == MeleeWeapon::Lance => {
-            "Shift gallop · Hold LMB at speed to couch your lance"
-        }
-        (Wield::Melee, _, true) => "W/S pace · A/D rein · Shift gallop · LMB strike",
-        (Wield::Melee, true, _) => "X: take up your missile weapon",
-        (Wield::Ranged, _, _) if matches!(me.action, Action::Reload { .. }) => {
-            "Reloading · X to draw melee weapon"
-        }
-        (Wield::Ranged, _, _) => "Hold LMB to draw, release to loose · X: melee",
-        _ => "LMB strike · RMB guard · F kick",
+    let weapon = match me.wield {
+        Wield::Melee => melee_stats(info.melee).name,
+        Wield::Ranged => ranged_stats(info.ranged.unwrap_or(RangedWeapon::CompositeBow)).name,
     };
-    ui.shadowed(
+    ui.text(
         world,
         fonts,
-        Vec2::new(x, y + 38.0 * k),
-        12.0 * k,
-        Font::Regular,
-        rgba(210, 200, 175, 0.85),
+        at(17., y + 5.),
+        19. * k,
+        Font::Bold,
+        white,
         Align::Left,
-        tip,
+        weapon,
     );
+    if let Some(r) = info.ranged {
+        let unit = if r == RangedWeapon::Crossbow {
+            "bolts"
+        } else {
+            "arrows"
+        };
+        ui.text(
+            world,
+            fonts,
+            at(392., y + 5.),
+            19. * k,
+            Font::Bold,
+            if me.ammo < 4 {
+                rgba(255, 139, 92, 1.)
+            } else {
+                gold
+            },
+            Align::Right,
+            &format!("{} {unit}", me.ammo),
+        );
+    } else if let Some(m) = me.mount {
+        ui.text(
+            world,
+            fonts,
+            at(392., y + 5.),
+            17. * k,
+            Font::Bold,
+            gold,
+            Align::Right,
+            &format!("{:.1} m/s", m.speed.abs()),
+        );
+    }
+    if s.options.show_hints {
+        let tip = match (me.wield, info.ranged.is_some(), me.mount.is_some()) {
+            _ if me.braced() => "Braced   ·   Face the charge and hold still",
+            _ if info.melee == MeleeWeapon::Spear => "Stand still and hold {guard} to brace",
+            (Wield::Melee, _, true) if info.melee == MeleeWeapon::Lance => {
+                "{sprint} gallop   ·   Hold {attack} to couch lance"
+            }
+            (Wield::Melee, true, _) => "{attack} strike   ·   {switch} ranged weapon",
+            (Wield::Ranged, _, _) if matches!(me.action, Action::Reload { .. }) => {
+                "Reloading   ·   {switch} draw sidearm"
+            }
+            (Wield::Ranged, _, _) => "Hold {attack} to aim   ·   {switch} draw sidearm",
+            _ => "{attack} strike   ·   {guard} guard   ·   {kick} kick",
+        };
+        let text = assets.bindings.hints(tip);
+        let px = (15. * k)
+            .min(15. * k * 377. * k / ui.measure(fonts, Font::Regular, 15. * k, &text).max(1.));
+        ui.rect(
+            at(16., y + 18.),
+            Vec2::new(377., 1.) * k,
+            rgba(152, 121, 79, 0.65),
+        );
+        ui.text(
+            world,
+            fonts,
+            at(17., y + 44.),
+            px,
+            Font::Regular,
+            gold,
+            Align::Left,
+            &text,
+        );
+    }
     if let Some((order, n)) = b.following() {
-        let what = match order {
-            crusader_sim::ai::Order::FollowMe => "follow you",
-            crusader_sim::ai::Order::Hold(_) => "hold their ground",
-            crusader_sim::ai::Order::Charge => "charge",
+        let action = match order {
+            crusader_sim::ai::Order::FollowMe => "following",
+            crusader_sim::ai::Order::Hold(_) => "holding ground",
+            crusader_sim::ai::Order::Charge => "charging",
         };
         ui.shadowed(
             world,
             fonts,
-            Vec2::new(x, y - 42.0 * k),
-            13.0 * k,
+            at(0., -15.),
+            17. * k,
             Font::Bold,
-            rgba(240, 225, 170, 0.95),
+            gold,
             Align::Left,
-            &format!("{n} men {what}  ·  F1 follow · F2 hold · F3 charge"),
+            &format!("{n} troops {action}"),
         );
     }
-    // The map.
-    let ms = 210.0 * k;
-    let mp = Vec2::new(size.x - ms - 24.0 * k, size.y - ms - 24.0 * k);
+    let ms = 230. * k;
+    let mp = ui.size - Vec2::splat(ms + 30. * k);
+    plate(ui, mp - Vec2::new(6., 42.) * k, Vec2::new(242., 278.) * k);
+    let bearing = compass_bearing(s.yaw);
+    let dir = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"][((bearing + 22) / 45 % 8) as usize];
+    ui.text(
+        world,
+        fonts,
+        mp + Vec2::new(5., -15.) * k,
+        16. * k,
+        Font::Bold,
+        white,
+        Align::Left,
+        &format!("{dir}  {bearing:03}°"),
+    );
+    ui.text(
+        world,
+        fonts,
+        mp + Vec2::new(224., -15.) * k,
+        15. * k,
+        Font::Bold,
+        gold,
+        Align::Right,
+        &assets.bindings.hints("{map}  Map"),
+    );
     draw_map(s, assets, world, ui, mp, ms, true);
 }
 
@@ -1011,6 +1309,8 @@ fn draw_map(
 ) {
     let k = ui.scale;
     let b = &s.battle;
+    let large = size > 400. * k;
+    let marker = if large { 1.65 * k } else { k };
     let half = b.spec.play_half;
     let to_map = |p: Vec3| pos + (Vec2::new(p.x, p.z) / half * 0.5 + Vec2::splat(0.5)) * size;
     ui.panel(
@@ -1037,7 +1337,7 @@ fn draw_map(
     }
     if live {
         for o in &b.soldiers {
-            if !o.alive || o.is_player {
+            if !o.alive || o.id as usize == b.player {
                 continue;
             }
             // Friends always; enemies only near (they are spotted).
@@ -1051,12 +1351,23 @@ fn draw_map(
             } else {
                 team_rgba(Some(o.team), 0.95)
             };
-            ui.rect(p - Vec2::splat(1.5 * k), Vec2::splat(3.0 * k), col);
+            if large {
+                ui.rect(
+                    p - Vec2::splat(2.2 * marker),
+                    Vec2::splat(4.4 * marker),
+                    rgba(17, 14, 10, 0.7),
+                );
+            }
+            ui.rect(
+                p - Vec2::splat(1.5 * marker),
+                Vec2::splat(3.0 * marker),
+                col,
+            );
         }
     }
     for (i, p) in b.points.iter().enumerate() {
         let c = to_map(p.pos);
-        let r = 8.0 * k;
+        let r = if size > 400. * k { 13. } else { 10. } * k;
         ui.panel(
             c - Vec2::splat(r),
             Vec2::splat(r * 2.0),
@@ -1067,7 +1378,7 @@ fn draw_map(
             world,
             &mut assets.fonts,
             c + Vec2::new(0.0, 4.0 * k),
-            11.0 * k,
+            14.0 * k,
             Font::Bold,
             rgba(255, 250, 235, 1.0),
             Align::Center,
@@ -1089,19 +1400,13 @@ fn draw_map(
     }
     if me.alive {
         let p = to_map(me.pos);
-        ui.panel(
-            p - Vec2::splat(4.0 * k),
-            Vec2::splat(8.0 * k),
-            rgba(255, 240, 120, 1.0),
-            4.0 * k,
-        );
         let f = Vec2::new(-s.yaw.sin(), -s.yaw.cos());
-        for j in 1..4 {
-            ui.rect(
-                p + f * (j as f32 * 4.0 * k) - Vec2::splat(1.2 * k),
-                Vec2::splat(2.4 * k),
-                rgba(255, 240, 120, 0.9),
-            );
+        for (pad, color) in [(2., rgba(24, 16, 8, 1.)), (0., rgba(255, 224, 70, 1.))] {
+            for j in 0..=4 {
+                let r = (if j == 0 { 5. } else { 2. } + pad) * marker;
+                let at = p + f * (j as f32 * 3.5 * marker);
+                ui.panel(at - Vec2::splat(r), Vec2::splat(2. * r), color, r);
+            }
         }
     }
 }
@@ -1290,7 +1595,7 @@ fn draw_deploy(s: &mut Session, assets: &mut Assets, world: &mut World, ui: &mut
         let (class, choice) = (s.class_choice, s.spawn_choice);
         crate::game::request_spawn(s, class, choice);
     }
-    let controls = "WASD move (on horseback: W/S pace, A/D rein) · Shift run or gallop · Space jump · Mouse look · LMB strike: move the mouse left, right, up or down first to choose the blow · RMB block (match the red marker without a shield) · F kick · X change arms · F1 follow me · F2 hold · F3 charge · V view · Tab roll · Esc pause";
+    let controls=assets.bindings.hints("{forward} {left} {back} {right} move   ·   {sprint} sprint   ·   {jump} jump   ·   {attack} attack   ·   {guard} guard   ·   {kick} kick   ·   {switch} weapon   ·   {map} map   ·   {view} camera   ·   {scores} scores   ·   Esc pause");
     ui.paragraph(
         world,
         &mut assets.fonts,
@@ -1299,7 +1604,7 @@ fn draw_deploy(s: &mut Session, assets: &mut Assets, world: &mut World, ui: &mut
         14.0 * k,
         Font::Regular,
         rgba(220, 205, 175, 0.9),
-        controls,
+        &controls,
     );
 }
 
@@ -1392,7 +1697,7 @@ fn draw_pause(
     ui.rect(Vec2::ZERO, size, rgba(6, 4, 2, 0.6));
     if s.options_open {
         let w = 760.0 * k;
-        let origin = Vec2::new(size.x / 2.0 - w / 2.0, size.y / 2.0 - 260.0 * k);
+        let origin = Vec2::new(size.x / 2.0 - w / 2.0, size.y / 2.0 - 380.0 * k);
         let bottom = crate::menu::options_panel(ui, world, fonts, &mut s.options, origin);
         let bw = Vec2::new(220.0 * k, 50.0 * k);
         if ui.button(
