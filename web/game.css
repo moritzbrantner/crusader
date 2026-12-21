@@ -561,9 +561,27 @@ meter::-webkit-meter-optimum-value {
 }
 @media (max-width: 650px) {
   #foe {
-    top: 110px;
+    top: 165px;
     min-width: 120px;
+    font-size: 13px;
   }
+  #stats {
+    padding: 6px 8px;
+  }
+  #weapon {
+    font-size: 12px;
+  }
+  #tools {
+    gap: 3px;
+  }
+  #tools button {
+    padding: 7px 5px;
+  }
+  #notice {
+    max-width: 96vw;
+    width: max-content;
+  }
+
   #notice {
     top: 32%;
   }
@@ -608,5 +626,17 @@ meter::-webkit-meter-optimum-value {
   }
   .sub {
     margin-top: 4px;
+  }
+}
+
+@media (max-width: 650px) and (max-height: 640px) {
+  #foe {
+    top: 127px;
+  }
+  #weapon {
+    display: none;
+  }
+  #notice {
+    top: 31%;
   }
 }

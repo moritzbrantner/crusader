@@ -6,7 +6,9 @@
 
 Pick **Duel**, **Shield clash**, **Cavalry** or **Practice**. Change either fighter, add up to seven allies and eight opponents, and set the opening distance, stance, skill, map and light. The preview stages your matchup. Everyone on a side uses its selected kit. Rounds have no waves or time limit and end when one side falls.
 
-Try **Cavalry → Watch AI**, then press **T** as the lances come down. Use **C** for the overhead or trailing camera, **H** for an unobstructed view and **V** to take over your soldier. **R** resets the sandbox with the same seed. Pause to change the setup.
+Use **Copy setup link** to share a matchup. The link opens the same settings so the recipient can play either way.
+
+Try [**Cavalry**](https://moritzbrantner.github.io/crusader/?preset=cavalry) **→ Watch AI**, then press **T** as the lances come down. Use **C** for the overhead or trailing camera, **H** for an unobstructed view and **V** to take over your soldier. **R** resets the sandbox with the same seed. Pause to change the setup.
 
 **Conquest** runs on all eight maps with 24 fighters per side, banner capture, reinforcements, automatic camp respawns and the 30-minute clock. The browser has its own lighter renderer, HUD and controls. Campaign, multiplayer, the full scenery set and playable camels remain desktop features.
 
