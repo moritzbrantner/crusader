@@ -7,6 +7,7 @@
 use std::collections::HashMap;
 
 use glam::{Mat4, Quat, Vec2, Vec3, Vec4};
+use noise_kernels::{Lattice, simplex2};
 use render_engine::mesh::MeshData;
 use render_engine::world::MaterialId;
 use render_engine::world::{Appearance, Instance, InstanceId, MeshId, ShadowCasting, World};
@@ -577,9 +578,20 @@ fn grass_field(
     let dry = GrassSpecies {
         height: if arid { [0.25, 0.6] } else { [0.35, 0.8] },
         density: if arid { 160.0 } else { 260.0 },
+        clumping: 0.48,
+        cover_clumping: 0.54,
         ..GrassSpecies::TALL_DRY
     };
-    world.set_grass_species(&[GrassSpecies::MEADOW, dry, GrassSpecies::SHORT]);
+    let meadow = GrassSpecies {
+        clumping: 0.38,
+        cover_clumping: 0.44,
+        ..GrassSpecies::MEADOW
+    };
+    let short = GrassSpecies {
+        cover_clumping: 0.34,
+        ..GrassSpecies::SHORT
+    };
+    world.set_grass_species(&[meadow, dry, short]);
     let n = terrain.n;
     let share = |i: usize, j: usize| -> [f32; 3] {
         let mut w = [0.0f32; 3];
@@ -619,12 +631,7 @@ fn grass_field(
                 for i in ti..ti + samples {
                     heights.push(terrain.at(i, j));
                     let w = share(i, j);
-                    let c = [
-                        w[0] * 0.95,
-                        w[1] * if arid { 0.6 } else { 0.85 },
-                        w[2] * 0.8,
-                    ]
-                    .map(|v| (v * 255.0) as u8);
+                    let c = grass_cover(terrain.sample_pos(i, j), w, arid);
                     any |= c.iter().any(|&v| v > 0);
                     coverage.push([c[0], c[1], c[2], 0]);
                 }
@@ -651,4 +658,42 @@ fn grass_field(
 /// How far from the centre the battlefield's grass needs to reach.
 fn layout_extent(_layout: &Layout) -> f32 {
     190.0
+}
+
+/// Two scales of growth break up the grass without moving roads or changing collisions.
+/// Sample in metres so adjacent tiles agree and the patches stay fixed as the camera moves.
+fn grass_cover(p: Vec2, shares: [f32; 3], arid: bool) -> [u8; 3] {
+    if shares == [0.0; 3] {
+        return [0; 3];
+    }
+    const FIELD: Lattice = Lattice::new(0x6772_6173_7301);
+    let sample = |q: Vec2| simplex2(&FIELD, q.x as f64, q.y as f64) as f32;
+    let swath = sample(p / 13.0);
+    let detail = sample(Vec2::new(0.8 * p.x - 0.6 * p.y, 0.6 * p.x + 0.8 * p.y) / 5.3);
+    let growth = (0.90 + 0.42 * swath + 0.24 * detail).clamp(0.25, 1.0);
+    [
+        shares[0] * 0.95,
+        shares[1] * if arid { 0.6 } else { 0.85 },
+        shares[2] * 0.8,
+    ]
+    .map(|v| (v * growth * 255.0).round() as u8)
+}
+
+#[test]
+fn grass_breaks_up_within_meadows_and_dry_slopes_without_spilling_onto_roads() {
+    for (species, arid) in [(0, false), (1, true), (2, false)] {
+        let mut shares = [0.0; 3];
+        shares[species] = 1.0;
+        let mut low = u8::MAX;
+        let mut high = 0;
+        for i in -32..32 {
+            let at = Vec2::new(i as f32 * 2.0, 12.0);
+            let coverage = grass_cover(at, shares, arid);
+            assert_eq!(grass_cover(at, [0.0; 3], arid), [0; 3]);
+            assert_eq!(coverage[(species + 1) % 3], 0);
+            low = low.min(coverage[species]);
+            high = high.max(coverage[species]);
+        }
+        assert!(low > 0 && high - low > 40);
+    }
 }

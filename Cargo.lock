@@ -547,6 +547,7 @@ dependencies = [
  "image",
  "kira",
  "meshopt",
+ "noise-kernels",
  "png",
  "pollster",
  "render-engine",
