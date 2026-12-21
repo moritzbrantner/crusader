@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.4.0-beta.1 — first beta
+
+- Added timed directional parries, counterattack feedback, interrupts for aiming and reloading,
+  and ammunition supply at uncontested friendly banners. Short frames retain kick and weapon
+  switch presses until the next local simulation tick.
+- Added directional hit feedback, a soft wounded vignette, movement and fatigue in the reticle,
+  reload progress, clearer casualty reports, and local banner strength and capture state.
+  World markers use the camera’s actual galloping field of view.
+- Added wrapped headgear, bronze helmet trim, cloth moving in different wind phases, warmer
+  low sunlight and glTF normal and metallic-roughness maps.
+- Reduced distant mesh detail, reused animation and cloth buffers, and cut repeated work in
+  bot targeting, spatial queries and movement. The benchmark reports GPU timestamps where available.
+- Multiplayer now requires wire version 2 for parry events. Update clients and hosts together.
+
 ## 0.3.0 — alpha
 
 Play alone or with others, and learn the game properly first.

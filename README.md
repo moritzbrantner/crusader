@@ -27,9 +27,9 @@ Built on the owner's stack:
 | Settings | [settings](https://github.com/moritzbrantner/settings) | `settings-core`: the options, your name, your servers and the campaign declared, validated, versioned and saved atomically |
 | Networking | [game-server](https://github.com/moritzbrantner/game-server) | server-authoritative matches over WebTransport (HTTP/3, QUIC datagrams): admission, command sequencing, snapshot fragmentation, reconnects within a grace window, graceful drain |
 
-**Status: alpha (0.3).** A tutorial, a campaign and skirmishes alone, and battles with others on
-the local network or on servers. Balance, content and polish are still moving; see
-[CHANGELOG.md](CHANGELOG.md).
+**0.4.0-beta.1** includes solo training, a campaign, skirmishes and networked battles.
+Use the same beta on client and server. Wire version 2 carries timed parries and is
+incompatible with 0.3 servers. See the [changelog](CHANGELOG.md) for gameplay changes.
 
 ## Play
 
@@ -99,6 +99,19 @@ Options, your name and servers, the last menu choices and the campaign are kept 
 that cannot be read is moved aside as `*.unreadable` rather than overwritten. If the game
 crashes it writes `crash.log` there.
 
+### Fighting and holding ground
+
+- Watch the red attack marker. Move the mouse toward it and raise your guard just before
+  impact. Gold marks the parry window, 50 to 250 ms after raising the guard. A matching
+  parry saves your shield and gives you 0.95 seconds to answer. Holding an ordinary block
+  still works. Kicks and couched lances cannot be parried this way.
+- The red arc points toward the source of a hit. For ranged weapons, the crosshair closes
+  as you aim and widens with movement or a tiring bow. Gold means full draw. The bar below
+  the crosshair shows reload progress. Switch to melee to interrupt aiming or reloading.
+- Inside a banner zone the panel shows local strength and progress toward your side on
+  the right. Equal numbers stall capture. At an uncontested friendly banner, each four-second
+  supply pulse restores one missing arrow or bolt, even with your sidearm out.
+
 ### Controls
 
 | | |
@@ -163,13 +176,14 @@ scripts/                fetch-humanoid.sh (asset-tooling releases), import-textu
 cargo test --release --workspace              # battles on every map, controls, cavalry, orders, tutorial, campaign, options, the wire, hosted matches, a game over loopback WebTransport
 cargo clippy --workspace --all-targets
 cargo run --release -p crusader-sim --example full_battle -- acre 48   # a whole battle, minute by minute
-cargo run --release -- --demo --map acre      # watch: your soldier fights by its own brain
-cargo run --release -- --screenshot out.png --map hattin --seconds 30 --view shoulder
-cargo run --release -- --screenshot out.png --view lineup --pose ready   # every class, posed (idle, ready, swing, block, aim, ride)
-cargo run --release -- --screenshot out.png --class templar --view first  # from the saddle
-cargo run --release -- --screenshot /dev/null --seconds 30 --bench 120   # frame cost
-cargo run --release -- --screenshot out.png --view scripted --seconds 60   # play through the real input path
-cargo run --release -- --screenshot out.png --view duel --shots 12 --seconds 3   # two fighters, a strip of frames
+cargo build --release --locked --workspace
+heavy --gpu target/release/crusader --demo --map acre      # watch: your soldier fights by its own brain
+heavy --gpu target/release/crusader --screenshot out.png --map hattin --seconds 30 --view shoulder
+heavy --gpu target/release/crusader --screenshot out.png --view lineup --pose ready   # every class, posed (idle, ready, swing, block, aim, ride)
+heavy --gpu target/release/crusader --screenshot out.png --class templar --view first  # from the saddle
+heavy --gpu target/release/crusader --screenshot /dev/null --map acre --size 48 --seconds 32 --bench 90
+heavy --gpu target/release/crusader --screenshot out.png --view scripted --seconds 60   # play through the real input path
+heavy --gpu target/release/crusader --screenshot out.png --view duel --shots 12 --seconds 3   # two fighters, a strip of frames
 cargo run --release -- --sound-check                  # play every cue, report decoding problems
 ```
 
@@ -182,6 +196,20 @@ saracens`; `--class templar` (any class); `--hour dawn|noon|dusk|night`; `--size
 army. Captures use the default options, not yours, and step the GPU particles every simulated
 frame. `CRUSADER_FPS=1` prints the frame rate; `CRUSADER_ASSETS` points at another humanoid
 folder.
+
+For performance checks, build first and run GPU commands one at a time under
+`heavy --gpu` on a shared workstation. The benchmark reports CPU frame building and
+synchronous rendering plus readback separately. On timestamp-capable GPUs it also reports
+median and p95 GPU pass times for the final fixed view with particles running. These timings
+do not measure windowed FPS. Repeat with `--map hattin --size 96` for a larger open battle.
+For CPU-only comparisons, `cargo test --release --locked -p crusader-sim --test battle
+every_map_builds_and_runs -- --nocapture` prints tick costs and combat totals for all six maps.
+
+Outfits, mounts and equipment share the glTF detail path in `humanoid.rs`. Add new models
+through the existing skinned or rigid loader. Large parts get a compact mesh at load time,
+using the original skin and surface streams. Small or hard-to-simplify parts retain the
+original mesh. The camera selects detail by projected soldier height. Check new gear with
+`--view lineup` and in a moving battle at both close and long range.
 
 A window that is hidden, minimised or on a locked or blanked screen is throttled by the
 compositor (GNOME gives it about one frame a second); the game pauses with it. Measure frame
