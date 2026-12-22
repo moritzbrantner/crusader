@@ -16,6 +16,7 @@ use render_engine::world::{
 
 use crusader_melee::puppet::{self, Cue, Hold, Puppet, Show};
 use crusader_sim::Battle;
+use crusader_sim::army::{Fighter, Soldier};
 use crusader_sim::battle::Corpse;
 use crusader_sim::soldier::*;
 
@@ -492,14 +493,15 @@ fn hold(w: MeleeWeapon) -> (Hold, f32) {
 }
 
 /// What a soldier is doing, `late` seconds before the simulation's last word on it.
-fn show(s: &Soldier, late: f32) -> Show {
-    let stats = s.melee();
+fn show(s: Fighter<'_>, late: f32) -> Show {
+    let stats = s.role.melee();
     let since = |t: f32| (t - late).max(0.0);
     if let Some((_, tip)) = s.lance_world() {
-        let tip = Quat::from_rotation_y(-s.yaw) * (tip - s.pos) - Vec3::Y * s.rise();
+        let back = Quat::from_rotation_y(-s.motion.yaw);
+        let tip = back * (tip - s.motion.pos) - Vec3::Y * s.saddle.rise();
         return Show::Couched { tip };
     }
-    match s.action {
+    match s.hands.action {
         Action::Ready { dir, t } => {
             let u = (since(t) / stats.windup).min(1.0);
             let (hilt, tip) = blade(dir, BladePhase::Ready(u), stats.reach);
@@ -531,6 +533,7 @@ fn show(s: &Soldier, late: f32) -> Show {
         Action::Stagger { t, dur } => Show::Stagger { u: since(t) / dur },
         Action::Aim { t } => Show::Aim {
             draw: s
+                .role
                 .info()
                 .ranged
                 .map_or(1.0, |r| (since(t) / ranged_stats(r).draw).min(1.0)),
@@ -541,28 +544,30 @@ fn show(s: &Soldier, late: f32) -> Show {
 }
 
 /// The cue for a living soldier, between the last two ticks.
-fn cue(s: &Soldier, v: &View, own: bool) -> Cue {
-    let turned = (s.yaw - s.prev_yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU)
+fn cue(s: Soldier<'_>, v: &View, own: bool) -> Cue {
+    let (m, info) = (s.motion, s.info());
+    let turned = (m.yaw - m.prev_yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU)
         - std::f32::consts::PI;
     let (yaw, pitch) = if own {
         v.look
     } else {
-        (s.prev_yaw + turned * v.alpha, s.pitch)
+        (m.prev_yaw + turned * v.alpha, m.pitch)
     };
-    let (hold, length) = hold(s.info().melee);
+    let (hold, length) = hold(info.melee);
     Cue {
-        pos: s.prev_pos.lerp(s.pos, v.alpha),
-        vel: s.vel,
+        pos: m.prev_pos.lerp(m.pos, v.alpha),
+        vel: m.vel,
         yaw,
         pitch,
-        grounded: s.grounded,
+        grounded: m.grounded,
         hold,
         length,
-        shield: s.info().shield.is_some() && s.shield_hp > 0.0,
-        ranged: (s.wield == Wield::Ranged).then(|| s.info().ranged == Some(RangedWeapon::Crossbow)),
-        loaded: s.loaded,
-        mount: s.mount.map(|m| (m.heading, m.speed, m.gait)),
-        show: show(s, (1.0 - v.alpha) * v.step),
+        shield: info.shield.is_some() && s.vitals.shield_hp > 0.0,
+        ranged: (s.hands.wield == Wield::Ranged)
+            .then(|| info.ranged == Some(RangedWeapon::Crossbow)),
+        loaded: s.quiver.loaded,
+        mount: s.saddle.mount.map(|m| (m.heading, m.speed, m.gait)),
+        show: show(s.fighter(), (1.0 - v.alpha) * v.step),
     }
 }
 
@@ -761,7 +766,7 @@ impl Figures {
         out: &mut Vec<Instance>,
         b: &Battle,
         v: &View,
-        fade: impl Fn(usize, &Soldier) -> f32,
+        fade: impl Fn(usize, Soldier) -> f32,
     ) {
         self.frame += 1;
         self.clock += f64::from(v.dt);
@@ -791,7 +796,7 @@ impl Figures {
             let key = fell(c);
             if !self.fallen.contains_key(&key) {
                 let died = self.actors.iter_mut().zip(&b.soldiers).find(|(a, s)| {
-                    !s.alive
+                    !s.vitals.alive
                         && a.class == Some(c.class)
                         && a.seen + 1 == frame
                         && a.cue.is_some_and(|q| q.pos.distance(c.pos) < 1.0)
@@ -804,20 +809,20 @@ impl Figures {
         let mut work: Vec<&mut Actor> = Vec::new();
         for (i, (a, s)) in self.actors.iter_mut().zip(&b.soldiers).enumerate() {
             let own = i == b.player;
-            let d = s.pos - v.eye;
+            let d = s.motion.pos - v.eye;
             let dist = d.length();
             let behind = dist > 8.0 && d.dot(v.dir) < -0.2 * dist;
-            if !s.alive || (!(own && v.first_person) && (behind || dist > 220.0)) {
+            if !s.vitals.alive || (!(own && v.first_person) && (behind || dist > 220.0)) {
                 continue;
             }
             let next = cue(s, v, own);
-            let changed = a.class != Some(s.class)
+            let changed = a.class != Some(s.role.class)
                 || a.cue.is_none_or(|q| {
                     q.pos.distance(next.pos) > 6.0 || (q.mount.is_none() && next.mount.is_some())
                 });
             if changed {
                 a.palette.clear();
-                a.class = Some(s.class);
+                a.class = Some(s.role.class);
             }
             a.cue = Some(next);
             a.own = own && v.first_person;
@@ -878,10 +883,10 @@ impl Figures {
                 level: level(dist),
                 shadow: (dist < 100.0).then_some(dist),
                 fade: fade(i, s),
-                tint: COATS[s.look as usize % COATS.len()],
-                caparison: s.class == Class::Templar,
+                tint: COATS[s.persona.look as usize % COATS.len()],
+                caparison: s.role.class == Class::Templar,
             };
-            let kit = &self.kits[&s.class];
+            let kit = &self.kits[&s.role.class];
             let parts = if a.own {
                 &kit.own
             } else {
@@ -890,7 +895,7 @@ impl Figures {
             let at = Mat4::from_translation(cue.pos + Vec3::Y * a.lift);
             kit.draw(out, parts, skin, at, &draw);
             if let (Some((heading, ..)), Some(skin)) = (cue.mount, a.mount_skin)
-                && s.class != Class::CamelArcher
+                && s.role.class != Class::CamelArcher
             {
                 let kit = &horse.kit;
                 let at = Mat4::from_translation(cue.pos)

@@ -5,17 +5,20 @@ use glam::{Vec2, Vec3};
 
 use crate::Team;
 use crate::ai::{self, Brain};
+use crate::army::{
+    Army, Hands, Motion, Persona, Quiver, Record, Recruit, Role, Seat, Soldier, Vitals,
+};
 use crate::layout::{self, Layout};
 use crate::maps::{self, MapId, MapSpec};
+use crate::march::Batch;
 use crate::nav::Nav;
-use crate::physics::{MoveOutcome, Physics};
+use crate::physics::Physics;
 use crate::rng::Rng;
 use crate::soldier::*;
 use crate::terrain::Terrain;
 
 pub const TICK: f32 = 1.0 / 60.0;
 pub const MATCH_SECONDS: f32 = 30. * 60.;
-const GRAVITY: f32 = 18.0;
 const MISSILE_GRAVITY: f32 = 9.81;
 pub const POINT_RADIUS: f32 = 11.0;
 const MAX_CORPSES: usize = 220;
@@ -180,12 +183,26 @@ pub struct KillEntry {
     pub of_player: bool,
 }
 
-/// Uniform grid of soldier indices for neighbourhood queries.
+/// A living soldier as the grid holds it. Nobody moves between two rebuilds, so `pos` is where
+/// the soldier still stands; whether it still lives is the army's to say.
+#[derive(Clone, Copy, Debug)]
+pub struct Neighbour {
+    pub role: Role,
+    pub pos: Vec3,
+}
+
+impl Neighbour {
+    pub fn id(&self) -> usize {
+        self.role.id as usize
+    }
+}
+
+/// Uniform grid of soldiers for neighbourhood queries. Each cell holds them by ascending id.
 pub struct Grid {
     origin: Vec2,
     cell: f32,
     n: usize,
-    cells: Vec<Vec<usize>>,
+    cells: Vec<Vec<Neighbour>>,
     occupied: Vec<usize>,
 }
 
@@ -210,30 +227,31 @@ impl Grid {
         )
     }
 
-    fn rebuild(&mut self, soldiers: &[Soldier]) {
+    fn rebuild(&mut self, soldiers: &Army) {
         for index in self.occupied.drain(..) {
             self.cells[index].clear();
         }
-        for (i, s) in soldiers.iter().enumerate() {
-            if s.alive {
-                let (x, z) = self.key(s.pos);
+        for s in soldiers.stands() {
+            if s.vitals.alive {
+                let pos = s.motion.pos;
+                let (x, z) = self.key(pos);
                 let index = z * self.n + x;
                 if self.cells[index].is_empty() {
                     self.occupied.push(index);
                 }
-                self.cells[index].push(i);
+                self.cells[index].push(Neighbour { role: *s.role, pos });
             }
         }
     }
 
-    /// Calls `f` with every soldier index in the cells overlapping the disc.
-    pub fn near(&self, p: Vec3, r: f32, mut f: impl FnMut(usize)) {
+    /// Calls `f` with every soldier in the cells overlapping the disc.
+    pub fn near(&self, p: Vec3, r: f32, mut f: impl FnMut(&Neighbour)) {
         let (x0, z0) = self.key(p - Vec3::new(r, 0.0, r));
         let (x1, z1) = self.key(p + Vec3::new(r, 0.0, r));
         for z in z0..=z1 {
             for x in x0..=x1 {
-                for &i in &self.cells[z * self.n + x] {
-                    f(i);
+                for neighbour in &self.cells[z * self.n + x] {
+                    f(neighbour);
                 }
             }
         }
@@ -249,8 +267,7 @@ pub struct Battle {
     pub layout: Layout,
     pub physics: Physics,
     pub nav: Nav,
-    pub soldiers: Vec<Soldier>,
-    pub brains: Vec<Brain>,
+    pub soldiers: Army,
     /// Living attackers per target, valid during this tick’s decision pass.
     pub(crate) attackers: Vec<usize>,
     pub points: Vec<CapturePoint>,
@@ -275,20 +292,12 @@ pub struct Battle {
     pub player_class: Class,
     /// The player's soldier fights by its own brain (demos, captures, tests).
     pub autopilot: bool,
-    /// Soldiers driven by people over the network: their controls come from
-    /// [`Self::human_controls`], and they deploy when they ask ([`Self::spawn_as`]), not with
-    /// the waves.
-    pub humans: Vec<bool>,
-    pub human_controls: Vec<Controls>,
     pub winner: Option<Team>,
     pub grid: Grid,
     /// Next reinforcement wave per team.
     pub next_wave: [f32; 2],
     objective_t: f32,
-    /// The blade's world pose at the end of the previous tick, per soldier.
-    prev_blade: Vec<Option<(Vec3, Vec3)>>,
-    moves: Vec<(u32, Vec3, bool)>,
-    outcomes: Vec<MoveOutcome>,
+    pub(crate) batch: Batch,
     /// Nav field indices of each team's camp.
     pub base_fields: [usize; 2],
     pub stats: [TeamStats; 2],
@@ -357,11 +366,9 @@ impl Battle {
             .collect();
         let np = spec.points.len();
         let mut rng = Rng::new(config.seed ^ spec.seed);
-        let mut soldiers = Vec::new();
-        let mut brains = Vec::new();
+        let mut recruits = Vec::new();
         for team in [Team::Crusaders, Team::Saracens] {
             for k in 0..config.army_size {
-                let id = soldiers.len() as u32;
                 let classes = classes(team);
                 // Army make-up: mostly line infantry, a quarter missile troops.
                 let class = match k % 8 {
@@ -373,54 +380,32 @@ impl Battle {
                     _ => classes[4],
                 };
 
-                let name = soldier_name(&mut rng, team);
-                soldiers.push(Soldier {
-                    id,
-                    team,
-                    class,
-                    name,
-                    alive: false,
-                    respawn_at: 0.0,
-                    pos: Vec3::ZERO,
-                    prev_pos: Vec3::ZERO,
-                    vel: Vec3::ZERO,
-                    yaw: 0.0,
-                    prev_yaw: 0.0,
-                    pitch: 0.0,
-                    grounded: true,
-                    health: 100.0,
-                    action: Action::Idle,
-                    wield: Wield::Melee,
-                    ammo: 0,
-                    loaded: false,
-                    gait: 0.0,
-                    controls: Controls::default(),
-                    is_player: false,
-                    kills: 0,
-                    deaths: 0,
-                    captures: 0,
+                let persona = Persona {
+                    name: soldier_name(&mut rng, team),
                     look: rng.next_u64() as u32,
-                    hurt_t: 10.0,
-                    age: 0.0,
-                    dummy: false,
-                    mount: None,
-                    shield_hp: 0.0,
-                });
+                };
                 let skill = match team == config.player_team {
                     true => 0.45 + rng.range(-0.1, 0.15),
                     false => 0.25 + config.difficulty * 0.55 + rng.range(-0.1, 0.1),
                 };
-                brains.push(Brain::new(&mut rng, skill.clamp(0.1, 0.95), np));
+                recruits.push(Recruit {
+                    team,
+                    class,
+                    persona,
+                    brain: Brain::new(&mut rng, skill.clamp(0.1, 0.95), np),
+                });
             }
         }
+        let n = recruits.len();
+        let mut soldiers = Army::enlist(recruits);
         let player = match config.player_team {
             Team::Crusaders => 0,
             Team::Saracens => config.army_size,
         };
-        soldiers[player].is_player = true;
-        soldiers[player].name = "You".to_string();
-        let player_class = soldiers[player].class;
-        let n = soldiers.len();
+        let mut you = soldiers.at_mut(player);
+        you.role.is_player = true;
+        you.persona.name = "You".to_string();
+        let player_class = you.role.class;
         let mut battle = Self {
             config,
             // Casualties scale with army size, banner pressure costs a fixed
@@ -441,7 +426,6 @@ impl Battle {
             physics,
             nav,
             soldiers,
-            brains,
             attackers: vec![0; n],
             points,
             projectiles: Vec::new(),
@@ -455,14 +439,10 @@ impl Battle {
             player_controls: Controls::default(),
             player_class,
             autopilot: false,
-            humans: vec![false; n],
-            human_controls: vec![Controls::default(); n],
             winner: None,
             next_wave: [12.0, 12.0],
             objective_t: 0.0,
-            prev_blade: vec![None; n],
-            moves: Vec::new(),
-            outcomes: Vec::new(),
+            batch: Batch::default(),
             stats: [TeamStats::default(); 2],
             start_tickets: [0, 0],
         };
@@ -477,11 +457,9 @@ impl Battle {
         // Deploy both armies (the player waits for the spawn screen).
         for i in 0..n {
             if i != battle.player {
-                let camp = battle.soldiers[i]
-                    .class
-                    .mounted()
-                    .then_some(battle.points.len());
-                let spot = battle.pick_spawn(battle.soldiers[i].team, camp);
+                let role = *battle.soldiers.at(i).role;
+                let camp = role.class.mounted().then_some(battle.points.len());
+                let spot = battle.pick_spawn(role.team, camp);
                 battle.spawn(i, spot);
             }
         }
@@ -490,8 +468,8 @@ impl Battle {
         battle
     }
 
-    pub fn player(&self) -> &Soldier {
-        &self.soldiers[self.player]
+    pub fn player(&self) -> Soldier<'_> {
+        self.soldiers.at(self.player)
     }
 
     /// Places where `team` may spawn: its camp (index `points.len()`) and every banner it
@@ -531,52 +509,65 @@ impl Battle {
     }
 
     pub(crate) fn spawn(&mut self, i: usize, at: Vec3) {
-        let s = &mut self.soldiers[i];
-        let info = class_info(s.class);
-        s.alive = true;
-        s.pos = at;
-        s.prev_pos = at;
-        s.vel = Vec3::ZERO;
-        s.health = info.health;
-        s.action = Action::Idle;
-        s.wield = if info.ranged.is_some() {
-            Wield::Ranged
-        } else {
-            Wield::Melee
-        };
-        s.ammo = info.ranged.map(|r| ranged_stats(r).ammo).unwrap_or(0);
-        s.loaded = info.ranged == Some(RangedWeapon::Crossbow);
-        s.age = 0.0;
-        s.hurt_t = 10.0;
+        let mut s = self.soldiers.at_mut(i);
+        let id = s.role.id;
+        let class = s.role.class;
+        let info = class_info(class);
         // Face the enemy's camp.
-        let enemy_base = self.spec.bases[1 - team_index(s.team)];
+        let enemy_base = self.spec.bases[1 - team_index(s.role.team)];
         let to = Vec2::new(enemy_base.x - at.x, enemy_base.y - at.z);
-        s.yaw = (-to.x).atan2(-to.y);
-        s.prev_yaw = s.yaw;
-        s.pitch = 0.0;
-        s.mount = s.class.mounted().then_some(Mount {
-            health: s.class.mount_health(),
-            heading: s.yaw,
+        let yaw = (-to.x).atan2(-to.y);
+        *s.motion = Motion {
+            pos: at,
+            prev_pos: at,
+            vel: Vec3::ZERO,
+            yaw,
+            prev_yaw: yaw,
+            pitch: 0.0,
+            ..*s.motion
+        };
+        *s.vitals = Vitals {
+            alive: true,
+            health: info.health,
+            shield_hp: match info.shield {
+                Some(ShieldKind::Kite) => SHIELD_HP_KITE,
+                Some(ShieldKind::Round) => SHIELD_HP_ROUND,
+                None => 0.0,
+            },
+            hurt_t: 10.0,
+            age: 0.0,
+            ..*s.vitals
+        };
+        *s.hands = Hands {
+            action: Action::Idle,
+            wield: if info.ranged.is_some() {
+                Wield::Ranged
+            } else {
+                Wield::Melee
+            },
+            prev_blade: None,
+        };
+        *s.quiver = Quiver {
+            ammo: info.ranged.map(|r| ranged_stats(r).ammo).unwrap_or(0),
+            loaded: info.ranged == Some(RangedWeapon::Crossbow),
+        };
+        s.saddle.mount = class.mounted().then_some(Mount {
+            health: class.mount_health(),
+            heading: yaw,
             speed: 0.0,
             trample_t: 1.0,
             gait: 0.0,
         });
-        s.shield_hp = match info.shield {
-            Some(ShieldKind::Kite) => SHIELD_HP_KITE,
-            Some(ShieldKind::Round) => SHIELD_HP_ROUND,
-            None => 0.0,
-        };
+        s.brain.reset();
         self.physics.set_soldier_radius(
-            s.id,
-            if s.mount.is_some() {
+            id,
+            if class.mounted() {
                 0.62
             } else {
                 crate::physics::SOLDIER_RADIUS
             },
         );
-        self.physics.add_soldier(s.id, at);
-        self.prev_blade[i] = None;
-        self.brains[i].reset();
+        self.physics.add_soldier(id, at);
         self.events.push(Event::Spawn { soldier: i });
     }
 
@@ -593,20 +584,19 @@ impl Battle {
 
     /// Deploys soldier `p` (a player's, local or remote) as `class` at spawn option `choice`.
     pub fn spawn_as(&mut self, p: usize, class: Class, choice: usize) -> bool {
-        if self.soldiers[p].alive
-            || self.tickets[team_index(self.soldiers[p].team)] <= 0
-            || self.winner.is_some()
-        {
+        let s = self.soldiers.at(p);
+        let team = s.role.team;
+        if s.vitals.alive || self.tickets[team_index(team)] <= 0 || self.winner.is_some() {
             return false;
         }
-        self.soldiers[p].class = class;
+        self.soldiers.at_mut(p).role.class = class;
         // Horses are kept in the camp.
         let choice = if class.mounted() {
             self.points.len()
         } else {
             choice
         };
-        let at = self.pick_spawn(self.soldiers[p].team, Some(choice));
+        let at = self.pick_spawn(team, Some(choice));
         self.spawn(p, at);
         true
     }
@@ -622,215 +612,71 @@ impl Battle {
 
         // Preserve sequential targeting: later soldiers see earlier decisions this tick.
         self.attackers.fill(0);
-        for (s, brain) in self.soldiers.iter().zip(&self.brains) {
-            if s.alive
-                && let Some(j) = brain.target
-            {
-                self.attackers[j] += 1;
-            }
+        for j in self.soldiers.targets() {
+            self.attackers[j] += 1;
         }
         // Brains and the player decide.
         for i in 0..self.soldiers.len() {
-            if !self.soldiers[i].alive {
+            let s = self.soldiers.at(i);
+            if !s.vitals.alive {
                 continue;
             }
-            if self.soldiers[i].dummy {
-                let s = &mut self.soldiers[i];
-                let held = match s.action {
+            let mut thought = None;
+            let controls = if s.role.dummy {
+                let held = match s.hands.action {
                     Action::Block { dir, .. } => Some(dir),
                     _ => None,
                 };
-                s.controls = Controls {
-                    yaw: s.yaw,
+                Controls {
+                    yaw: s.motion.yaw,
                     block: held.is_some(),
                     block_dir: held,
                     ..Controls::default()
-                };
-                continue;
-            }
-            let controls = if self.humans[i] {
-                self.human_controls[i]
+                }
+            } else if s.seat.human {
+                s.seat.controls
             } else if i == self.player && !self.autopilot {
                 self.player_controls
             } else {
-                if let Some(j) = self.brains[i].target {
+                if let Some(j) = s.brain.target {
                     self.attackers[j] -= 1;
                 }
-                let controls = ai::think(self, i);
-                if let Some(j) = self.brains[i].target {
+                let mut rng = self.rng.clone();
+                let (brain, controls) = ai::think(self, s, &mut rng);
+                self.rng = rng;
+                if let Some(j) = brain.target {
                     self.attackers[j] += 1;
                 }
+                thought = Some(brain);
                 controls
             };
-            self.soldiers[i].controls = controls;
+            let mut mind = self.soldiers.mind(i);
+            *mind.controls = controls;
+            if let Some(brain) = thought {
+                *mind.brain = brain;
+            }
         }
 
         // Hands: blows, blocks, missiles.
         for i in 0..self.soldiers.len() {
-            if self.soldiers[i].alive {
-                self.act(i, dt);
-            }
+            self.act(i, dt);
         }
 
-        // Feet: one physics batch for everyone.
-        self.moves.clear();
-        for s in &mut self.soldiers {
-            if !s.alive {
-                continue;
-            }
-            s.prev_pos = s.pos;
-            s.prev_yaw = s.yaw;
-            s.age += dt;
-            s.hurt_t += dt;
-            let c = s.controls;
-            s.yaw = c.yaw;
-            s.pitch = c.pitch.clamp(-1.45, 1.45);
-            let info = class_info(s.class);
-            if let Some(mut m) = s.mount {
-                // The horse: W and S its pace, A and D turn it; Shift gallops.
-                let throttle = c.movement.y;
-                let top = if c.sprint { GALLOP } else { CANTER }
-                    * if s.class == Class::CamelArcher {
-                        0.8
-                    } else {
-                        1.0
-                    };
-                let target = if throttle > 0.1 {
-                    top * throttle.min(1.0)
-                } else if throttle < -0.1 {
-                    -1.2
-                } else {
-                    0.0
-                };
-                let accel = if target > m.speed { 3.0 } else { 5.5 };
-                m.speed += (target - m.speed).clamp(-accel * dt, accel * dt);
-                m.trample_t += dt;
-                if m.trample_t < 0.35 {
-                    m.speed *= 1.0 - 1.5 * dt;
-                }
-                let turn = (2.3 - 0.13 * m.speed.abs()).max(0.9);
-                m.heading -= c.movement.x.clamp(-1.0, 1.0) * turn * dt;
-                let fwd = Vec3::new(-m.heading.sin(), 0.0, -m.heading.cos());
-                s.vel.x = fwd.x * m.speed;
-                s.vel.z = fwd.z * m.speed;
-                let desired = if s.grounded && s.vel.y <= 0.0 {
-                    s.vel.y = 0.0;
-                    Vec3::new(s.vel.x * dt, -0.004, s.vel.z * dt)
-                } else {
-                    s.vel.y = (s.vel.y - GRAVITY * dt).max(-30.0);
-                    s.vel * dt
-                };
-                m.gait += m.speed.abs() * dt;
-                s.mount = Some(m);
-                self.moves.push((s.id, desired, s.grounded));
-                continue;
-            }
-            let mut wish = Vec2::new(c.movement.x, c.movement.y);
-            if wish.length() > 1.0 {
-                wish = wish.normalize();
-            }
-            let back = wish.y < -0.1;
-            let sprinting = c.sprint
-                && wish.y > 0.3
-                && matches!(s.action, Action::Idle | Action::Switch { .. });
-            let mut speed = info.speed * s.action.move_factor();
-            if sprinting {
-                speed *= 1.75;
-            }
-            if back {
-                speed *= 0.7;
-            }
-            let fwd = Vec3::new(-s.yaw.sin(), 0.0, -s.yaw.cos());
-            let right = Vec3::new(s.yaw.cos(), 0.0, -s.yaw.sin());
-            let target = (right * wish.x + fwd * wish.y) * speed;
-            let accel = if s.grounded { 22.0 } else { 3.0 };
-            let horiz = Vec3::new(s.vel.x, 0.0, s.vel.z);
-            let delta = target - horiz;
-            let step = (accel * dt).min(delta.length());
-            let horiz = horiz + delta.normalize_or_zero() * step;
-            s.vel.x = horiz.x;
-            s.vel.z = horiz.z;
-            if s.grounded
-                && c.jump
-                && matches!(
-                    s.action,
-                    Action::Idle | Action::Block { .. } | Action::Ready { .. }
-                )
-            {
-                s.vel.y = 4.8;
-                s.grounded = false;
-                self.events.push(Event::Jump {
-                    soldier: s.id as usize,
-                });
-            }
-            // On the ground a man presses lightly into it and the controller follows the slope;
-            // only off it does he fall.
-            let desired = if s.grounded && s.vel.y <= 0.0 {
-                s.vel.y = 0.0;
-                Vec3::new(s.vel.x * dt, -0.004, s.vel.z * dt)
-            } else {
-                s.vel.y = (s.vel.y - GRAVITY * dt).max(-30.0);
-                s.vel * dt
-            };
-            self.moves.push((s.id, desired, s.grounded));
-        }
-        let mut outcomes = std::mem::take(&mut self.outcomes);
-        self.physics.move_soldiers(&self.moves, &mut outcomes);
-        let half = self.spec.play_half;
-        for (k, &(id, _, _)) in self.moves.iter().enumerate() {
-            let s = &mut self.soldiers[id as usize];
-            let o = outcomes[k];
-            if o.feet == Vec3::ZERO && o.moved == Vec3::ZERO {
-                continue;
-            }
-            let old = s.pos;
-            s.pos = o.feet;
-            s.grounded = o.grounded;
-            if s.grounded && s.vel.y < 0.0 {
-                s.vel.y = 0.0;
-            }
-            let actual = (s.pos - old) / dt;
-            s.vel.x = actual.x;
-            s.vel.z = actual.z;
-            s.gait += Vec2::new(s.pos.x - old.x, s.pos.z - old.z).length() / 2.6;
-            if let Some(m) = &mut s.mount {
-                // A wall or a crowd stops the horse.
-                let fwd = Vec3::new(-m.heading.sin(), 0.0, -m.heading.cos());
-                let along = actual.dot(fwd);
-                if m.speed > 0.5 && along < m.speed * 0.6 {
-                    m.speed = along.max(0.0);
-                }
-            }
-            // Keep everyone on the battlefield.
-            let clamped = Vec3::new(
-                s.pos.x.clamp(-half, half),
-                s.pos.y,
-                s.pos.z.clamp(-half, half),
-            );
-            if clamped != s.pos || s.pos.y < self.terrain.height(s.pos.x, s.pos.z) - 2.0 {
-                let ground = self.terrain.height(clamped.x, clamped.z);
-                let p = Vec3::new(clamped.x, s.pos.y.max(ground), clamped.z);
-                s.pos = p;
-                self.physics.place_soldier(id, p);
-            }
-        }
-        self.outcomes = outcomes;
+        self.march(dt);
         // Drowning in the sea.
-        for i in 0..self.soldiers.len() {
-            let s = &self.soldiers[i];
-            if s.alive && self.terrain.has_sea && s.pos.y < crate::terrain::WATER_LEVEL - 1.2 {
-                self.kill(i, None, Vec3::Y, BodyPart::Body, "the sea");
+        if self.terrain.has_sea {
+            for i in 0..self.soldiers.len() {
+                let s = self.soldiers.fighter(i);
+                if s.vitals.alive && s.motion.pos.y < crate::terrain::WATER_LEVEL - 1.2 {
+                    self.kill(i, None, Vec3::Y, BodyPart::Body, "the sea");
+                }
             }
         }
 
         self.grid.rebuild(&self.soldiers);
         // Blows land after everyone moved.
         for i in 0..self.soldiers.len() {
-            if self.soldiers[i].alive {
-                self.resolve_blow(i);
-            } else {
-                self.prev_blade[i] = None;
-            }
+            self.resolve_blow(i);
         }
         self.trample();
         self.fly_missiles(dt);
@@ -873,17 +719,18 @@ impl Battle {
             self.stone = None;
             self.events.push(Event::StoneImpact { pos: stone.target });
             for i in 0..self.soldiers.len() {
-                let soldier = &self.soldiers[i];
-                let delta = soldier.pos - stone.target;
+                let soldier = self.soldiers.at(i);
+                let pos = soldier.motion.pos;
+                let delta = pos - stone.target;
                 let scale = 1. - delta.length() / stone.radius();
-                if soldier.alive && scale > 0. {
+                if soldier.vitals.alive && scale > 0. {
                     self.damage(
                         i,
                         None,
                         scale * if stone.heavy { 155. } else { 115. },
                         BodyPart::Body,
                         DamageType::Blunt,
-                        soldier.pos,
+                        pos,
                         delta.normalize_or(Vec3::Y),
                         true,
                         if stone.heavy { "trebuchet" } else { "mangonel" },
@@ -897,12 +744,17 @@ impl Battle {
 
     /// The action state machine of soldier `i`.
     fn act(&mut self, i: usize, dt: f32) {
-        let s = &self.soldiers[i];
-        let c = s.controls;
-        let info = s.info();
-        let stats = s.melee();
-        let mut action = s.action;
-        let wield = s.wield;
+        let mut s = self.soldiers.arms(i);
+        if !s.vitals.alive {
+            return;
+        }
+        let c = *s.controls;
+        let info = s.role.info();
+        let stats = s.role.melee();
+        let mut action = s.hands.action;
+        let wield = s.hands.wield;
+        let pos = s.motion.pos;
+        let mut quiver = *s.quiver;
         let mut fire = None;
         let mut start_swing = None;
         let mut kick_now = false;
@@ -912,16 +764,15 @@ impl Battle {
                 if c.switch_weapon && info.ranged.is_some() {
                     action = Action::Switch { t: 0.0 };
                 } else if wield == Wield::Ranged {
-                    let loaded = s.loaded;
-                    if !s.loaded && s.ammo == 0 {
+                    if !quiver.loaded && quiver.ammo == 0 {
                         action = Action::Switch { t: 0.0 };
-                    } else if !s.loaded {
+                    } else if !quiver.loaded {
                         let r = ranged_stats(info.ranged.unwrap_or(RangedWeapon::CompositeBow));
                         action = Action::Reload {
                             t: 0.0,
                             dur: r.reload,
                         };
-                    } else if c.attack && loaded {
+                    } else if c.attack {
                         action = Action::Aim { t: 0.0 };
                     } else if c.kick {
                         action = Action::Kick {
@@ -1030,9 +881,7 @@ impl Battle {
                 *t += dt;
                 if *t >= *dur {
                     action = Action::Idle;
-                    if self.soldiers[i].ammo > 0 {
-                        self.soldiers[i].loaded = true;
-                    }
+                    quiver.loaded |= quiver.ammo > 0;
                 }
             }
             Action::Switch { t } => {
@@ -1052,17 +901,16 @@ impl Battle {
                 t: 0.0,
                 hit: false,
             };
-            let s = &self.soldiers[i];
             self.events.push(Event::Swing {
                 soldier: i,
-                pos: s.pos + Vec3::Y * 1.4,
+                pos: pos + Vec3::Y * 1.4,
                 heavy: stats.two_handed || dir == AttackDir::Overhead,
             });
         }
-        let s = &mut self.soldiers[i];
-        s.action = action;
+        s.hands.action = action;
+        *s.quiver = quiver;
         if let Some(w) = switch_to {
-            s.wield = w;
+            s.hands.wield = w;
         }
         if let Some((r, draw, held)) = fire {
             self.fire(i, r, draw, held);
@@ -1073,32 +921,33 @@ impl Battle {
     }
 
     fn fire(&mut self, i: usize, r: RangedStats, draw: f32, held: f32) {
-        let s = &self.soldiers[i];
-        if s.ammo == 0 {
+        let s = self.soldiers.at(i);
+        if s.quiver.ammo == 0 {
             return;
         }
         let bolt = s.info().ranged == Some(RangedWeapon::Crossbow);
-        let spread = r.aim_spread(held, s.vel);
-        let dir = s.look_dir();
-        let right = s.right();
+        let vel = s.motion.vel;
+        let spread = r.aim_spread(held, vel);
+        let dir = s.motion.look_dir();
+        let right = s.motion.right();
         let up = right.cross(dir).normalize_or_zero();
         let dir = (dir + right * self.rng.normal() * spread + up * self.rng.normal() * spread)
             .normalize();
         let speed = r.speed * (0.45 + 0.55 * draw);
-        let origin = s.eye() + right * 0.08 - Vec3::Y * 0.06 + dir * 0.4;
+        let origin = s.fighter().eye() + right * 0.08 - Vec3::Y * 0.06 + dir * 0.4;
         self.projectiles.push(Projectile {
             pos: origin,
-            vel: dir * speed + s.vel * 0.5,
+            vel: dir * speed + vel * 0.5,
             owner: i,
-            team: s.team,
+            team: s.role.team,
             damage: r.damage,
             launch_speed: speed,
             bolt,
             age: 0.0,
         });
-        let s = &mut self.soldiers[i];
-        s.ammo -= 1;
-        s.loaded = false;
+        let mut s = self.soldiers.at_mut(i);
+        s.quiver.ammo -= 1;
+        s.quiver.loaded = false;
         self.events.push(Event::Shot {
             soldier: i,
             pos: origin,
@@ -1107,44 +956,40 @@ impl Battle {
     }
 
     fn kick(&mut self, i: usize) {
-        let a = &self.soldiers[i];
-        let (pos, fwd, team) = (a.pos, a.forward(), a.team);
+        let a = self.soldiers.at(i);
+        let (pos, fwd, team) = (a.motion.pos, a.motion.forward(), a.role.team);
         let mut best: Option<(usize, f32)> = None;
-        self.grid.near(pos, 2.0, |j| {
-            if j == i {
+        self.grid.near(pos, 2.0, |o| {
+            if o.role.team == team {
                 return;
             }
-            let v = &self.soldiers[j];
-            if !v.alive || v.team == team {
-                return;
-            }
-            let d = v.pos - pos;
+            let d = o.pos - pos;
             let dist = Vec2::new(d.x, d.z).length();
             if dist < 1.45
                 && d.y.abs() < 1.0
                 && fwd.dot(d.normalize_or_zero()) > 0.6
                 && best.is_none_or(|(_, bd)| dist < bd)
+                && self.soldiers.fighter(o.id()).vitals.alive
             {
-                best = Some((j, dist));
+                best = Some((o.id(), dist));
             }
         });
         if let Some((j, _)) = best {
-            let blocking = matches!(self.soldiers[j].action, Action::Block { .. });
-            let v = &mut self.soldiers[j];
-            v.action = Action::Stagger {
+            let mut v = self.soldiers.at_mut(j);
+            let blocking = matches!(v.hands.action, Action::Block { .. });
+            v.hands.action = Action::Stagger {
                 t: 0.0,
                 dur: if blocking { 0.95 } else { 0.55 },
             };
-            v.vel += fwd * 3.0;
-            v.health -= 4.0;
-            v.hurt_t = 0.0;
-            let at = v.pos + Vec3::Y * 1.0;
+            v.motion.vel += fwd * 3.0;
+            v.vitals.health -= 4.0;
+            v.vitals.hurt_t = 0.0;
             self.events.push(Event::Kick {
                 attacker: i,
                 victim: j,
-                pos: at,
+                pos: v.motion.pos + Vec3::Y * 1.0,
             });
-            if self.soldiers[j].health <= 0.0 {
+            if v.vitals.health <= 0.0 {
                 self.kill(j, Some(i), fwd, BodyPart::Body, "a kick");
             }
         }
@@ -1152,14 +997,19 @@ impl Battle {
 
     /// Sweeps soldier `i`'s blade from its last pose to its current one.
     fn resolve_blow(&mut self, i: usize) {
-        let couched = self.soldiers[i].couched();
-        let now = if couched {
-            self.soldiers[i].lance_world()
+        let a = self.soldiers.fighter(i);
+        let couched = a.couched();
+        let now = if !a.vitals.alive {
+            None
+        } else if couched {
+            a.lance_world()
         } else {
-            self.soldiers[i].blade_world()
+            a.blade_world()
         };
-        let prev = self.prev_blade[i];
-        self.prev_blade[i] = now;
+        let prev = a.hands.prev_blade;
+        if now.is_some() || prev.is_some() {
+            self.soldiers.arms(i).hands.prev_blade = now;
+        }
         if couched {
             if let (Some(now), Some(prev)) = (now, prev) {
                 self.resolve_lance(i, prev, now);
@@ -1170,16 +1020,17 @@ impl Battle {
         let (Some((h1, p1)), Some((h0, p0))) = (now, prev) else {
             return;
         };
-        let Action::Swing { dir, t, hit } = self.soldiers[i].action else {
+        let a = self.soldiers.fighter(i);
+        let Action::Swing { dir, t, hit } = a.hands.action else {
             return;
         };
-        let stats = self.soldiers[i].melee();
+        let stats = a.role.melee();
         let u = t / stats.swing;
         if hit || !(0.18..=0.9).contains(&u) {
             return;
         }
-        let attacker_pos = self.soldiers[i].pos;
-        let team = self.soldiers[i].team;
+        let attacker_pos = a.motion.pos;
+        let team = a.role.team;
         // A blade striking a wall glances off.
         if u < 0.75
             && let Some(w) = self.physics.ray(p0, p1 - p0)
@@ -1189,7 +1040,7 @@ impl Battle {
                 soldier: i,
                 pos: w.point,
             });
-            self.soldiers[i].action = Action::Recover {
+            self.soldiers.at_mut(i).hands.action = Action::Recover {
                 t: 0.0,
                 dur: 0.55,
                 dir,
@@ -1199,15 +1050,17 @@ impl Battle {
         }
         let mut best: Option<(usize, BodyPart, Vec3, f32)> = None;
         let soldiers = &self.soldiers;
-        self.grid.near(attacker_pos, stats.reach + 2.5, |j| {
-            if j == i {
+        self.grid.near(attacker_pos, stats.reach + 2.5, |o| {
+            if o.role.team == team {
                 return;
             }
-            let v = &soldiers[j];
-            if !v.alive || v.team == team {
+            let j = o.id();
+            let v = soldiers.fighter(j);
+            if !v.vitals.alive {
                 return;
             }
-            let vols = all_volumes(v);
+            let vols = all_volumes(v.motion, v.saddle);
+            let dist = (v.motion.pos - attacker_pos).length();
             for k in 0..5 {
                 let s = 0.35 + 0.65 * k as f32 / 4.0;
                 let a = h0.lerp(p0, s);
@@ -1216,7 +1069,6 @@ impl Battle {
                     let (d, along) = segment_distance(a, b, q0, q1);
                     if d < r + 0.03 {
                         let point = a.lerp(b, along);
-                        let dist = (v.pos - attacker_pos).length();
                         if best.is_none_or(|(_, _, _, bd)| dist < bd) {
                             best = Some((j, part, point, dist));
                         }
@@ -1226,36 +1078,30 @@ impl Battle {
             // The blade's whole length now, for close blows.
             for &(part, q0, q1, r) in &vols {
                 let (d, along) = segment_distance(h1, p1, q0, q1);
-                if d < r {
-                    let dist = (v.pos - attacker_pos).length();
-                    if best.is_none_or(|(_, _, _, bd)| dist < bd) {
-                        best = Some((j, part, h1.lerp(p1, along), dist));
-                    }
+                if d < r && best.is_none_or(|(_, _, _, bd)| dist < bd) {
+                    best = Some((j, part, h1.lerp(p1, along), dist));
                 }
             }
         });
         let Some((j, part, point, _)) = best else {
             return;
         };
-        if let Action::Swing { hit, .. } = &mut self.soldiers[i].action {
-            *hit = true;
-        }
         // Blocked?
         if let Some(shield) = self.blocks(j, attacker_pos, Some(dir)) {
-            let parry = matches!(self.soldiers[j].action, Action::Block { dir: guard, t }
+            let mut v = self.soldiers.at_mut(j);
+            let parry = matches!(v.hands.action, Action::Block { dir: guard, t }
                 if guard == dir.mirrored() && t <= PARRY_WINDOW);
-            self.soldiers[i].action = Action::Recover {
+            if !shield && !parry {
+                v.hands.action = Action::Stagger { t: 0.0, dur: 0.12 };
+            }
+            let push = (v.motion.pos - attacker_pos).normalize_or_zero();
+            v.motion.vel += push * if stats.two_handed { 2.5 } else { 1.0 };
+            self.soldiers.at_mut(i).hands.action = Action::Recover {
                 t: 0.0,
                 dur: if parry { 0.95 } else { 0.6 },
                 dir,
                 bounced: true,
             };
-            let v = &mut self.soldiers[j];
-            if !shield && !parry {
-                v.action = Action::Stagger { t: 0.0, dur: 0.12 };
-            }
-            let push = (v.pos - attacker_pos).normalize_or_zero();
-            v.vel += push * if stats.two_handed { 2.5 } else { 1.0 };
             self.events.push(Event::Blocked {
                 attacker: i,
                 defender: j,
@@ -1266,7 +1112,7 @@ impl Battle {
             if shield && !parry {
                 // Axes, maces and great swords hew shields apart.
                 let heavy = matches!(
-                    self.soldiers[i].info().melee,
+                    self.soldiers.at(i).info().melee,
                     MeleeWeapon::BeardedAxe | MeleeWeapon::Mace | MeleeWeapon::GreatSword
                 );
                 let wear = stats.damage[dir.index()] * if heavy { 2.2 } else { 0.9 };
@@ -1274,10 +1120,10 @@ impl Battle {
             }
             return;
         }
-        let a = &self.soldiers[i];
-        let v = &self.soldiers[j];
-        let to_v = (v.pos - a.pos).normalize_or_zero();
-        let rel = (a.vel - v.vel).dot(to_v);
+        let a = self.soldiers.at(i);
+        let v = self.soldiers.at(j);
+        let to_v = (v.motion.pos - a.motion.pos).normalize_or_zero();
+        let rel = (a.motion.vel - v.motion.vel).dot(to_v);
         let speed_bonus = 1.0 + (rel * 0.09).clamp(-0.2, 0.5);
         let timing = if u < 0.3 { 0.7 } else { 1.0 };
         let armour = v.info().armour;
@@ -1295,7 +1141,7 @@ impl Battle {
             * mult
             * armour_factor(arm, kind)
             * self.rng.range(0.9, 1.1);
-        self.soldiers[i].action = Action::Recover {
+        self.soldiers.at_mut(i).hands.action = Action::Recover {
             t: 0.0,
             dur: stats.recover,
             dir,
@@ -1317,15 +1163,16 @@ impl Battle {
     /// Whether `j` stops a blow from `from` (shield or matching parry); `Some(true)` with the
     /// shield.
     fn blocks(&self, j: usize, from: Vec3, dir: Option<AttackDir>) -> Option<bool> {
-        let v = &self.soldiers[j];
-        let Action::Block { dir: bdir, t } = v.action else {
+        let v = self.soldiers.fighter(j);
+        let Action::Block { dir: bdir, t } = v.hands.action else {
             return None;
         };
         if t < GUARD_START {
             return None;
         }
-        let to = (from - v.pos).normalize_or_zero();
+        let to = (from - v.motion.pos).normalize_or_zero();
         let facing = v
+            .motion
             .forward()
             .dot(Vec3::new(to.x, 0.0, to.z).normalize_or_zero());
         if v.has_shield() {
@@ -1352,7 +1199,7 @@ impl Battle {
     ) {
         if part == BodyPart::Horse {
             let mut fell = false;
-            if let Some(m) = &mut self.soldiers[j].mount {
+            if let Some(m) = &mut self.soldiers.at_mut(j).saddle.mount {
                 m.health -= damage;
                 fell = m.health <= 0.0;
             }
@@ -1372,17 +1219,19 @@ impl Battle {
             }
             return;
         }
-        let v = &mut self.soldiers[j];
-        v.health -= damage;
-        v.hurt_t = 0.0;
-        v.vel += Vec3::new(dir.x, 0.0, dir.z) * (damage * 0.03).min(2.0);
-        let interrupt = damage > 14.0 && !matches!(v.action, Action::Swing { t, .. } if t > 0.15);
+        let mut v = self.soldiers.at_mut(j);
+        v.vitals.health -= damage;
+        v.vitals.hurt_t = 0.0;
+        v.motion.vel += Vec3::new(dir.x, 0.0, dir.z) * (damage * 0.03).min(2.0);
+        let interrupt =
+            damage > 14.0 && !matches!(v.hands.action, Action::Swing { t, .. } if t > 0.15);
         if interrupt {
-            v.action = Action::Stagger {
+            v.hands.action = Action::Stagger {
                 t: 0.0,
                 dur: 0.22 + (damage / 160.0).min(0.35),
             };
         }
+        let dead = v.vitals.health <= 0.0;
         if let Some(a) = by {
             self.events.push(Event::Hit {
                 attacker: a,
@@ -1394,7 +1243,7 @@ impl Battle {
                 ranged,
             });
         }
-        if self.soldiers[j].health <= 0.0 {
+        if dead {
             self.kill(j, by, dir, part, weapon);
         }
     }
@@ -1407,62 +1256,62 @@ impl Battle {
         part: BodyPart,
         weapon: &'static str,
     ) {
-        let v = &mut self.soldiers[j];
-        if !v.alive {
+        let mut v = self.soldiers.at_mut(j);
+        if !v.vitals.alive {
             return;
         }
-        v.alive = false;
-        v.deaths += 1;
-        v.health = 0.0;
-        v.action = Action::Idle;
-        let team = v.team;
+        v.vitals.alive = false;
+        v.vitals.health = 0.0;
+        v.vitals.respawn_at = self.time + 5.0;
+        v.record.deaths += 1;
+        v.hands.action = Action::Idle;
+        v.brain.order = None;
+        let role = *v.role;
+        let team = role.team;
         let ti = team_index(team);
-        self.physics.remove_soldier(v.id);
-        if let Some(m) = v.mount.take() {
-            self.corpses.push(Corpse {
-                team,
-                class: v.class,
-                look: v.look,
-                pos: v.pos,
-                yaw: m.heading,
-                fall: Vec3::X,
-                died_at: self.time,
-                horse: true,
-            });
-        }
-        self.corpses.push(Corpse {
+        let pos = v.motion.pos;
+        self.physics.remove_soldier(role.id);
+        let corpse = Corpse {
             team,
-            class: v.class,
-            look: v.look,
-            pos: v.pos,
-            yaw: v.yaw,
+            class: role.class,
+            look: v.persona.look,
+            pos,
+            yaw: v.motion.yaw,
             fall: Vec3::new(dir.x, 0.0, dir.z).normalize_or(Vec3::X),
             died_at: self.time,
             horse: false,
-        });
-        let victim_name = v.name.clone();
-        let pos = v.pos;
+        };
+        if let Some(m) = v.saddle.mount.take() {
+            self.corpses.push(Corpse {
+                yaw: m.heading,
+                fall: Vec3::X,
+                horse: true,
+                ..corpse
+            });
+        }
+        self.corpses.push(corpse);
+        let victim = (v.persona.name.clone(), team);
         // Missiles in the body fall with it.
         self.stuck.retain(|m| m.on.is_none_or(|(s, _, _)| s != j));
-        if self.soldiers[j].is_player {
+        if role.is_player {
             self.dismiss(j);
         }
-        self.brains[j].order = None;
         self.tickets[ti] -= 1;
         self.stats[ti].deaths += 1;
-        if let Some(k) = by {
-            self.soldiers[k].kills += 1;
-            self.stats[team_index(self.soldiers[k].team)].kills += 1;
-        }
-        self.soldiers[j].respawn_at = self.time + 5.0;
+        let killer = by.map(|k| {
+            let mut k = self.soldiers.at_mut(k);
+            k.record.kills += 1;
+            self.stats[team_index(k.role.team)].kills += 1;
+            (k.persona.name.clone(), k.role.team)
+        });
         self.events.push(Event::Death {
             victim: j,
             killer: by,
             pos,
         });
         self.kill_feed.push(KillEntry {
-            killer: by.map(|k| (self.soldiers[k].name.clone(), self.soldiers[k].team)),
-            victim: (victim_name, team),
+            killer,
+            victim,
             weapon,
             headshot: part == BodyPart::Head,
             time: self.time,
@@ -1476,54 +1325,61 @@ impl Battle {
 
     /// A rider whose horse falls: thrown down, afoot from now on.
     fn dismount(&mut self, j: usize, dir: Vec3) {
-        let s = &mut self.soldiers[j];
-        let Some(m) = s.mount.take() else { return };
-        let pos = s.pos;
+        let mut s = self.soldiers.at_mut(j);
+        let Some(m) = s.saddle.mount.take() else {
+            return;
+        };
+        let pos = s.motion.pos;
         self.corpses.push(Corpse {
-            team: s.team,
-            class: s.class,
-            look: s.look,
+            team: s.role.team,
+            class: s.role.class,
+            look: s.persona.look,
             pos,
             yaw: m.heading,
             fall: Vec3::X,
             died_at: self.time,
             horse: true,
         });
-        s.action = Action::Stagger { t: 0.0, dur: 1.3 };
-        s.vel = Vec3::new(dir.x, 0.0, dir.z) * 2.0;
-        s.health -= 12.0;
-        s.hurt_t = 0.0;
+        s.hands.action = Action::Stagger { t: 0.0, dur: 1.3 };
+        s.motion.vel = Vec3::new(dir.x, 0.0, dir.z) * 2.0;
+        s.vitals.health -= 12.0;
+        s.vitals.hurt_t = 0.0;
+        let dead = s.vitals.health <= 0.0;
         // A lance is no weapon afoot: the rider draws a sword.
-        let id = s.id;
+        let id = s.role.id;
         self.physics
             .set_soldier_radius(id, crate::physics::SOLDIER_RADIUS);
         self.physics.place_soldier(id, pos);
         self.events.push(Event::Dismounted { soldier: j, pos });
-        if self.soldiers[j].health <= 0.0 {
+        if dead {
             self.kill(j, None, dir, BodyPart::Body, "a fall");
         }
     }
 
     /// A couched lance: its point swept from its last place, striking with the horse's speed.
     fn resolve_lance(&mut self, i: usize, prev: (Vec3, Vec3), now: (Vec3, Vec3)) {
-        let a = &self.soldiers[i];
-        let team = a.team;
-        let from = a.pos;
+        let a = self.soldiers.at(i);
+        let team = a.role.team;
+        let from = a.motion.pos;
         let (_, p0) = prev;
         let (h1, p1) = now;
         let mut best: Option<(usize, BodyPart, Vec3, f32)> = None;
         let soldiers = &self.soldiers;
-        self.grid.near(from, 5.0, |j| {
-            let v = &soldiers[j];
-            if j == i || !v.alive || v.team == team {
+        self.grid.near(from, 5.0, |o| {
+            if o.role.team == team {
                 return;
             }
-            for (part, q0, q1, r) in all_volumes(v) {
+            let j = o.id();
+            let v = soldiers.fighter(j);
+            if !v.vitals.alive {
+                return;
+            }
+            for (part, q0, q1, r) in all_volumes(v.motion, v.saddle) {
                 // The point's path this tick, and the last metre of the shaft.
                 for (s0, s1) in [(p0, p1), (h1.lerp(p1, 0.7), p1)] {
                     let (d, along) = segment_distance(s0, s1, q0, q1);
                     if d < r {
-                        let dist = (v.pos - from).length();
+                        let dist = (v.motion.pos - from).length();
                         if best.is_none_or(|(_, _, _, bd)| dist < bd) {
                             best = Some((j, part, s0.lerp(s1, along), dist));
                         }
@@ -1534,24 +1390,24 @@ impl Battle {
         let Some((j, part, point, _)) = best else {
             return;
         };
-        let a = &self.soldiers[i];
-        let v = &self.soldiers[j];
-        let to = (v.pos - a.pos).normalize_or_zero();
-        let closing = (a.vel - v.vel).dot(to).max(0.0);
+        let a = self.soldiers.at(i);
+        let v = self.soldiers.at(j);
+        let to = (v.motion.pos - a.motion.pos).normalize_or_zero();
+        let closing = (a.motion.vel - v.motion.vel).dot(to).max(0.0);
         let damage_base = 16.0 + closing * 8.5;
         let armour = v.info().armour;
-        self.soldiers[i].action = Action::Recover {
+        self.soldiers.at_mut(i).hands.action = Action::Recover {
             t: 0.0,
             dur: 0.9,
             dir: AttackDir::Thrust,
             bounced: false,
         };
-        if part != BodyPart::Horse && self.blocks(j, self.soldiers[i].pos, None).is_some() {
+        if part != BodyPart::Horse && self.blocks(j, from, None).is_some() {
             // A shield takes the lance, and its bearer is thrown back.
-            let v = &mut self.soldiers[j];
-            v.action = Action::Stagger { t: 0.0, dur: 0.8 };
-            v.vel += to * 3.0;
-            v.health -= damage_base * 0.15;
+            let mut v = self.soldiers.at_mut(j);
+            v.hands.action = Action::Stagger { t: 0.0, dur: 0.8 };
+            v.motion.vel += to * 3.0;
+            v.vitals.health -= damage_base * 0.15;
             self.wear_shield(j, damage_base * 0.8, point);
             self.events.push(Event::Blocked {
                 attacker: i,
@@ -1586,31 +1442,32 @@ impl Battle {
     /// Riders at speed run down the enemy's men afoot.
     fn trample(&mut self) {
         for i in 0..self.soldiers.len() {
-            let a = &self.soldiers[i];
-            let Some(m) = a.mount else { continue };
-            if !a.alive || m.speed < 3.0 || m.trample_t < 0.5 {
+            let a = self.soldiers.fighter(i);
+            let Some(m) = a.saddle.mount else { continue };
+            if !a.vitals.alive || m.speed < 3.0 || m.trample_t < 0.5 {
                 continue;
             }
             let fwd = Vec3::new(-m.heading.sin(), 0.0, -m.heading.cos());
-            let (pos, team, speed) = (a.pos, a.team, m.speed);
+            let (pos, team, speed) = (a.motion.pos, a.role.team, m.speed);
             let mut victim = None;
-            self.grid.near(pos, 2.0, |j| {
-                let v = &self.soldiers[j];
-                if j == i || !v.alive || v.team == team || v.mount.is_some() {
+            self.grid.near(pos, 2.0, |o| {
+                let d = o.pos - pos;
+                if o.role.team == team
+                    || Vec2::new(d.x, d.z).length() >= 1.5
+                    || d.y.abs() >= 1.5
+                    || fwd.dot(d.normalize_or_zero()) <= 0.4
+                {
                     return;
                 }
-                let d = v.pos - pos;
-                if Vec2::new(d.x, d.z).length() < 1.5
-                    && d.y.abs() < 1.5
-                    && fwd.dot(d.normalize_or_zero()) > 0.4
-                {
-                    victim = Some(j);
+                let v = self.soldiers.fighter(o.id());
+                if v.vitals.alive && v.saddle.mount.is_none() {
+                    victim = Some(o.id());
                 }
             });
             if let Some(j) = victim {
-                let defender = &self.soldiers[j];
-                if defender.braced() && defender.forward().dot(-fwd) > 0.7 {
-                    if let Some(m) = &mut self.soldiers[i].mount {
+                let defender = self.soldiers.fighter(j);
+                if defender.braced() && defender.motion.forward().dot(-fwd) > 0.7 {
+                    if let Some(m) = &mut self.soldiers.at_mut(i).saddle.mount {
                         m.speed = 0.;
                         m.trample_t = 0.;
                     }
@@ -1627,15 +1484,15 @@ impl Battle {
                     );
                     continue;
                 }
-                if let Some(m) = &mut self.soldiers[i].mount {
+                if let Some(m) = &mut self.soldiers.at_mut(i).saddle.mount {
                     m.trample_t = 0.0;
                     m.speed *= 0.7;
                 }
-                let v = &mut self.soldiers[j];
-                v.action = Action::Stagger { t: 0.0, dur: 1.0 };
-                v.vel += fwd * (speed * 0.6) + Vec3::Y * 1.5;
+                let mut v = self.soldiers.at_mut(j);
+                v.hands.action = Action::Stagger { t: 0.0, dur: 1.0 };
+                v.motion.vel += fwd * (speed * 0.6) + Vec3::Y * 1.5;
                 let damage = 6.0 + speed * 4.0;
-                let at = v.pos + Vec3::Y * 1.0;
+                let at = v.motion.pos + Vec3::Y * 1.0;
                 self.damage(
                     j,
                     Some(i),
@@ -1667,12 +1524,16 @@ impl Battle {
             let mut best: Option<(usize, BodyPart, f32, Vec3)> = None;
             let soldiers = &self.soldiers;
             let mid = from.lerp(to, 0.5);
-            self.grid.near(mid, along.length() * 0.5 + 2.0, |j| {
-                let v = &soldiers[j];
-                if !v.alive || j == m.owner || v.team == m.team {
+            self.grid.near(mid, along.length() * 0.5 + 2.0, |o| {
+                if o.role.team == m.team {
                     return;
                 }
-                for (part, q0, q1, r) in all_volumes(v) {
+                let j = o.id();
+                let v = soldiers.fighter(j);
+                if !v.vitals.alive {
+                    return;
+                }
+                for (part, q0, q1, r) in all_volumes(v.motion, v.saddle) {
                     let (d, s) = segment_distance(from, to, q0, q1);
                     if d < r && s < world_t && best.is_none_or(|(_, _, bs, _)| s < bs) {
                         best = Some((j, part, s, from.lerp(to, s)));
@@ -1681,33 +1542,32 @@ impl Battle {
             });
             if let Some((j, part, _, at)) = best {
                 let dir = m.vel.normalize_or_zero();
-                let shooter_pos = self.soldiers[m.owner].pos;
-                let v = &self.soldiers[j];
+                let v = self.soldiers.at(j);
                 let from_front = v
+                    .motion
                     .forward()
                     .dot(-Vec3::new(dir.x, 0.0, dir.z).normalize_or_zero())
                     > 0.35;
                 let raise = v.info().shield.is_some()
-                    && v.shield_hp > 0.0
-                    && v.wield == Wield::Melee
+                    && v.vitals.shield_hp > 0.0
+                    && v.hands.wield == Wield::Melee
                     && from_front
-                    && (matches!(v.action, Action::Block { .. })
-                        || (!v.is_player
-                            && matches!(v.action, Action::Idle)
-                            && self.rng.chance(0.3 + 0.3 * self.brains[j].skill)));
-                let local = |p: Vec3, d: Vec3, s: &Soldier| {
-                    let inv = s.rotation().inverse();
-                    (inv * (p - s.pos), inv * d)
-                };
+                    && (matches!(v.hands.action, Action::Block { .. })
+                        || (!v.role.is_player
+                            && matches!(v.hands.action, Action::Idle)
+                            && self.rng.chance(0.3 + 0.3 * v.brain.skill)));
+                let armour = v.info().armour;
+                // It sticks where it struck, in the soldier's own frame.
+                let inv = v.motion.rotation().inverse();
+                let on = Some((j, inv * (at - v.motion.pos), inv * dir));
+                self.push_stuck(StuckMissile {
+                    pos: at,
+                    dir,
+                    bolt: m.bolt,
+                    on,
+                    age: 0.0,
+                });
                 if raise {
-                    let (lp, ld) = local(at, dir, v);
-                    self.push_stuck(StuckMissile {
-                        pos: at,
-                        dir,
-                        bolt: m.bolt,
-                        on: Some((j, lp, ld)),
-                        age: 0.0,
-                    });
                     self.events.push(Event::MissileStuck {
                         pos: at,
                         on_shield: true,
@@ -1723,7 +1583,6 @@ impl Battle {
                     self.wear_shield(j, if m.bolt { 28.0 } else { 14.0 }, at);
                 } else {
                     let speed = m.vel.length() / m.launch_speed.max(1.0);
-                    let armour = v.info().armour;
                     let (mult, arm) = match part {
                         BodyPart::Head => (1.6, armour.head),
                         BodyPart::Body => (1.0, armour.body),
@@ -1735,14 +1594,6 @@ impl Battle {
                         * mult
                         * armour_factor(arm, DamageType::Pierce)
                         * self.rng.range(0.9, 1.1);
-                    let (lp, ld) = local(at, dir, v);
-                    self.push_stuck(StuckMissile {
-                        pos: at,
-                        dir,
-                        bolt: m.bolt,
-                        on: Some((j, lp, ld)),
-                        age: 0.0,
-                    });
                     let weapon = if m.bolt {
                         "a crossbow bolt"
                     } else {
@@ -1760,7 +1611,6 @@ impl Battle {
                         weapon,
                     );
                 }
-                let _ = shooter_pos;
                 self.projectiles.swap_remove(k);
                 continue;
             }
@@ -1791,7 +1641,7 @@ impl Battle {
         // Missiles in living soldiers follow them.
         for m in &mut self.stuck {
             if let Some((j, lp, ld)) = m.on {
-                let s = &self.soldiers[j];
+                let s = self.soldiers.fighter(j).motion;
                 let r = s.rotation();
                 m.pos = s.pos + r * lp;
                 m.dir = r * ld;
@@ -1810,13 +1660,13 @@ impl Battle {
         for p in &mut self.points {
             p.counts = [0, 0];
         }
-        for s in &self.soldiers {
-            if !s.alive {
+        for s in self.soldiers.stands() {
+            if !s.vitals.alive {
                 continue;
             }
             for p in &mut self.points {
-                if p.contains(s.pos) {
-                    p.counts[team_index(s.team)] += 1;
+                if p.contains(s.motion.pos) {
+                    p.counts[team_index(s.role.team)] += 1;
                 }
             }
         }
@@ -1844,9 +1694,9 @@ impl Battle {
                 });
                 if let Some(t) = p.owner {
                     self.stats[team_index(t)].captures += 1;
-                    for s in &mut self.soldiers {
-                        if s.alive && s.team == t && p.contains(s.pos) {
-                            s.captures = s.captures.saturating_add(1);
+                    for mut s in &mut self.soldiers {
+                        if s.vitals.alive && s.role.team == t && p.contains(s.motion.pos) {
+                            s.record.captures = s.record.captures.saturating_add(1);
                         }
                     }
                 }
@@ -1857,16 +1707,16 @@ impl Battle {
         if self.objective_t >= 4.0 {
             self.objective_t -= 4.0;
             // Each supply pulse gives at most one round, even in overlapping zones.
-            for soldier in &mut self.soldiers {
-                if soldier.alive
-                    && let Some(weapon) = soldier.info().ranged
-                    && soldier.ammo < ranged_stats(weapon).ammo
+            for mut s in &mut self.soldiers {
+                if s.vitals.alive
+                    && let Some(weapon) = class_info(s.role.class).ranged
+                    && s.quiver.ammo < ranged_stats(weapon).ammo
                     && self
                         .points
                         .iter()
-                        .any(|p| p.secure_for(soldier.team) && p.contains(soldier.pos))
+                        .any(|p| p.secure_for(s.role.team) && p.contains(s.motion.pos))
                 {
-                    soldier.ammo += 1;
+                    s.quiver.ammo += 1;
                 }
             }
             let held = [
@@ -1934,20 +1784,17 @@ impl Battle {
             self.next_wave[t] = self.time + interval;
             let mut any = false;
             for i in 0..self.soldiers.len() {
-                let s = &self.soldiers[i];
-                if s.team != team
-                    || s.alive
+                let s = self.soldiers.at(i);
+                if s.role.team != team
+                    || s.vitals.alive
                     || (i == self.player && !self.autopilot)
-                    || self.humans[i]
+                    || s.seat.human
                     || self.tickets[t] <= 0
                 {
                     continue;
                 }
-                if s.respawn_at <= self.time && s.deaths > 0 {
-                    let camp = self.soldiers[i]
-                        .class
-                        .mounted()
-                        .then_some(self.points.len());
+                if s.vitals.respawn_at <= self.time && s.record.deaths > 0 {
+                    let camp = s.role.class.mounted().then_some(self.points.len());
                     let spot = self.pick_spawn(team, camp);
                     self.spawn(i, spot);
                     any = true;
@@ -1977,7 +1824,7 @@ impl Battle {
     pub fn alive_count(&self, team: Team) -> usize {
         self.soldiers
             .iter()
-            .filter(|s| s.alive && s.team == team)
+            .filter(|s| s.vitals.alive && s.role.team == team)
             .count()
     }
 }
@@ -2005,9 +1852,9 @@ fn soldier_name(rng: &mut Rng, team: Team) -> String {
 
 impl Battle {
     fn dismiss(&mut self, leader: usize) {
-        for brain in &mut self.brains {
-            if brain.leader == leader {
-                brain.order = None;
+        for mut s in &mut self.soldiers {
+            if s.brain.leader == leader {
+                s.brain.order = None;
             }
         }
     }
@@ -2019,31 +1866,30 @@ impl Battle {
     /// Keep a detachment together between orders, filling vacancies from the
     /// nearest unassigned allies. Another player's troops stay under their command.
     pub fn order_by(&mut self, p: usize, order: ai::Order) -> usize {
-        let leader = &self.soldiers[p];
-        if !leader.alive || self.winner.is_some() {
+        let leader = self.soldiers.at(p);
+        if !leader.vitals.alive || self.winner.is_some() {
             return 0;
         }
-        let (at, team, command) = (leader.pos, leader.team, leader.command());
+        let (at, team, command) = (leader.motion.pos, leader.role.team, leader.command());
         let order = match order {
             ai::Order::Hold(_) => ai::Order::Hold(Vec2::new(at.x, at.z)),
             o => o,
         };
         let mut candidates = Vec::new();
         for (i, s) in self.soldiers.iter().enumerate() {
-            let brain = &self.brains[i];
             if i == p
-                || !s.alive
-                || s.team != team
-                || s.dummy
-                || self.humans[i]
+                || !s.vitals.alive
+                || s.role.team != team
+                || s.role.dummy
+                || s.seat.human
                 || (i == self.player && !self.autopilot)
-                || (brain.order.is_some() && brain.leader != p)
+                || (s.brain.order.is_some() && s.brain.leader != p)
             {
                 continue;
             }
-            let distance = s.pos.distance_squared(at);
+            let distance = s.motion.pos.distance_squared(at);
             if distance < command.range.powi(2) {
-                candidates.push((brain.order.is_none(), distance, i));
+                candidates.push((s.brain.order.is_none(), distance, i));
             }
         }
         candidates.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.total_cmp(&b.1)));
@@ -2053,22 +1899,23 @@ impl Battle {
         }
         self.dismiss(p);
         for &(_, _, i) in &candidates {
-            self.brains[i].order = Some(order);
-            self.brains[i].leader = p;
+            let mut s = self.soldiers.at_mut(i);
+            s.brain.order = Some(order);
+            s.brain.leader = p;
         }
         candidates.len()
     }
 
     /// How many of the player's men follow an order, and which.
     pub fn following(&self) -> Option<(crate::ai::Order, usize)> {
-        let team = self.soldiers[self.player].team;
+        let team = self.player().role.team;
         let mut first = None;
         let mut n = 0;
-        for (i, s) in self.soldiers.iter().enumerate() {
-            if s.alive
-                && s.team == team
-                && self.brains[i].leader == self.player
-                && let Some(o) = self.brains[i].order
+        for s in &self.soldiers {
+            if s.vitals.alive
+                && s.role.team == team
+                && s.brain.leader == self.player
+                && let Some(o) = s.brain.order
             {
                 first.get_or_insert(o);
                 n += 1;
@@ -2081,15 +1928,15 @@ impl Battle {
 impl Battle {
     /// A shield takes a blow's wear; at nothing left it splinters and its bearer fights without.
     fn wear_shield(&mut self, j: usize, wear: f32, at: Vec3) {
-        let s = &mut self.soldiers[j];
-        if s.shield_hp <= 0.0 {
+        let mut s = self.soldiers.at_mut(j);
+        if s.vitals.shield_hp <= 0.0 {
             return;
         }
-        s.shield_hp -= wear;
-        if s.shield_hp <= 0.0 {
-            s.shield_hp = 0.0;
-            if matches!(s.action, Action::Block { .. }) {
-                s.action = Action::Stagger { t: 0.0, dur: 0.5 };
+        s.vitals.shield_hp -= wear;
+        if s.vitals.shield_hp <= 0.0 {
+            s.vitals.shield_hp = 0.0;
+            if matches!(s.hands.action, Action::Block { .. }) {
+                s.hands.action = Action::Stagger { t: 0.0, dur: 0.5 };
             }
             // Missiles stuck in it fall with it.
             self.stuck.retain(|m| m.on.is_none_or(|(o, _, _)| o != j));
@@ -2107,52 +1954,52 @@ impl Battle {
     /// or `None` when every soldier of `team` is already someone's.
     pub fn claim_human(&mut self, team: Team) -> Option<usize> {
         // Prefer a bot waiting to deploy, then one on the field farthest from any fight.
-        let candidates = (0..self.soldiers.len()).filter(|&i| {
-            self.soldiers[i].team == team
-                && !self.humans[i]
-                && !self.soldiers[i].dummy
-                && !(i == self.player && !self.autopilot)
-        });
-        let i = candidates.min_by_key(|&i| (self.soldiers[i].alive, self.soldiers[i].kills))?;
-        if self.soldiers[i].alive {
-            let id = self.soldiers[i].id;
-            self.physics.remove_soldier(id);
-            let s = &mut self.soldiers[i];
-            s.alive = false;
-            s.mount = None;
-            s.action = Action::Idle;
+        let (i, _) = self
+            .soldiers
+            .iter()
+            .enumerate()
+            .filter(|(i, s)| {
+                s.role.team == team
+                    && !s.seat.human
+                    && !s.role.dummy
+                    && !(*i == self.player && !self.autopilot)
+            })
+            .min_by_key(|(_, s)| (s.vitals.alive, s.record.kills))?;
+        let mut s = self.soldiers.at_mut(i);
+        if s.vitals.alive {
+            self.physics.remove_soldier(s.role.id);
+            s.vitals.alive = false;
+            s.saddle.mount = None;
+            s.hands.action = Action::Idle;
             // What stuck in the bot leaves with him.
             self.stuck.retain(|m| m.on.is_none_or(|(o, _, _)| o != i));
         }
-        self.brains[i].reset();
-        self.humans[i] = true;
-        self.human_controls[i] = Controls::default();
-        let s = &mut self.soldiers[i];
-        s.is_player = true;
-        s.captures = 0;
-        s.kills = 0;
-        s.deaths = 0;
-        s.respawn_at = self.time;
+        s.brain.reset();
+        *s.seat = Seat {
+            human: true,
+            controls: Controls::default(),
+        };
+        s.role.is_player = true;
+        *s.record = Record::default();
+        s.vitals.respawn_at = self.time;
         Some(i)
     }
 
     /// Hands soldier `i` back to its brain, under a name of its own: it deploys with the next
     /// wave.
     pub fn release_human(&mut self, i: usize) {
-        if i >= self.humans.len() || !self.humans[i] {
+        if !self.soldiers.get(i).is_some_and(|s| s.seat.human) {
             return;
         }
         self.dismiss(i);
-        self.humans[i] = false;
-        self.human_controls[i] = Controls::default();
-        let now = self.time;
-        let s = &mut self.soldiers[i];
-        s.is_player = false;
-        s.name = soldier_name(&mut self.rng, s.team);
+        let mut s = self.soldiers.at_mut(i);
+        *s.seat = Seat::default();
+        s.role.is_player = false;
+        s.persona.name = soldier_name(&mut self.rng, s.role.team);
         // A bot needs a death to be sent in with a wave.
-        s.deaths = s.deaths.max(1);
-        s.respawn_at = s.respawn_at.min(now);
-        self.brains[i].reset();
+        s.record.deaths = s.record.deaths.max(1);
+        s.vitals.respawn_at = s.vitals.respawn_at.min(self.time);
+        s.brain.reset();
     }
 }
 
@@ -2180,14 +2027,14 @@ fn siege_fire_needs_a_secure_camp_and_hits_only_the_marked_ground() {
         let stone = b.stone.unwrap_or_else(|| panic!("no battery on {map:?}"));
         assert_eq!(stone.target, b.points[1].pos);
         assert!(stone.position(b.time + 2.).y > stone.target.y);
-        b.soldiers[1].pos = stone.target;
-        b.soldiers[2].pos = stone.target + Vec3::X * 10.;
-        let safe = b.soldiers[2].health;
+        b.soldiers.at_mut(1).motion.pos = stone.target;
+        b.soldiers.at_mut(2).motion.pos = stone.target + Vec3::X * 10.;
+        let safe = b.soldiers.at(2).vitals.health;
         b.time += stone.flight();
         b.bombard();
         assert!(b.stone.is_none());
-        assert!(b.soldiers[1].hurt_t == 0.);
-        assert_eq!(b.soldiers[2].health, safe);
+        assert!(b.soldiers.at(1).vitals.hurt_t == 0.);
+        assert_eq!(b.soldiers.at(2).vitals.health, safe);
     }
 }
 
@@ -2196,36 +2043,40 @@ fn planted_spears_stop_a_frontal_charge_but_leave_the_flank_open() {
     let mut b = Battle::new(BattleConfig::default());
     let rider = 7;
     let foot = b.config.army_size + 1;
-    for s in &mut b.soldiers {
-        s.alive = false;
+    for mut s in &mut b.soldiers {
+        s.vitals.alive = false;
     }
-    b.soldiers[rider].alive = true;
-    b.soldiers[rider].pos = Vec3::ZERO;
-    let defender = &mut b.soldiers[foot];
-    defender.alive = true;
-    defender.grounded = true;
-    defender.pos = Vec3::NEG_Z;
-    defender.vel = Vec3::ZERO;
-    defender.yaw = std::f32::consts::PI;
-    defender.action = Action::Block {
+    let mut lancer = b.soldiers.at_mut(rider);
+    lancer.vitals.alive = true;
+    lancer.motion.pos = Vec3::ZERO;
+    let mut defender = b.soldiers.at_mut(foot);
+    defender.vitals.alive = true;
+    defender.motion.grounded = true;
+    defender.motion.pos = Vec3::NEG_Z;
+    defender.motion.vel = Vec3::ZERO;
+    defender.motion.yaw = std::f32::consts::PI;
+    defender.hands.action = Action::Block {
         t: 0.6,
         dir: AttackDir::Thrust,
     };
-    let health = defender.health;
+    let health = defender.vitals.health;
     b.grid.rebuild(&b.soldiers);
     for front in [true, false] {
-        let mount = b.soldiers[rider].mount.as_mut().unwrap();
+        let mut lancer = b.soldiers.at_mut(rider);
+        let mount = lancer.saddle.mount.as_mut().unwrap();
         mount.heading = 0.;
         mount.speed = 8.;
         mount.trample_t = 1.;
         b.trample();
+        let left = b.soldiers.at(foot).vitals.health;
         if front {
-            assert_eq!(b.soldiers[foot].health, health);
-            assert_eq!(b.soldiers[rider].mount.unwrap().speed, 0.);
-            assert!(b.soldiers[rider].mount.unwrap().health < HORSE_HEALTH);
-            b.soldiers[foot].yaw = 0.;
+            assert_eq!(left, health);
+            let mount = b.soldiers.at(rider).saddle.mount.unwrap();
+            assert_eq!(mount.speed, 0.);
+            assert!(mount.health < HORSE_HEALTH);
+            b.soldiers.at_mut(foot).motion.yaw = 0.;
         } else {
-            assert!(b.soldiers[foot].health < health);
+            assert!(left < health);
         }
     }
 }
@@ -2242,9 +2093,9 @@ fn operating_an_engine_requires_a_nearby_crew_and_respects_the_reload() {
         let target = b.points[1].pos;
         let offset = engine - target;
         let yaw = offset.x.atan2(offset.z);
-        b.soldiers[operator].pos = engine + Vec3::X * 12.;
+        b.soldiers.at_mut(operator).motion.pos = engine + Vec3::X * 12.;
         assert!(b.siege_aim(operator, yaw).is_none());
-        b.soldiers[operator].pos = engine + Vec3::X * 2.;
+        b.soldiers.at_mut(operator).motion.pos = engine + Vec3::X * 2.;
         b.fire_engine(operator, yaw);
         let stone = b.stone.take().expect("within reach and aimed at breach");
         assert_eq!(stone.heavy, kind == layout::PropKind::Trebuchet);
@@ -2303,27 +2154,27 @@ fn simultaneous_exhaustion_gives_a_tied_field_one_more_ticket_each() {
 fn captures_expand_command_without_taking_another_leaders_troops() {
     let mut b = Battle::new(BattleConfig::default());
     let p = b.player;
-    let team = b.player().team;
+    let team = b.player().role.team;
     let at = b.points[0].pos;
     b.points[0].owner = None;
     b.points[0].progress = 0.9999;
-    for s in &mut b.soldiers {
-        s.alive = s.team == team;
-        s.pos = at;
+    for mut s in &mut b.soldiers {
+        s.vitals.alive = s.role.team == team;
+        s.motion.pos = at;
     }
-    b.humans[1] = true;
+    b.soldiers.at_mut(1).seat.human = true;
     assert_eq!(b.order(ai::Order::FollowMe), 6);
     assert_eq!(b.order_by(1, ai::Order::Charge), 6);
     assert_eq!(b.following(), Some((ai::Order::FollowMe, 6)));
     b.capture(TICK);
-    assert_eq!(b.player().captures, 1);
+    assert_eq!(b.player().record.captures, 1);
     assert_eq!(b.order(ai::Order::Hold(Vec2::ZERO)), 12);
-    b.soldiers[p].kills = 6;
+    b.soldiers.at_mut(p).record.kills = 6;
     assert_eq!(b.order(ai::Order::Charge), 20);
     assert_eq!(
-        b.brains
+        b.soldiers
             .iter()
-            .filter(|brain| brain.order.is_some() && brain.leader == 1)
+            .filter(|s| s.brain.order.is_some() && s.brain.leader == 1)
             .count(),
         6
     );
@@ -2337,7 +2188,7 @@ fn captures_expand_command_without_taking_another_leaders_troops() {
 fn the_fallen_stay_within_their_number_however_many_ride() {
     let mut b = Battle::new(BattleConfig::default());
     let riders: Vec<usize> = (0..b.soldiers.len())
-        .filter(|&i| b.soldiers[i].class.mounted())
+        .filter(|&i| b.soldiers.at(i).role.class.mounted())
         .collect();
     for _ in 0..40 {
         for &i in &riders {
@@ -2365,7 +2216,7 @@ fn a_person_taking_over_a_bot_is_not_stuck_with_its_arrows() {
             age: 0.0,
         });
     }
-    b.soldiers[b.player].alive = true;
+    b.soldiers.at_mut(b.player).vitals.alive = true;
     let i = b.claim_human(Team::Crusaders).unwrap();
     assert!(b.stuck.iter().all(|m| m.on.is_none_or(|(o, _, _)| o != i)));
 }

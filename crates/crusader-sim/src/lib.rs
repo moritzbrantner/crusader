@@ -8,9 +8,11 @@
 //! [`Battle::tick`] at [`battle::TICK`] and draws the state and [`battle::Event`]s.
 
 pub mod ai;
+pub mod army;
 pub mod battle;
 pub mod layout;
 pub mod maps;
+pub mod march;
 pub mod nav;
 pub mod physics;
 pub mod rng;

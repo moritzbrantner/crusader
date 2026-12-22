@@ -84,7 +84,7 @@ fn every_map_builds_and_runs() {
     for map in MapId::ALL {
         let (battle, stats) = run(map, 40.0);
         assert!(
-            battle.soldiers.iter().filter(|s| s.alive).count() > 40,
+            battle.soldiers.iter().filter(|s| s.vitals.alive).count() > 40,
             "{map:?}"
         );
         assert!(stats.swings + stats.shots > 0, "{map:?} {stats:?}");
@@ -99,7 +99,8 @@ fn cavalry_charges() {
         seed: 9,
         ..BattleConfig::default()
     });
-    let riders = battle.soldiers.iter().filter(|s| s.mount.is_some()).count();
+    let mounted = battle.soldiers.iter().filter(|s| s.saddle.mount.is_some());
+    let riders = mounted.count();
     assert!(riders >= 10, "both armies field horsemen: {riders}");
     let mut lance_hits = 0;
     let mut horse_hits = 0;
@@ -107,7 +108,7 @@ fn cavalry_charges() {
     for _ in 0..(120.0 / TICK) as usize {
         battle.tick();
         for s in &battle.soldiers {
-            if let Some(m) = s.mount {
+            if let Some(m) = s.saddle.mount {
                 max_speed = max_speed.max(m.speed);
             }
         }
@@ -116,7 +117,7 @@ fn cavalry_charges() {
                 if part == crusader_sim::soldier::BodyPart::Horse {
                     horse_hits += 1;
                 }
-                if battle.soldiers[attacker].mount.is_some() {
+                if battle.soldiers.at(attacker).saddle.mount.is_some() {
                     lance_hits += 1;
                 }
             }
@@ -145,13 +146,11 @@ fn men_follow_the_player() {
     let heard = battle.order(crusader_sim::ai::Order::FollowMe);
     assert!(heard > 0, "men in the camp hear the order");
     let followers: Vec<usize> = (0..battle.soldiers.len())
-        .filter(|&i| battle.brains[i].order.is_some())
+        .filter(|&i| battle.soldiers.at(i).brain.order.is_some())
         .collect();
     // The player walks off toward the middle of the field; his men come along.
-    let p = battle.player;
     for _ in 0..(20.0 / TICK) as usize {
-        let s = &battle.soldiers[p];
-        let to = -s.pos;
+        let to = -battle.player().motion.pos;
         battle.player_controls = crusader_sim::soldier::Controls {
             yaw: (-to.x).atan2(-to.z),
             movement: glam::Vec2::new(0.0, 1.0),
@@ -159,15 +158,17 @@ fn men_follow_the_player() {
         };
         battle.tick();
     }
-    let leader = battle.soldiers[p].pos;
-    let near = followers
-        .iter()
-        .filter(|&&i| battle.soldiers[i].alive && (battle.soldiers[i].pos - leader).length() < 15.0)
+    let leader = battle.player().motion.pos;
+    let living = || {
+        followers
+            .iter()
+            .map(|&i| battle.soldiers.at(i))
+            .filter(|s| s.vitals.alive)
+    };
+    let near = living()
+        .filter(|s| (s.motion.pos - leader).length() < 15.0)
         .count();
-    let alive = followers
-        .iter()
-        .filter(|&&i| battle.soldiers[i].alive)
-        .count();
+    let alive = living().count();
     eprintln!("{near} of {alive} followers within 15 m");
     assert!(
         near * 2 >= alive,

@@ -20,26 +20,42 @@ pub struct Ground {
 
 fn place(b: &mut Battle, i: usize, at: Vec3, yaw: f32) {
     let feet = Vec3::new(at.x, b.terrain.height(at.x, at.z) + 0.05, at.z);
-    let s = &mut b.soldiers[i];
-    s.pos = feet;
-    s.prev_pos = feet;
-    s.yaw = yaw;
-    s.prev_yaw = yaw;
-    s.vel = Vec3::ZERO;
-    let id = s.id;
-    b.physics.place_soldier(id, feet);
+    let mut s = b.soldiers.at_mut(i);
+    let m = &mut *s.motion;
+    m.pos = feet;
+    m.prev_pos = feet;
+    m.yaw = yaw;
+    m.prev_yaw = yaw;
+    m.vel = Vec3::ZERO;
+    b.physics.place_soldier(s.role.id, feet);
+}
+
+/// Puts soldier `i` on its feet at `at` as a `class` on foot, a blade in hand.
+fn stand_up(b: &mut Battle, i: usize, class: Class, dummy: bool, at: Vec3, yaw: f32) {
+    let mut s = b.soldiers.at_mut(i);
+    s.vitals.alive = true;
+    s.role.dummy = dummy;
+    s.role.class = class;
+    s.hands.action = Action::Idle;
+    s.hands.wield = Wield::Melee;
+    s.saddle.mount = None;
+    s.brain.reset();
+    let id = s.role.id;
+    b.physics
+        .set_soldier_radius(id, crate::physics::SOLDIER_RADIUS);
+    place(b, i, at, yaw);
 }
 
 /// Clears `b` for training as `class` and stands up the dummy and the partner (who waits, as a
 /// dummy, until [`wake_partner`]).
 pub fn prepare(b: &mut Battle, class: Class) -> Ground {
-    for s in &mut b.soldiers {
-        if s.alive {
-            b.physics.remove_soldier(s.id);
+    for mut s in &mut b.soldiers {
+        if s.vitals.alive {
+            b.physics.remove_soldier(s.role.id);
         }
-        s.alive = false;
-        s.respawn_at = f32::MAX;
-        s.deaths = 1;
+        s.vitals.alive = false;
+        s.vitals.respawn_at = f32::MAX;
+        s.record.deaths = 1;
     }
     b.corpses.clear();
     b.projectiles.clear();
@@ -47,7 +63,7 @@ pub fn prepare(b: &mut Battle, class: Class) -> Ground {
     b.deadline = None;
     b.tickets = [100_000, 100_000];
     // Train in the player's own camp, away from every banner.
-    let team = b.soldiers[b.player].team;
+    let team = b.player().role.team;
     let camp = b.spec.bases[crate::battle::team_index(team)];
     let toward = Vec3::new(-camp.x, 0.0, -camp.y).normalize_or(Vec3::NEG_Z);
     // A little way out of the camp toward the field, clear of tents and the camp's pole.
@@ -60,12 +76,12 @@ pub fn prepare(b: &mut Battle, class: Class) -> Ground {
     let p = b.player;
     let start = centre;
     place(b, p, start, forward_yaw);
-    b.soldiers[p].mount = None;
+    b.soldiers.at_mut(p).saddle.mount = None;
     b.physics
-        .set_soldier_radius(b.soldiers[p].id, crate::physics::SOLDIER_RADIUS);
+        .set_soldier_radius(b.player().role.id, crate::physics::SOLDIER_RADIUS);
 
     let enemy_team = team.enemy();
-    let mut enemies = (0..b.soldiers.len()).filter(|&i| b.soldiers[i].team == enemy_team);
+    let mut enemies = (0..b.soldiers.len()).filter(|&i| b.soldiers.at(i).role.team == enemy_team);
     let dummy = enemies.next().expect("an enemy soldier");
     let partner = enemies.next().expect("a second enemy soldier");
     let side = Vec3::new(toward.z, 0.0, -toward.x);
@@ -77,22 +93,10 @@ pub fn prepare(b: &mut Battle, class: Class) -> Ground {
         (dummy, start + toward * 3.2, straw),
         (partner, start + toward * 7.0 + side * 4.0, sparring),
     ] {
-        {
-            let s = &mut b.soldiers[i];
-            s.alive = true;
-            s.dummy = true;
-            s.class = class;
-            s.health = 100.0;
-            s.action = Action::Idle;
-            s.wield = Wield::Melee;
-            s.mount = None;
-            s.shield_hp = crate::soldier::SHIELD_HP_ROUND;
-        }
-        b.physics.add_soldier(b.soldiers[i].id, at);
-        b.physics
-            .set_soldier_radius(b.soldiers[i].id, crate::physics::SOLDIER_RADIUS);
-        place(b, i, at, forward_yaw + std::f32::consts::PI);
-        b.brains[i].reset();
+        stand_up(b, i, class, true, at, forward_yaw + std::f32::consts::PI);
+        let mut s = b.soldiers.at_mut(i);
+        s.vitals.health = 100.0;
+        s.vitals.shield_hp = crate::soldier::SHIELD_HP_ROUND;
     }
     Ground {
         dummy,
@@ -105,20 +109,20 @@ pub fn prepare(b: &mut Battle, class: Class) -> Ground {
 /// Re-arms the player as `class` (a horseman gets his horse), standing at the start.
 pub fn rearm(b: &mut Battle, g: &Ground, class: Class) {
     let p = b.player;
-    if b.soldiers[p].alive {
-        let id = b.soldiers[p].id;
-        b.physics.remove_soldier(id);
-        b.soldiers[p].alive = false;
+    let mut s = b.soldiers.at_mut(p);
+    if s.vitals.alive {
+        b.physics.remove_soldier(s.role.id);
+        s.vitals.alive = false;
     }
-    let deaths = b.soldiers[p].deaths;
+    let deaths = s.record.deaths;
     if b.spawn_player(class, b.points.len()) {
         let yaw = f32::atan2(-g.toward.x, -g.toward.z);
         place(b, p, g.start, yaw);
-        if let Some(m) = &mut b.soldiers[p].mount {
+        if let Some(m) = &mut b.soldiers.at_mut(p).saddle.mount {
             m.heading = yaw;
         }
     }
-    b.soldiers[p].deaths = deaths;
+    b.soldiers.at_mut(p).record.deaths = deaths;
 }
 
 /// Stands the straw man `distance` metres out from the start, facing it.
@@ -129,58 +133,48 @@ pub fn place_dummy(b: &mut Battle, g: &Ground, distance: f32) {
 
 /// Calls `n` men of the player's side to stand beside the player, for orders. Returns them.
 pub fn muster(b: &mut Battle, g: &Ground, n: usize) -> Vec<usize> {
-    let team = b.soldiers[b.player].team;
+    let team = b.player().role.team;
     let men: Vec<usize> = (0..b.soldiers.len())
-        .filter(|&i| i != b.player && b.soldiers[i].team == team && !b.soldiers[i].alive)
+        .filter(|&i| {
+            let s = b.soldiers.at(i);
+            i != b.player && s.role.team == team && !s.vitals.alive
+        })
         .take(n)
         .collect();
     let side = Vec3::new(g.toward.z, 0.0, -g.toward.x);
     let yaw = f32::atan2(-g.toward.x, -g.toward.z);
-    let here = b.player().pos;
+    let here = b.player().motion.pos;
     for (k, &i) in men.iter().enumerate() {
         let class = crate::soldier::classes(team)[k % 2];
         let at = here - g.toward * 3.0 + side * (k as f32 * 1.6 - 2.4);
-        b.soldiers[i].class = class;
-        {
-            let s = &mut b.soldiers[i];
-            s.alive = true;
-            s.dummy = false;
-            s.health = crate::soldier::class_info(class).health;
-            s.action = Action::Idle;
-            s.wield = Wield::Melee;
-            s.mount = None;
-        }
-        b.physics.add_soldier(b.soldiers[i].id, at);
-        b.physics
-            .set_soldier_radius(b.soldiers[i].id, crate::physics::SOLDIER_RADIUS);
-        place(b, i, at, yaw);
-        b.brains[i].reset();
+        stand_up(b, i, class, false, at, yaw);
+        b.soldiers.at_mut(i).vitals.health = crate::soldier::class_info(class).health;
     }
     men
 }
 
 /// Sets the sparring partner fighting.
 pub fn wake_partner(b: &mut Battle, g: &Ground) {
-    let s = &mut b.soldiers[g.partner];
-    s.dummy = false;
-    s.health = 100.0;
-    b.brains[g.partner].reset();
+    let mut s = b.soldiers.at_mut(g.partner);
+    s.role.dummy = false;
+    s.vitals.health = 100.0;
+    s.brain.reset();
 }
 
 /// Keeps the dummy whole and the player alive, and stops the battle from ending or bleeding.
 pub fn keep(b: &mut Battle, g: &Ground) {
     b.tickets = [100_000, 100_000];
     b.winner = None;
-    let d = &mut b.soldiers[g.dummy];
-    if d.alive {
+    let mut d = b.soldiers.at_mut(g.dummy);
+    if d.vitals.alive {
         // Straw does not bleed: even a couched lance at the gallop leaves him standing.
-        d.health = 1000.0;
-        d.shield_hp = crate::soldier::SHIELD_HP_ROUND;
+        d.vitals.health = 1000.0;
+        d.vitals.shield_hp = crate::soldier::SHIELD_HP_ROUND;
     }
-    let p = b.player;
-    let max = b.soldiers[p].info().health;
-    if b.soldiers[p].alive && b.soldiers[p].health < max * 0.6 {
-        b.soldiers[p].health = max;
+    let max = b.player().info().health;
+    let mut you = b.soldiers.at_mut(b.player);
+    if you.vitals.alive && you.vitals.health < max * 0.6 {
+        you.vitals.health = max;
     }
 }
 
@@ -199,15 +193,16 @@ mod tests {
             ..BattleConfig::default()
         });
         let g = prepare(&mut b, Class::Knight);
-        let alive = b.soldiers.iter().filter(|s| s.alive).count();
+        let alive = b.soldiers.iter().filter(|s| s.vitals.alive).count();
         assert_eq!(alive, 3, "only the player, the dummy and the partner");
-        let d = b.soldiers[g.dummy].pos - b.player().pos;
+        let to_dummy = |b: &Battle| b.soldiers.at(g.dummy).motion.pos - b.player().motion.pos;
+        let d = to_dummy(&b);
         assert!(d.length() < 4.0, "the dummy is {:.1} m away", d.length());
 
         // Walk up to the dummy and strike it.
         let mut hits = 0;
         for k in 0..400 {
-            let to = b.soldiers[g.dummy].pos - b.player().pos;
+            let to = to_dummy(&b);
             let yaw = f32::atan2(-to.x, -to.z);
             b.player_controls = Controls {
                 yaw,
@@ -234,7 +229,8 @@ mod tests {
             }
         }
         assert!(hits >= 2, "{hits} blows landed on the dummy");
-        assert!(b.soldiers[g.dummy].alive, "the dummy is kept standing");
+        let dummy = b.soldiers.at(g.dummy).vitals;
+        assert!(dummy.alive, "the dummy is kept standing");
 
         // The partner comes for the player once woken.
         wake_partner(&mut b, &g);
@@ -243,10 +239,11 @@ mod tests {
             b.player_controls = Controls::default();
             b.tick();
             keep(&mut b, &g);
-            attacked |= b.soldiers[g.partner].action.attacking().is_some();
+            let partner = b.soldiers.at(g.partner).hands;
+            attacked |= partner.action.attacking().is_some();
         }
         assert!(attacked, "the partner attacks");
-        assert!(b.player().alive, "the player is kept alive");
+        assert!(b.player().vitals.alive, "the player is kept alive");
         assert!(b.winner.is_none());
     }
 }

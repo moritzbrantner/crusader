@@ -198,7 +198,7 @@ impl Drill {
                 Lesson::Strikes,
             ) if attacker == p && victim == g.dummy => {
                 // A blow that lands is already recovering by the time its event is read.
-                let dir = match b.soldiers[p].action {
+                let dir = match b.soldiers.at(p).hands.action {
                     Action::Recover { dir, .. } => Some(dir),
                     a => a.attacking(),
                 };
@@ -232,7 +232,7 @@ impl Drill {
                     attacker, victim, ..
                 },
                 Lesson::Mounted,
-            ) if attacker == p && victim == g.dummy && b.soldiers[p].mount.is_some() => {
+            ) if attacker == p && victim == g.dummy && b.soldiers.at(p).saddle.mount.is_some() => {
                 self.finish()
             }
             _ => {}
@@ -286,7 +286,7 @@ impl Drill {
         let me = b.player();
         match self.lesson {
             Lesson::Move => {
-                let speed = me.vel.with_y(0.0).length();
+                let speed = me.motion.vel.with_y(0.0).length();
                 if me.controls.sprint && speed > 3.0 {
                     self.ran += speed * dt / 0.75;
                 }
@@ -295,18 +295,18 @@ impl Drill {
                 }
             }
             Lesson::Approach => {
-                let d = b.soldiers[self.ground.dummy].pos - me.pos;
+                let d = b.soldiers.at(self.ground.dummy).motion.pos - me.motion.pos;
                 if d.length() < 1.8 {
                     self.finish();
                 }
             }
             Lesson::Strikes if self.struck.iter().all(|s| *s) => self.finish(),
             Lesson::Block => {
-                if b.soldiers[self.ground.partner].dummy {
+                if b.soldiers.at(self.ground.partner).role.dummy {
                     wake_partner(b, &self.ground);
                 }
                 // A partner, not a foe: he does not fall during this lesson.
-                b.soldiers[self.ground.partner].health = 100.0;
+                b.soldiers.at_mut(self.ground.partner).vitals.health = 100.0;
                 if self.blocks >= BLOCKS_NEEDED {
                     self.finish();
                     // The bout starts with him fresh.
@@ -314,7 +314,7 @@ impl Drill {
                 }
             }
             Lesson::Ride => {
-                if me.mount.is_some_and(|m| m.speed >= GALLOP * 0.85) {
+                if me.saddle.mount.is_some_and(|m| m.speed >= GALLOP * 0.85) {
                     self.galloped += dt;
                 }
                 if self.galloped >= GALLOP_SECONDS {
@@ -322,7 +322,7 @@ impl Drill {
                 }
             }
             Lesson::Command => {
-                let order = |b: &Battle, i: usize| b.brains[i].order;
+                let order = |b: &Battle, i: usize| b.soldiers.at(i).brain.order;
                 use crusader_sim::ai::Order;
                 if self
                     .men
@@ -486,7 +486,8 @@ impl Drill {
             Lesson::Block | Lesson::Spar => self.ground.partner,
             Lesson::Move | Lesson::Command | Lesson::Done => return None,
         };
-        b.soldiers[i].alive.then(|| b.soldiers[i].pos)
+        let s = b.soldiers.at(i);
+        s.vitals.alive.then_some(s.motion.pos)
     }
 }
 
@@ -525,8 +526,9 @@ mod tests {
                     break;
                 }
                 let me = b.player();
-                let target = d.target(&b).unwrap_or(me.pos + ground.toward * 20.0);
-                let to = target - me.pos;
+                let here = me.motion.pos;
+                let target = d.target(&b).unwrap_or(here + ground.toward * 20.0);
+                let to = target - here;
                 let yaw = f32::atan2(-to.x, -to.z);
                 let dir = AttackDir::ALL[dir_k % 4];
                 let phase = tick % 70;
@@ -554,9 +556,10 @@ mod tests {
                     }
                     Lesson::Kick => c.kick = phase == 0,
                     Lesson::Block => {
-                        let partner = &b.soldiers[d.ground.partner];
+                        let partner = b.soldiers.at(d.ground.partner);
                         c.block = true;
                         c.block_dir = partner
+                            .hands
                             .action
                             .attacking()
                             .map(|a| a.mirrored())
@@ -566,7 +569,7 @@ mod tests {
                     Lesson::Bow | Lesson::Mounted => {
                         // Aim at the chest, a little high with the range; loose on release.
                         let chest = target + Vec3::Y * 1.2;
-                        let from = me.eye();
+                        let from = me.fighter().eye();
                         let aim = chest - from;
                         let flat = aim.with_y(0.0).length();
                         c.pitch = (aim.y / flat).atan() + flat * 0.004;
@@ -614,7 +617,7 @@ mod tests {
                 "{team:?}: struck {:?}, blocks {}, shots {}, galloped {:.1}",
                 d.struck, d.blocks, d.shots, d.galloped
             );
-            assert!(b.player().alive);
+            assert!(b.player().vitals.alive);
         }
     }
 

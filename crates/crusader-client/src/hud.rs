@@ -2,6 +2,8 @@
 //! direction of the blow being wound and of the one coming, health and arms, the map, the kill
 //! feed, the deployment screen after death, the roll of the fallen (Tab), pause and the end.
 
+use std::cmp::Reverse;
+
 use crate::wgpu;
 use glam::{Mat4, Vec2, Vec3, Vec4};
 use render_engine::material::{Sampler, TextureData};
@@ -131,8 +133,8 @@ pub const CLASS_KEYS: [KeyCode; 6] = [
 pub fn input(s: &mut Session, assets: &mut Assets, world: &mut World, input: &Input) -> bool {
     let _ = (assets, world);
     let me = s.battle.player();
-    if !s.paused && !me.alive && s.battle.winner.is_none() {
-        let classes = classes(me.team);
+    if !s.paused && !me.vitals.alive && s.battle.winner.is_none() {
+        let classes = classes(me.role.team);
         for (k, key) in CLASS_KEYS.into_iter().enumerate() {
             if input.hit(key)
                 && let Some(&class) = classes.get(k)
@@ -211,7 +213,7 @@ pub fn draw(
     camera: &render_engine::scene::Camera,
 ) {
     if assets.bindings.held("map")
-        && s.battle.player().alive
+        && s.battle.player().vitals.alive
         && !s.paused
         && !s.show_scores
         && s.battle.winner.is_none()
@@ -220,14 +222,14 @@ pub fn draw(
         return;
     }
     let base_scale = ui.scale;
-    if s.battle.player().alive && !s.paused && s.battle.winner.is_none() {
+    if s.battle.player().vitals.alive && !s.paused && s.battle.winner.is_none() {
         ui.scale *= s.options.hud_scale as f32 / 100.;
     }
     let k = ui.scale;
     let fonts = &mut assets.fonts;
     let b = &s.battle;
     let me = b.player();
-    let my_team = me.team;
+    let my_team = me.role.team;
     let center = size / 2.0;
     let (eye, target, fov) = (camera.eye, camera.target, camera.fov_y);
     let training = s.drill.is_some();
@@ -290,14 +292,14 @@ pub fn draw(
     }
     // Friends: a small marker over their heads.
     for o in &b.soldiers {
-        if !o.alive || o.team != my_team || o.id as usize == b.player {
+        if !o.vitals.alive || o.role.team != my_team || o.role.id as usize == b.player {
             continue;
         }
-        let d = (o.pos - eye).length();
+        let d = (o.motion.pos - eye).length();
         if d > 45.0 {
             continue;
         }
-        if let Some(sp) = project(vp, o.pos + Vec3::Y * 2.15, size) {
+        if let Some(sp) = project(vp, o.motion.pos + Vec3::Y * 2.15, size) {
             let a = (1.0 - d / 45.0).clamp(0.2, 0.8);
             let r = 4.0 * k;
             ui.panel(
@@ -315,7 +317,7 @@ pub fn draw(
     }
 
     // Messages.
-    let deploying = !me.alive && b.winner.is_none();
+    let deploying = !me.vitals.alive && b.winner.is_none();
     for (i, m) in s
         .messages
         .iter()
@@ -419,13 +421,13 @@ pub fn draw(
         }
     }
 
-    if me.alive {
+    if me.vitals.alive {
         draw_alive(s, ui, size, assets.vignette, camera);
         draw_status(s, assets, world, ui, size);
     }
     ui.scale = base_scale;
     let b = &s.battle;
-    if b.winner.is_none() && !b.player().alive && !s.paused {
+    if b.winner.is_none() && !b.player().vitals.alive && !s.paused {
         draw_deploy(s, assets, world, ui, size);
     }
     let fonts = &mut assets.fonts;
@@ -493,7 +495,7 @@ fn draw_alive(
     let b = &s.battle;
     let me = b.player();
     let info = me.info();
-    let life = (me.health / info.health).clamp(0.0, 1.0);
+    let life = (me.vitals.health / info.health).clamp(0.0, 1.0);
     let danger = ((0.4 - life) / 0.4).max(0.0);
     let pulse = 0.48 + 0.08 * (b.time * 6.0).sin();
     let opacity = (s.hurt_flash * 0.85 + danger * pulse).min(0.92);
@@ -519,11 +521,11 @@ fn draw_alive(
     }
     // Crosshair.
     let white = Vec4::new(1.0, 0.97, 0.9, 0.85);
-    match (me.wield, me.action) {
+    match (me.hands.wield, me.hands.action) {
         (Wield::Ranged, Action::Aim { t }) => {
             let r = ranged_stats(info.ranged.unwrap_or(RangedWeapon::CompositeBow));
             let focal = size.y * 0.5 / (camera.fov_y * 0.5).tan();
-            let gap = (r.aim_spread(t, me.vel) * focal * 1.6).clamp(4.0 * k, 75.0 * k);
+            let gap = (r.aim_spread(t, me.motion.vel) * focal * 1.6).clamp(4.0 * k, 75.0 * k);
             let white = if t >= r.draw {
                 rgba(255, 221, 141, 1.0)
             } else {
@@ -556,7 +558,7 @@ fn draw_alive(
             );
         }
     }
-    if let Action::Reload { t, dur } = me.action {
+    if let Action::Reload { t, dur } = me.hands.action {
         let origin = center + Vec2::new(-34.0, 30.0) * k;
         ui.rect(origin, Vec2::new(68.0, 5.0) * k, rgba(18, 13, 9, 0.8));
         ui.rect(
@@ -566,7 +568,7 @@ fn draw_alive(
         );
     }
     // The blow being wound: a bar on its side of the crosshair.
-    if let Some(dir) = me.action.attacking() {
+    if let Some(dir) = me.hands.action.attacking() {
         let off = dir_offset(dir);
         let p = center + off * 34.0 * k;
         let sz = if off.x != 0.0 {
@@ -574,7 +576,7 @@ fn draw_alive(
         } else {
             Vec2::new(26.0 * k, 5.0 * k)
         };
-        let ready = match me.action {
+        let ready = match me.hands.action {
             Action::Ready { t, .. } => (t / me.melee().windup).min(1.0),
             _ => 1.0,
         };
@@ -585,8 +587,8 @@ fn draw_alive(
         };
         ui.rect(p - sz / 2.0, sz, col);
     }
-    if let Action::Block { dir, t } = me.action {
-        let shield = me.has_shield();
+    if let Action::Block { dir, t } = me.hands.action {
+        let shield = me.fighter().has_shield();
         let col = if (GUARD_START..=PARRY_WINDOW).contains(&t) {
             rgba(255, 215, 119, 1.0)
         } else {
@@ -655,7 +657,7 @@ pub fn draw_status(s: &Session, assets: &mut Assets, world: &mut World, ui: &mut
     let fonts = &mut assets.fonts;
     let b = &s.battle;
     let me = b.player();
-    if !me.alive {
+    if !me.vitals.alive {
         return;
     }
     if let Some(aim) = b.siege_aim(b.player, s.yaw) {
@@ -677,7 +679,7 @@ pub fn draw_status(s: &Session, assets: &mut Assets, world: &mut World, ui: &mut
         );
     }
     if let Some(stone) = b.stone
-        && me.pos.distance(stone.target) < stone.radius() + 7.
+        && me.motion.pos.distance(stone.target) < stone.radius() + 7.
     {
         ui.shadowed(
             world,
@@ -710,17 +712,17 @@ pub fn draw_status(s: &Session, assets: &mut Assets, world: &mut World, ui: &mut
             .points
             .iter()
             .enumerate()
-            .find(|(_, p)| p.contains(me.pos))
+            .find(|(_, p)| p.contains(me.motion.pos))
     {
-        let side = team_index(me.team);
+        let side = team_index(me.role.team);
         let friendly = p.counts[side];
         let enemy = p.counts[1 - side];
-        let secure = p.secure_for(me.team);
+        let secure = p.secure_for(me.role.team);
         let state = if secure
             && me
                 .info()
                 .ranged
-                .is_some_and(|r| me.ammo < ranged_stats(r).ammo)
+                .is_some_and(|r| me.quiver.ammo < ranged_stats(r).ammo)
         {
             "Resupplying"
         } else if secure && p.progress.abs() >= 0.999 {
@@ -729,7 +731,7 @@ pub fn draw_status(s: &Session, assets: &mut Assets, world: &mut World, ui: &mut
             "Contested"
         } else if friendly < enemy {
             "Outnumbered"
-        } else if p.owner == Some(me.team) {
+        } else if p.owner == Some(me.role.team) {
             "Defending"
         } else if p.owner.is_some() {
             "Neutralising"
@@ -773,9 +775,9 @@ pub fn draw_status(s: &Session, assets: &mut Assets, world: &mut World, ui: &mut
             rgba(83, 73, 60, 1.0),
         );
         let color = if progress >= 0.0 {
-            me.team
+            me.role.team
         } else {
-            me.team.enemy()
+            me.role.team.enemy()
         };
         ui.rect(
             center + Vec2::new(width * progress.min(0.0), -4.0 * k),
@@ -892,7 +894,7 @@ fn campaign_strip(ui: &mut Ui, world: &mut World, fonts: &mut crate::ui::Fonts, 
             team,
             start + Vec2::new(if left { 13. } else { width - 47. }, 11.) * k,
         );
-        let own = team == b.player().team;
+        let own = team == b.player().role.team;
         let shade = if own {
             rgba(255, 223, 157, 1.)
         } else {
@@ -1004,7 +1006,7 @@ fn tactical_map(s: &Session, assets: &mut Assets, world: &mut World, ui: &mut Ui
         &format!(
             "{}   /   {}   /   {:02}:{:02}",
             b.spec.date,
-            b.player().team.name(),
+            b.player().role.team.name(),
             b.time as u32 / 60,
             b.time as u32 % 60
         ),
@@ -1057,7 +1059,11 @@ fn tactical_map(s: &Session, assets: &mut Assets, world: &mut World, ui: &mut Ui
             Font::Regular,
             gold,
             Align::Left,
-            &format!("{}   ·   {:.0} m", status, p.pos.distance(b.player().pos)),
+            &format!(
+                "{}   ·   {:.0} m",
+                status,
+                p.pos.distance(b.player().motion.pos)
+            ),
         );
     }
     ui.text(
@@ -1100,7 +1106,7 @@ fn vitals(s: &Session, assets: &mut Assets, world: &mut World, ui: &mut Ui) {
     let me = b.player();
     let info = me.info();
     let k = ui.scale;
-    let extra = usize::from(info.shield.is_some()) + usize::from(me.mount.is_some());
+    let extra = usize::from(info.shield.is_some()) + usize::from(me.saddle.mount.is_some());
     let height = 111. + extra as f32 * 24. + if s.options.show_hints { 36. } else { 0. };
     let pos = Vec2::new(28. * k, ui.size.y - (height + 27.) * k);
     let at = |x, y| pos + Vec2::new(x, y) * k;
@@ -1108,7 +1114,7 @@ fn vitals(s: &Session, assets: &mut Assets, world: &mut World, ui: &mut Ui) {
     let white = rgba(255, 244, 218, 1.);
     let fonts = &mut assets.fonts;
     plate(ui, pos, Vec2::new(409., height) * k);
-    standard(ui, me.team, at(16., 13.));
+    standard(ui, me.role.team, at(16., 13.));
     ui.text(
         world,
         fonts,
@@ -1127,9 +1133,9 @@ fn vitals(s: &Session, assets: &mut Assets, world: &mut World, ui: &mut Ui) {
         Font::Bold,
         white,
         Align::Right,
-        &format!("{:.0} / {:.0}", me.health.ceil(), info.health),
+        &format!("{:.0} / {:.0}", me.vitals.health.ceil(), info.health),
     );
-    let health = me.health / info.health;
+    let health = me.vitals.health / info.health;
     meter(
         ui,
         at(65., 45.),
@@ -1182,20 +1188,24 @@ fn vitals(s: &Session, assets: &mut Assets, world: &mut World, ui: &mut Ui) {
         } else {
             SHIELD_HP_ROUND
         };
-        gauge("Shield", me.shield_hp / full, rgba(134, 182, 214, 1.));
-    }
-    if let Some(m) = me.mount {
         gauge(
-            if me.class == Class::CamelArcher {
+            "Shield",
+            me.vitals.shield_hp / full,
+            rgba(134, 182, 214, 1.),
+        );
+    }
+    if let Some(m) = me.saddle.mount {
+        gauge(
+            if me.role.class == Class::CamelArcher {
                 "Camel"
             } else {
                 "Horse"
             },
-            m.health / me.class.mount_health(),
+            m.health / me.role.class.mount_health(),
             rgba(219, 159, 80, 1.),
         );
     }
-    let weapon = match me.wield {
+    let weapon = match me.hands.wield {
         Wield::Melee => melee_stats(info.melee).name,
         Wield::Ranged => ranged_stats(info.ranged.unwrap_or(RangedWeapon::CompositeBow)).name,
     };
@@ -1221,15 +1231,15 @@ fn vitals(s: &Session, assets: &mut Assets, world: &mut World, ui: &mut Ui) {
             at(392., y + 5.),
             19. * k,
             Font::Bold,
-            if me.ammo < 4 {
+            if me.quiver.ammo < 4 {
                 rgba(255, 139, 92, 1.)
             } else {
                 gold
             },
             Align::Right,
-            &format!("{} {unit}", me.ammo),
+            &format!("{} {unit}", me.quiver.ammo),
         );
-    } else if let Some(m) = me.mount {
+    } else if let Some(m) = me.saddle.mount {
         ui.text(
             world,
             fonts,
@@ -1242,14 +1252,18 @@ fn vitals(s: &Session, assets: &mut Assets, world: &mut World, ui: &mut Ui) {
         );
     }
     if s.options.show_hints {
-        let tip = match (me.wield, info.ranged.is_some(), me.mount.is_some()) {
-            _ if me.braced() => "Braced   ·   Face the charge and hold still",
+        let tip = match (
+            me.hands.wield,
+            info.ranged.is_some(),
+            me.saddle.mount.is_some(),
+        ) {
+            _ if me.fighter().braced() => "Braced   ·   Face the charge and hold still",
             _ if info.melee == MeleeWeapon::Spear => "Stand still and hold {guard} to brace",
             (Wield::Melee, _, true) if info.melee == MeleeWeapon::Lance => {
                 "{sprint} gallop   ·   Hold {attack} to couch lance"
             }
             (Wield::Melee, true, _) => "{attack} strike   ·   {switch} ranged weapon",
-            (Wield::Ranged, _, _) if matches!(me.action, Action::Reload { .. }) => {
+            (Wield::Ranged, _, _) if matches!(me.hands.action, Action::Reload { .. }) => {
                 "Reloading   ·   {switch} draw sidearm"
             }
             (Wield::Ranged, _, _) => "Hold {attack} to aim   ·   {switch} draw sidearm",
@@ -1366,22 +1380,23 @@ fn draw_map(
         );
     }
     if live {
-        for (i, o) in b.soldiers.iter().enumerate() {
-            if !o.alive || i == b.player {
+        for o in &b.soldiers {
+            if !o.vitals.alive || o.role.id as usize == b.player {
                 continue;
             }
             // Friends always; enemies only near (they are spotted).
-            let near = (o.pos - me.pos).length() < 40.0;
-            if o.team != me.team && !near {
+            let team = o.role.team;
+            let near = (o.motion.pos - me.motion.pos).length() < 40.0;
+            if team != me.role.team && !near {
                 continue;
             }
-            let p = to_map(o.pos);
-            let col = if b.brains[i].order.is_some() && b.brains[i].leader == b.player {
+            let p = to_map(o.motion.pos);
+            let col = if o.brain.order.is_some() && o.brain.leader == b.player {
                 rgba(104, 255, 155, 1.)
-            } else if o.team == me.team {
+            } else if team == me.role.team {
                 rgba(110, 180, 255, 0.9)
             } else {
-                team_rgba(Some(o.team), 0.95)
+                team_rgba(Some(team), 0.95)
             };
             if large {
                 ui.rect(
@@ -1430,8 +1445,8 @@ fn draw_map(
             team_rgba(Some(team), 0.9),
         );
     }
-    if me.alive {
-        let p = to_map(me.pos);
+    if me.vitals.alive {
+        let p = to_map(me.motion.pos);
         let f = Vec2::new(-s.yaw.sin(), -s.yaw.cos());
         for (pad, color) in [(2., rgba(24, 16, 8, 1.)), (0., rgba(255, 224, 70, 1.))] {
             for j in 0..=4 {
@@ -1448,7 +1463,7 @@ fn draw_deploy(s: &mut Session, assets: &mut Assets, world: &mut World, ui: &mut
     ui.quads.clear();
     ui.rect(Vec2::ZERO, size, rgba(8, 6, 4, 0.68));
     // A change of side over the network gives another soldier, of the other side's classes.
-    let side = s.battle.player().team;
+    let side = s.battle.player().role.team;
     if !classes(side).contains(&s.class_choice) {
         s.class_choice = classes(side)[0];
     }
@@ -1470,9 +1485,9 @@ fn draw_deploy(s: &mut Session, assets: &mut Assets, world: &mut World, ui: &mut
     }
     let b = &s.battle;
     let me = b.player();
-    let team = me.team;
+    let team = me.role.team;
     crate::lobby::roster(ui, world, &mut assets.fonts, s);
-    let title = if me.deaths == 0 {
+    let title = if me.record.deaths == 0 {
         b.spec.name
     } else {
         "You have fallen"
@@ -1641,7 +1656,7 @@ fn draw_deploy(s: &mut Session, assets: &mut Assets, world: &mut World, ui: &mut
 }
 
 fn me_deaths(s: &Session) -> u32 {
-    s.battle.player().deaths
+    s.battle.player().record.deaths
 }
 
 fn draw_scores(
@@ -1682,14 +1697,14 @@ fn draw_scores(
             .battle
             .soldiers
             .iter()
-            .filter(|o| o.team == team)
+            .filter(|o| o.role.team == team)
             .collect();
-        list.sort_by(|a, b| b.kills.cmp(&a.kills).then(a.deaths.cmp(&b.deaths)));
+        list.sort_by_key(|o| (Reverse(o.record.kills), o.record.deaths));
         for (i, o) in list.iter().take(20).enumerate() {
             let y = pos.y + 70.0 * k + i as f32 * 27.0 * k;
-            let col = if o.is_player {
+            let col = if o.role.is_player {
                 rgba(255, 225, 120, 1.0)
-            } else if o.alive {
+            } else if o.vitals.alive {
                 rgba(235, 225, 200, 1.0)
             } else {
                 rgba(150, 140, 125, 1.0)
@@ -1702,7 +1717,7 @@ fn draw_scores(
                 Font::Regular,
                 col,
                 Align::Left,
-                &format!("{}  ({})", o.name, class_info(o.class).name),
+                &format!("{}  ({})", o.persona.name, o.info().name),
             );
             ui.text(
                 world,
@@ -1712,7 +1727,7 @@ fn draw_scores(
                 Font::Bold,
                 col,
                 Align::Right,
-                &format!("{} / {}", o.kills, o.deaths),
+                &format!("{} / {}", o.record.kills, o.record.deaths),
             );
         }
     }
@@ -1806,7 +1821,7 @@ fn draw_end(
     let a = (s.ended_t / 1.5).min(1.0);
     ui.rect(Vec2::ZERO, size, rgba(6, 4, 2, 0.55 * a));
     let me = s.battle.player();
-    let (title, col) = if winner == me.team {
+    let (title, col) = if winner == me.role.team {
         ("Victory", rgba(250, 215, 120, a))
     } else {
         ("Defeat", rgba(220, 80, 60, a))
@@ -1839,9 +1854,9 @@ fn draw_end(
     let mine = format!(
         "{}   ·   {} kills   ·   {} captures   ·   {} deaths",
         me.command().title,
-        me.kills,
-        me.captures,
-        me.deaths
+        me.record.kills,
+        me.record.captures,
+        me.record.deaths
     );
     ui.shadowed(
         world,
@@ -1870,7 +1885,7 @@ fn draw_end(
         button_y += 36.0 * k;
     }
     if let Some(index) = s.campaign {
-        let won = winner == me.team;
+        let won = winner == me.role.team;
         let line = match (won, crate::campaign::BATTLES.get(index + 1)) {
             (true, Some(next)) => format!(
                 "The campaign marches on to {}.",

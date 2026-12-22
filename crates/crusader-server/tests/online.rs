@@ -68,17 +68,17 @@ fn join_a_hosted_battle_over_webtransport() {
             }
         }
         if let (Some(b), Some(_)) = (&mirror, me) {
-            let s = &b.soldiers[b.player];
-            if s.alive && s.is_player {
-                let at = *deployed_at.get_or_insert(s.pos);
+            let s = b.player();
+            if s.vitals.alive && s.role.is_player {
+                let at = *deployed_at.get_or_insert(s.motion.pos);
                 input.controls = Controls {
                     movement: glam::Vec2::Y,
-                    yaw: s.yaw,
+                    yaw: s.motion.yaw,
                     ..Controls::default()
                 };
-                if (s.pos - at).length() > 2.0 {
-                    assert_eq!(s.name, "Balian");
-                    assert_eq!(s.class, Class::Knight);
+                if (s.motion.pos - at).length() > 2.0 {
+                    assert_eq!(s.persona.name, "Balian");
+                    assert_eq!(s.role.class, Class::Knight);
                     return;
                 }
             }

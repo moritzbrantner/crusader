@@ -19,36 +19,36 @@ fn main() {
         b.tick();
         b.events.clear();
         if watched.is_none() {
-            watched = (0..b.soldiers.len()).find(|&i| {
-                b.soldiers[i].alive && b.brains[i].objective == k && !b.soldiers[i].is_player
-            });
+            watched = b
+                .soldiers
+                .iter()
+                .position(|s| s.vitals.alive && s.brain.objective == k && !s.role.is_player);
         }
         if let Some(i) = watched {
-            let s = &b.soldiers[i];
-            if !s.alive {
+            let s = b.soldiers.at(i);
+            let pos = s.motion.pos;
+            if !s.vitals.alive {
                 println!("died");
                 watched = None;
                 continue;
             }
             if t % 60 == 0 {
                 let p = b.points[k].pos;
-                let d = Vec2::new(s.pos.x - p.x, s.pos.z - p.z).length();
-                let dir = b
-                    .nav
-                    .direction(b.points[k].field, Vec2::new(s.pos.x, s.pos.z));
-                let walk = b.nav.is_walkable(Vec2::new(s.pos.x, s.pos.z));
+                let d = Vec2::new(pos.x - p.x, pos.z - p.z).length();
+                let dir = b.nav.direction(b.points[k].field, Vec2::new(pos.x, pos.z));
+                let walk = b.nav.is_walkable(Vec2::new(pos.x, pos.z));
                 println!(
                     "t {:>3}s pos ({:.0},{:.1},{:.0}) dist {:.1} vel {:.1} target {:?} move {:?} navdir {:?} walkable {walk} action {:?}",
                     t / 60,
-                    s.pos.x,
-                    s.pos.y,
-                    s.pos.z,
+                    pos.x,
+                    pos.y,
+                    pos.z,
                     d,
-                    Vec2::new(s.vel.x, s.vel.z).length(),
-                    b.brains[i].target,
+                    Vec2::new(s.motion.vel.x, s.motion.vel.z).length(),
+                    s.brain.target,
                     s.controls.movement,
                     dir,
-                    s.action
+                    s.hands.action
                 );
             }
         }

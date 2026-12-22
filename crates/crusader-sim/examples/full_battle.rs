@@ -34,7 +34,8 @@ fn main() {
                 _ => {}
             }
         }
-        if !b.player().alive && b.player().respawn_at < b.time {
+        let you = b.player().vitals;
+        if !you.alive && you.respawn_at < b.time {
             let class = b.player_class;
             b.spawn_player(class, camp);
         }
@@ -56,9 +57,9 @@ fn main() {
                 held.join(" ")
             );
             let mut wanted = vec![0; b.points.len() + 1];
-            for (i, s) in b.soldiers.iter().enumerate() {
-                if s.alive {
-                    wanted[b.brains[i].objective.min(b.points.len())] += 1;
+            for s in &b.soldiers {
+                if s.vitals.alive {
+                    wanted[s.brain.objective.min(b.points.len())] += 1;
                 }
             }
             let nearest: Vec<String> = b
@@ -69,8 +70,8 @@ fn main() {
                         "{:.0}",
                         b.soldiers
                             .iter()
-                            .filter(|s| s.alive)
-                            .map(|s| (s.pos - p.pos).length())
+                            .filter(|s| s.vitals.alive)
+                            .map(|s| (s.motion.pos - p.pos).length())
                             .fold(f32::MAX, f32::min)
                     )
                 })
@@ -86,8 +87,8 @@ fn main() {
         b.winner,
         b.time / 60.0,
         start.elapsed().as_secs_f32(),
-        b.player().kills,
-        b.player().deaths
+        b.player().record.kills,
+        b.player().record.deaths
     );
     let _ = TICK;
 }
