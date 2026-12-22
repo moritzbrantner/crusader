@@ -2,6 +2,7 @@
 //! decoded and mip-mapped into render-engine textures, and the terrain's layer library (two
 //! texture arrays the layered ground material blends).
 
+use crate::wgpu;
 use std::collections::HashMap;
 
 use render_engine::material::{Sampler, TextureData};

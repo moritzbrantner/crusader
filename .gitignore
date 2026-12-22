@@ -5,3 +5,5 @@
 /crates/crusader-client/assets/kits/
 /web/node_modules/
 /web/dist/
+/web/dist-greybox/
+__pycache__/

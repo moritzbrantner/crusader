@@ -25,6 +25,10 @@ Try [**Cavalry**](https://moritzbrantner.github.io/crusader/?preset=cavalry) **â
 
 Click the field to recapture the mouse. Touch devices get a movement stick, drag to aim and buttons for strike, guard, kick and weapon swap. Keyboard shortcuts offer additional options.
 
+## Combat greybox
+
+Stick figures fighting with the rules in `crates/crusader-melee`, for trying out combat before it goes into the game. Click to stab, hold to charge a slash and guide it, hold right to guard. `node greybox/build.mjs` writes one self-contained page, `dist-greybox/index.html`, that opens from disk; the full build also puts it at `dist/greybox.html`, where it can dress the fighters as soldiers. Every number in `tuning.rs` has a slider in the page; **Copy settings** exports the changed ones. `cargo run -p crusader-melee --example bouts` tallies AI bouts by skill and for every pair of weapons; keep each weapon's average between 40 and 60%.
+
 ## Build and verify
 
 From the repository root with stable Rust, Node 24 and npm installed, run
@@ -32,7 +36,6 @@ From the repository root with stable Rust, Node 24 and npm installed, run
 ```sh
 rustup target add wasm32-unknown-unknown
 cargo install --locked wasm-bindgen-cli --version 0.2.130
-CRUSADER_WEB_ONLY=1 scripts/fetch-humanoid.sh
 cd web
 npm ci
 npm run build
@@ -41,6 +44,6 @@ npm test
 
 Serve the contents of `web/dist` over HTTP with the WebAssembly MIME type. All URLs are relative to the project path. The Pages workflow builds on main and publishes only this directory. The smoke test runs the compiled WebAssembly and checks a practice hit and conquest movement. Build outside the GPU lock. For browser tests on a shared workstation use `heavy --gpu` around the short browser process.
 
-Add a matchup in `preset` in `main.js`. All setups use `Round::start` in `crusader-sim/src/sandbox.rs` to validate sides, level the ring and deploy actors before the first tick. Keep new weapon rules in the shared simulation. The adapter in `crusader-web` exposes the roster, controls, terrain and render state. Add matching socket attachments and animation mappings in `fighters.js` and include the resources in `build.mjs`.
+Add a matchup in `preset` in `main.js`. All setups use `Round::start` in `crusader-sim/src/sandbox.rs` to validate sides, level the ring and deploy actors before the first tick. Keep new weapon rules in the shared simulation. The adapter in `crusader-web` exposes the roster, controls, terrain and render state. New classes are dressed in `art/figures/outfits.py`; `crusader-melee` poses them around the simulation's blade and `crates/crusader-web/src/figures.rs` says who does what. `fighters.js` only hands the matrices to the GPU.
 
-The browser uses Three.js and its bundled Meshopt and Basis decoders. Character, horse and tree assets come from the same asset-tooling releases as the desktop game. The distribution includes the Three.js license and the project's font and texture credits.
+The browser uses Three.js and its bundled Meshopt decoder. Soldiers and horse (`art/figures`), scenery (`art/scenery`) and sounds (`art/audio`) are built by scripts in this repository and committed with their credits, so nothing is fetched. The distribution includes the Three.js license and the project's font and texture credits.

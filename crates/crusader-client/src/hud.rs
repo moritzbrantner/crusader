@@ -2,6 +2,7 @@
 //! direction of the blow being wound and of the one coming, health and arms, the map, the kill
 //! feed, the deployment screen after death, the roll of the fallen (Tab), pause and the end.
 
+use crate::wgpu;
 use glam::{Mat4, Vec2, Vec3, Vec4};
 use render_engine::material::{Sampler, TextureData};
 use render_engine::world::TextureId;

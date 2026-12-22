@@ -241,40 +241,6 @@ pub fn along(a: Vec3, b: Vec3) -> Mat4 {
     Mat4::from_rotation_translation(rot, a)
 }
 
-/// A flat polygon extruded by `depth` along Z (for shields, blades).
-pub fn extrude(outline: &[Vec2], depth: f32, front: Vec4, side: Vec4) -> Builder {
-    let mut b = Builder::new();
-    let n = outline.len();
-    let center = outline.iter().copied().sum::<Vec2>() / n as f32;
-    for (z, nz, col) in [(depth / 2.0, 1.0, front), (-depth / 2.0, -1.0, front)] {
-        let c = b.vertex(center.extend(z), Vec3::Z * nz, center, col);
-        let first = b.positions.len() as u32;
-        for p in outline {
-            b.vertex(p.extend(z), Vec3::Z * nz, *p, col);
-        }
-        for k in 0..n as u32 {
-            let (i, j) = (first + k, first + (k + 1) % n as u32);
-            if nz > 0.0 {
-                b.tri(c, i, j)
-            } else {
-                b.tri(c, j, i)
-            }
-        }
-    }
-    for k in 0..n {
-        let p = outline[k];
-        let q = outline[(k + 1) % n];
-        let e = (q - p).normalize_or_zero();
-        let nrm = Vec3::new(e.y, -e.x, 0.0);
-        let a = b.vertex(p.extend(depth / 2.0), nrm, Vec2::ZERO, side);
-        let bb = b.vertex(q.extend(depth / 2.0), nrm, Vec2::X, side);
-        let c = b.vertex(q.extend(-depth / 2.0), nrm, Vec2::ONE, side);
-        let d = b.vertex(p.extend(-depth / 2.0), nrm, Vec2::Y, side);
-        b.quad(a, d, c, bb);
-    }
-    b
-}
-
 /// A cone or tent-like pyramid with `sides` sides.
 pub fn cone(radius: f32, height: f32, sides: u32, color: Vec4) -> Builder {
     lathe(

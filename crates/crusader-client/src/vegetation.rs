@@ -6,6 +6,7 @@
 //! distance selects; the procedural models stand in when the kits are not fetched.
 
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 
 use glam::{Mat4, Quat, Vec3};
 use render_engine::world::{Appearance, Instance, ShadowCasting, World};
@@ -50,11 +51,20 @@ const ROCKS: &[&str] = &[
     "limestone-rocks.kit.scree-1",
 ];
 
+/// Where `scripts/fetch-kits.sh` puts the kits: `kits` in `CRUSADER_ASSETS`, or in the crate's
+/// assets.
+pub fn kits_dir() -> PathBuf {
+    std::env::var_os("CRUSADER_ASSETS")
+        .map_or_else(
+            || Path::new(env!("CARGO_MANIFEST_DIR")).join("assets"),
+            PathBuf::from,
+        )
+        .join("kits")
+}
+
 impl Vegetation {
     pub fn load(world: &mut World) -> Option<Self> {
-        let root = crate::troops::assets_dir()
-            .parent()
-            .map(|p| p.join("kits"))?;
+        let root = kits_dir();
         let mut loader = Loader::new(render_engine_kits::texture::Encoding::Rgba8);
         let mut species = HashMap::new();
         for (kit_name, keys) in [
@@ -66,7 +76,7 @@ impl Vegetation {
                 Ok(k) => k,
                 Err(e) => {
                     eprintln!(
-                        "crusader: {kit_name} kit unavailable ({e:?}); run scripts/fetch-humanoid.sh. Drawing procedural plants."
+                        "crusader: {kit_name} kit unavailable ({e:?}); run scripts/fetch-kits.sh. Drawing procedural plants."
                     );
                     return None;
                 }

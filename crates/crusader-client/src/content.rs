@@ -28,12 +28,8 @@ pub struct Materials {
     pub bark: MaterialId,
     pub hay: MaterialId,
     /// Vertex-coloured plain surfaces (props).
-    pub mail: MaterialId,
-    pub plate: MaterialId,
     pub cloth: MaterialId,
-    pub skin: MaterialId,
     pub leather: MaterialId,
-    pub steel: MaterialId,
     pub brass: MaterialId,
     pub shaft: MaterialId,
     pub fire: MaterialId,
@@ -42,7 +38,7 @@ pub struct Materials {
     pub blood: MaterialId,
     /// Palm fronds and other thin leaves seen from both sides.
     pub frond: MaterialId,
-    /// Painted shields and banners.
+    /// Painted banners.
     pub arms: crate::heraldry::Arms,
 }
 
@@ -189,14 +185,6 @@ impl Materials {
                 world,
                 textured(lib, "drygrass", Vec3::new(1.3, 1.15, 0.7), 1.2, 0.95),
             ),
-            mail: m(
-                world,
-                StandardMaterial {
-                    normal_map_texture: lib.normal.get("tiles").copied(),
-                    ..plain(Vec3::new(0.42, 0.42, 0.44), 0.5, 0.85)
-                },
-            ),
-            plate: m(world, plain(Vec3::new(0.62, 0.62, 0.64), 0.32, 0.95)),
             cloth: m(
                 world,
                 StandardMaterial {
@@ -204,9 +192,7 @@ impl Materials {
                     ..plain(Vec3::ONE, 0.88, 0.0)
                 },
             ),
-            skin: m(world, plain(Vec3::new(0.72, 0.5, 0.38), 0.6, 0.0)),
             leather: m(world, plain(Vec3::new(0.28, 0.18, 0.1), 0.72, 0.0)),
-            steel: m(world, plain(Vec3::new(0.82, 0.82, 0.84), 0.22, 1.0)),
             brass: m(world, plain(Vec3::new(0.85, 0.65, 0.3), 0.3, 1.0)),
             shaft: m(world, plain(Vec3::new(0.42, 0.28, 0.16), 0.7, 0.0)),
             fire: m(
@@ -235,14 +221,6 @@ impl Materials {
                 },
             ),
         }
-    }
-}
-
-/// Team colours (linear), for tabards, shields and banners.
-pub fn team_color(team: crusader_sim::Team) -> Vec3 {
-    match team {
-        crusader_sim::Team::Crusaders => Vec3::new(0.62, 0.035, 0.03),
-        crusader_sim::Team::Saracens => Vec3::new(0.08, 0.32, 0.12),
     }
 }
 

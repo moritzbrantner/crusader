@@ -1,6 +1,7 @@
 //! The window's GPU side: surface, device and render-engine's renderer and viewport. The game
 //! owns the frame; render-engine draws its world and the frame's instances into the surface.
 
+use crate::wgpu;
 use std::sync::Arc;
 
 use render_engine::renderer::{Renderer, Viewport, renderer_limits};

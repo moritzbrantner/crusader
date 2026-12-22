@@ -1,10 +1,8 @@
-//! The packed glTF asset-tooling publishes file by file: `EXT_meshopt_compression` buffer views
-//! decoded by meshoptimizer's decoder and `KHR_mesh_quantization` attributes made floats, so the
-//! ordinary `gltf` reader reads them. Ported from the owner's mmorpg client
+//! Packed glTF: `EXT_meshopt_compression` buffer views decoded by meshoptimizer's decoder, and
+//! `KHR_mesh_quantization` accessors read as floats. Ported from the owner's mmorpg client
 //! (`presentation/skinned/packed.rs`), native decoder only.
 
 use serde_json::Value;
-use std::collections::BTreeSet;
 
 const FLOAT: u64 = 5126;
 
@@ -17,19 +15,9 @@ pub fn decode_views(json: &mut Value, buffers: &mut Vec<Vec<u8>>) -> Result<(), 
         .into_iter()
         .flatten()
     {
-        let Some(packed) = view
-            .get_mut("extensions")
-            .and_then(Value::as_object_mut)
-            .and_then(|extensions| extensions.remove("EXT_meshopt_compression"))
-        else {
+        let Some(packed) = view.pointer("/extensions/EXT_meshopt_compression").cloned() else {
             continue;
         };
-        if view["extensions"]
-            .as_object()
-            .is_some_and(serde_json::Map::is_empty)
-        {
-            view.as_object_mut().map(|view| view.remove("extensions"));
-        }
         let size = |name: &str| packed[name].as_u64().unwrap_or(0) as usize;
         let (offset, length) = (size("byteOffset"), size("byteLength"));
         let source = buffers
@@ -117,175 +105,63 @@ fn decode(
     }
 }
 
-/// Rewrites every quantized vertex attribute, morph target and animation output of `json` as
-/// floats, each appended to `buffers` as a buffer of its own; joints and indices stay integers.
-pub fn dequantize(json: &mut Value, buffers: &mut Vec<Vec<u8>>) -> Result<(), String> {
-    let mut quantized = BTreeSet::new();
-    let index = |value: &Value| value.as_u64().map(|index| index as usize);
-    for primitive in list(&json["meshes"])
-        .iter()
-        .flat_map(|mesh| list(&mesh["primitives"]))
-    {
-        for (name, accessor) in primitive["attributes"].as_object().into_iter().flatten() {
-            if !name.starts_with("JOINTS_") {
-                quantized.extend(index(accessor));
-            }
-        }
-        for target in list(&primitive["targets"]) {
-            quantized.extend(
-                target
-                    .as_object()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|(_, a)| index(a)),
-            );
-        }
-    }
-    for sampler in list(&json["animations"])
-        .iter()
-        .flat_map(|animation| list(&animation["samplers"]))
-    {
-        quantized.extend(index(&sampler["output"]));
-    }
-    for accessor_index in quantized {
-        let accessor = &json["accessors"][accessor_index];
-        let component = accessor["componentType"].as_u64().unwrap_or(FLOAT);
-        if component == FLOAT {
-            continue;
-        }
-        if accessor.get("sparse").is_some() {
-            return Err(format!("quantized accessor {accessor_index} is sparse"));
-        }
-        let normalized = accessor["normalized"].as_bool().unwrap_or(false);
-        let convert = |value: f64| to_float(component, normalized, value);
-        let width = components(accessor["type"].as_str().unwrap_or("SCALAR"));
-        let count = accessor["count"].as_u64().unwrap_or(0) as usize;
-        let view = index(&accessor["bufferView"]);
-        let floats = view
-            .map(|view| {
-                read(
-                    &json["bufferViews"][view],
-                    accessor,
-                    buffers,
-                    component,
-                    count * width,
-                    width,
-                )
-                .map(|values| values.into_iter().map(convert).collect::<Vec<f32>>())
-            })
-            .transpose()?;
-        let bounds: Vec<(&str, Value)> = ["min", "max"]
-            .into_iter()
-            .filter_map(|name| {
-                let values = accessor[name].as_array()?;
-                let floats = values
-                    .iter()
-                    .map(|value| Value::from(f64::from(convert(value.as_f64().unwrap_or(0.)))))
-                    .collect();
-                Some((name, Value::Array(floats)))
-            })
-            .collect();
-        let new_view = floats.map(|floats| {
-            let views = json["bufferViews"].as_array().map_or(0, Vec::len);
-            let bytes: Vec<u8> = bytemuck::cast_slice(&floats).to_vec();
-            json["bufferViews"]
-                .as_array_mut()
-                .expect("a quantized accessor's document has views")
-                .push(serde_json::json!({
-                    "buffer": buffers.len(), "byteOffset": 0, "byteLength": bytes.len()
-                }));
-            buffers.push(bytes);
-            views
-        });
-        let accessor = &mut json["accessors"][accessor_index];
-        if let Some(object) = accessor.as_object_mut() {
-            object.remove("normalized");
-            object.remove("byteOffset");
-            object.insert("componentType".into(), FLOAT.into());
-            if let Some(view) = new_view {
-                object.insert("bufferView".into(), view.into());
-            }
-            for (name, values) in bounds {
-                object.insert(name.into(), values);
-            }
-        }
-    }
-    Ok(())
-}
-
-fn list(value: &Value) -> &[Value] {
-    value.as_array().map_or(&[], Vec::as_slice)
-}
-
-fn components(kind: &str) -> usize {
-    match kind {
+/// Accessor `index` of `json` as floats, component after component: normalized integers per the
+/// glTF specification, other values as they are.
+pub fn numbers(json: &Value, buffers: &[Vec<u8>], index: usize) -> Result<Vec<f32>, String> {
+    let accessor = &json["accessors"][index];
+    let number = |v: &Value| v.as_u64().unwrap_or(0) as usize;
+    let per_element = match accessor["type"].as_str().unwrap_or("SCALAR") {
         "VEC2" => 2,
         "VEC3" => 3,
         "VEC4" | "MAT2" => 4,
         "MAT3" => 9,
         "MAT4" => 16,
         _ => 1,
+    };
+    if accessor.get("sparse").is_some() {
+        return Err(format!("accessor {index} is sparse"));
     }
-}
-
-/// The byte width of glTF component type `component`.
-fn width(component: u64) -> usize {
-    match component {
+    let view = accessor["bufferView"]
+        .as_u64()
+        .ok_or_else(|| format!("accessor {index} has no view"))?;
+    let view = &json["bufferViews"][view as usize];
+    let buffer = buffers
+        .get(number(&view["buffer"]))
+        .ok_or_else(|| format!("accessor {index} names no buffer"))?;
+    let component = accessor["componentType"].as_u64().unwrap_or(FLOAT);
+    let normalized = accessor["normalized"].as_bool().unwrap_or(false);
+    let size = match component {
         5120 | 5121 => 1,
         5122 | 5123 => 2,
         _ => 4,
-    }
-}
-
-/// A component value as a float: normalized integers per the glTF specification, other values as
-/// they are.
-fn to_float(component: u64, normalized: bool, value: f64) -> f32 {
-    let value = if normalized {
-        match component {
-            5120 => (value / 127.).max(-1.),
-            5121 => value / 255.,
-            5122 => (value / 32767.).max(-1.),
-            5123 => value / 65535.,
-            _ => value,
-        }
-    } else {
-        value
     };
-    value as f32
-}
-
-/// The `values` components of an integer accessor in its view, `width` per element.
-fn read(
-    view: &Value,
-    accessor: &Value,
-    buffers: &[Vec<u8>],
-    component: u64,
-    values: usize,
-    per_element: usize,
-) -> Result<Vec<f64>, String> {
-    let size = width(component);
-    let buffer = view["buffer"]
-        .as_u64()
-        .and_then(|buffer| buffers.get(buffer as usize))
-        .ok_or("a quantized accessor's view names no buffer")?;
-    let start = view["byteOffset"].as_u64().unwrap_or(0) as usize
-        + accessor["byteOffset"].as_u64().unwrap_or(0) as usize;
-    let stride = view["byteStride"]
-        .as_u64()
-        .map_or(size * per_element, |stride| stride as usize);
-    (0..values)
-        .map(|value| {
-            let at = start + value / per_element * stride + value % per_element * size;
-            let bytes = buffer
+    let stride = match number(&view["byteStride"]) {
+        0 => size * per_element,
+        stride => stride,
+    };
+    let start = number(&view["byteOffset"]) + number(&accessor["byteOffset"]);
+    let count = number(&accessor["count"]);
+    let mut out = Vec::with_capacity(count * per_element);
+    for element in 0..count {
+        for k in 0..per_element {
+            let at = start + element * stride + k * size;
+            let b = buffer
                 .get(at..at + size)
-                .ok_or("a quantized accessor lies outside its buffer")?;
-            Ok(match component {
-                5120 => f64::from(bytes[0] as i8),
-                5121 => f64::from(bytes[0]),
-                5122 => f64::from(i16::from_le_bytes([bytes[0], bytes[1]])),
-                5123 => f64::from(u16::from_le_bytes([bytes[0], bytes[1]])),
-                _ => f64::from(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]])),
-            })
-        })
-        .collect()
+                .ok_or_else(|| format!("accessor {index} lies outside its buffer"))?;
+            let (value, most) = match component {
+                5120 => (f32::from(b[0] as i8), 127.0),
+                5121 => (f32::from(b[0]), 255.0),
+                5122 => (f32::from(i16::from_le_bytes([b[0], b[1]])), 32767.0),
+                5123 => (f32::from(u16::from_le_bytes([b[0], b[1]])), 65535.0),
+                5125 => (u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as f32, 1.0),
+                _ => (f32::from_le_bytes([b[0], b[1], b[2], b[3]]), 1.0),
+            };
+            out.push(if normalized {
+                (value / most).max(-1.0)
+            } else {
+                value
+            });
+        }
+    }
+    Ok(out)
 }

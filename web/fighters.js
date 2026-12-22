@@ -1,321 +1,380 @@
+// The soldiers on screen. Their models and skeleton are made in art/figures; the wasm poses every
+// joint around the blade the simulation strikes with, and this only feeds the matrices to the GPU.
 import * as T from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
-import { KTX2Loader } from "three/addons/loaders/KTX2Loader.js";
 import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
 import { clone } from "three/addons/utils/SkeletonUtils.js";
+import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 
-const weapons = {
-  ArmingSword: "sword.arming",
-  Sabre: "sword.sabre",
-  GreatSword: "sword.great",
-  BeardedAxe: "axe.bearded",
-  Dagger: "dagger.plain",
-  Spear: "spear.leaf",
-  Lance: "spear.leaf",
-  Falchion: "sword.falchion",
-};
-const kits = ["knight", "soldier"];
-const json = async (url) => (await fetch(url)).json();
-const teams = [0xad2720, 0x087062];
+const FIGURES = "figures/";
+// Where a rider sits, in the frame of the horse's back (greyhaven-mounts, saddle.seat).
+const SADDLE = { joint: "Torso2", at: [0, 0.000645, 0.010167] };
+/** Bay, dark bay, grey and chestnut: tints over the model's own bay. */
+const COATS = [0xffffff, 0x8f8784, 0xe8e6ea, 0xffc79c];
+/** Numbers before each soldier's matrices in Game.pose(). */
+export const HEAD = 8;
+const LOD = [9, 26];
+const TILED = [
+  "mail",
+  "cloth",
+  "quilt",
+  "leather",
+  "steel",
+  "lamellar",
+  "wood",
+  "hair",
+];
+// Cloth is seen from inside where a skirt opens.
+const TWO_SIDED = ["mail", "cloth", "quilt", "lamellar", "livery"];
+
+const textures = new T.TextureLoader();
+function image(name, data = false, wrap = true) {
+  const t = textures.load(FIGURES + name + ".webp");
+  if (wrap) t.wrapS = t.wrapT = T.RepeatWrapping;
+  if (!data) t.colorSpace = T.SRGBColorSpace;
+  t.anisotropy = 8;
+  t.flipY = false;
+  return t;
+}
+/** Vertex colour tints; its alpha is baked occlusion, for the sky's light more than the sun's. */
+function shaded(material) {
+  material.vertexColors = true;
+  material.onBeforeCompile = (s) => {
+    s.fragmentShader = s.fragmentShader.replace(
+      "#include <aomap_fragment>",
+      `#include <aomap_fragment>
+      reflectedLight.indirectDiffuse *= vColor.a;
+      reflectedLight.indirectSpecular *= vColor.a * vColor.a;
+      reflectedLight.directDiffuse *= mix(1.0, vColor.a, 0.45);
+      reflectedLight.directSpecular *= vColor.a;`,
+    );
+  };
+  return material;
+}
+function wardrobe() {
+  const shared = {};
+  for (const name of TILED) {
+    const orm = image(name + "_r", true);
+    shared[name] = shaded(
+      new T.MeshStandardMaterial({
+        map: image(name),
+        normalMap: image(name + "_n", true),
+        aoMap: orm,
+        roughnessMap: orm,
+        metalnessMap: orm,
+        roughness: 1,
+        metalness: 1,
+      }),
+    );
+  }
+  shared.skin = shaded(
+    new T.MeshStandardMaterial({ map: image("skin"), roughness: 0.58 }),
+  );
+  shared.eye = shaded(
+    new T.MeshStandardMaterial({
+      map: image("eye", false, false),
+      roughness: 0.12,
+    }),
+  );
+  shared.void = new T.MeshBasicMaterial({ color: 0x020202 });
+  const weave = image("cloth_n", true);
+  weave.repeat.set(8, 15);
+  shared.livery = (name) =>
+    shaded(
+      new T.MeshStandardMaterial({
+        map: image("livery-" + name),
+        normalMap: weave,
+        roughness: 0.92,
+      }),
+    );
+  for (const name of TWO_SIDED)
+    if (name !== "livery") shared[name].side = T.DoubleSide;
+  return shared;
+}
+
+/** One class: its geometry by level of detail and material, ready to share between soldiers. */
+function outfit(gltf, name, shared) {
+  const livery = {};
+  const levels = [[], [], []];
+  const pelvis = new T.Vector3(),
+    whole = new T.Matrix4();
+  gltf.scene.traverse((n) => {
+    if (!n.isSkinnedMesh) return;
+    let at = n;
+    while (at && !/^lod\d/.test(at.name)) at = at.parent;
+    const level = +at.name[3];
+    const kind = n.material.name;
+    let material = shared[kind];
+    if (kind === "livery") {
+      material = livery.it ??= shared.livery(name);
+      material.side = T.DoubleSide;
+    }
+    // The files are quantized; the way back is folded into the skin's inverse bind matrices.
+    const root = n.skeleton.bones[0];
+    root.getWorldPosition(pelvis);
+    whole.makeTranslation(pelvis).multiply(n.skeleton.boneInverses[0]);
+    const packed = n.geometry.attributes.position,
+      place = new Float32Array(packed.count * 3),
+      p = new T.Vector3();
+    for (let i = 0; i < packed.count; i++)
+      p.fromBufferAttribute(packed, i)
+        .applyMatrix4(whole)
+        .toArray(place, i * 3);
+    n.geometry.setAttribute("position", new T.BufferAttribute(place, 3));
+    levels[level].push({ geometry: n.geometry, material });
+  });
+  // Shadows need no materials: one plain mesh each for near and far.
+  const shade = [1, 2].map((k) =>
+    mergeGeometries(
+      levels[k].map(({ geometry }) => {
+        const g = new T.BufferGeometry();
+        for (const a of ["position", "skinIndex", "skinWeight"])
+          g.setAttribute(a, geometry.attributes[a]);
+        g.setIndex(geometry.index);
+        return g;
+      }),
+    ),
+  );
+  return { levels, shade };
+}
+
 export async function arsenal(renderer) {
-  const ktx = new KTX2Loader()
-    .setTranscoderPath("./basis/")
-    .detectSupport(renderer)
-    .setWorkerLimit(2);
-  const loader = new GLTFLoader()
-    .setKTX2Loader(ktx)
-    .setMeshoptDecoder(MeshoptDecoder);
-  const store = {},
-    clips = {},
-    sockets = {};
-  async function load(key, url) {
-    const asset = await loader.loadAsync(url);
-    store[key] = asset.scene;
-    for (const a of asset.animations)
-      clips[key === "horse" ? "horse/" + a.name : a.name] = a;
-    asset.scene.traverse((n) => {
-      if (n.isMesh) {
-        n.castShadow = true;
-        n.receiveShadow = true;
-        n.frustumCulled = !n.isSkinnedMesh;
-        if (n.material.metalness > 0.8) n.material.metalness = 0.56;
-      }
-    });
-  }
-  await Promise.all([
-    ...kits.flatMap((k) => [
-      load(k, "humanoid.ranger.male.outfit." + k + ".gltf"),
-      load(k + "Armor", "armor." + k + ".default.gltf"),
-    ]),
-    ...[
-      "base",
-      "sword",
-      "strike",
-      "defend",
-      "ready",
-      "crossbow",
-      "bow-upper",
-      "ride",
-      "hit",
-    ].map((k) => load(k, k + ".glb")),
-    ...[
-      ...new Set([
-        ...Object.values(weapons),
-        "shield.round",
-        "shield.kite",
-        "crossbow",
-        "bow.short",
-      ]),
-    ].map((k) =>
-      load(k, "humanoid/equipment/equipment." + k + ".default.gltf"),
-    ),
+  const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
+  const shared = wardrobe();
+  const list = await (await fetch(FIGURES + "figures.json")).json();
+  const outfits = {};
+  const [horse] = await Promise.all([
+    loader.loadAsync(FIGURES + "horse.glb"),
+    ...Object.entries(list).map(async ([name, { file }]) => {
+      const slug = file.replace(".glb", "");
+      outfits[name] = outfit(
+        await loader.loadAsync(FIGURES + file),
+        slug,
+        shared,
+      );
+    }),
   ]);
-  const path = "kits/greyhaven-mounts/";
-  await Promise.all([
-    load("horse", path + "scenes/greyhaven.mount.horse/default.gltf"),
-    load(
-      "oak",
-      "kits/greyhaven-trees/scenes/greyhaven-trees.kit.oak-young/lod1.gltf",
+  const coats = COATS.map((color) =>
+    shaded(
+      new T.MeshStandardMaterial({
+        color,
+        map: shared.hair.map,
+        normalMap: shared.hair.normalMap,
+        normalScale: new T.Vector2(0.35, 0.35),
+        roughness: 0.62,
+      }),
     ),
-  ]);
-  for (const s of [
-    ...(await json("sockets.json")).sockets,
-    ...(await json(path + "descriptor.json")).assets[0].sockets,
-  ])
-    sockets[s.id] = s;
-  // Mounted attacks share the hands and spine, leaving the hips in the saddle.
-  for (const clip of Object.values(clips)) {
-    if (clip.name.startsWith("Ride_")) continue;
-    const upper = clip.tracks.filter(
-      (t) => !/^(root|pelvis|thigh|calf|foot|ball|skirt|ik_)/i.test(t.name),
-    );
-    clips["upper/" + clip.name] = new T.AnimationClip(
-      "upper/" + clip.name,
-      clip.duration,
-      upper,
-    );
-  }
-  ktx.dispose();
-  return { store, clips, sockets };
+  );
+  coats[2].color.setRGB(3.4, 4.6, 6.6); // a grey, out of a brown model
+  const caparison = shared.livery("horse");
+  caparison.side = T.DoubleSide;
+  horse.scene.traverse((n) => {
+    if (!n.isMesh) return;
+    n.castShadow = n.receiveShadow = true;
+    n.frustumCulled = false;
+    if (n.material.name === "coat") n.material = coats[0];
+    if (n.material.name === "caparison") n.material = caparison;
+    if (n.material.metalness > 0.8) n.material.metalness = 0.56;
+  });
+  return {
+    outfits,
+    horse: horse.scene,
+    gaits: Object.fromEntries(horse.animations.map((a) => [a.name, a])),
+    coats,
+    caparison,
+    shade: unseen(),
+  };
 }
 
-function attach(root, socket, model) {
-  const joint = root.getObjectByName(socket.joint);
-  const frame = new T.Group();
-  frame.position.fromArray(socket.translation);
-  frame.quaternion.fromArray(socket.rotation);
-  joint.add(frame);
-  frame.add(model);
-  return frame;
-}
-function pose(s) {
-  if (s.action === "hit") return ["Hit_Upper_Front", s.phase];
-  if (s.action === "kick") return ["Kick_Front", s.phase];
-  if (s.action === "guard")
-    return [
-      s.shield > 0
-        ? [
-            "Shield_Guard_Mid_Loop",
-            "Shield_Guard_Mid_Loop",
-            "Shield_Guard_High_Loop",
-            "Shield_Guard_Low_Loop",
-          ][s.dir]
-        : "TwoHand_Guard_Loop",
-    ];
-  if (s.action === "aim")
-    return [
-      s.class === "Crossbowman" ? "Crossbow_Aim_Loop" : "Bow_Hold_Upper_Loop",
-    ];
-  if (s.action === "reload") return ["Crossbow_Reload", s.phase];
-  if (["wind", "strike", "recover"].includes(s.action) && !s.tip) {
-    let name = [
-      "Sword_Slash_Mid_L",
-      "Sword_Slash_Mid_R",
-      "Sword_Slash_High_C",
-      "Sword_Regular_B",
-    ][s.dir];
-    if (["Spear", "Lance"].includes(s.weapon)) name = "Spear_Thrust_A";
-    if (["GreatSword", "BeardedAxe"].includes(s.weapon))
-      name = [
-        "TwoHand_Swing_B",
-        "TwoHand_Swing_A",
-        "TwoHand_Swing_C",
-        "TwoHand_Swing_A",
-      ][s.dir];
-    return [
-      name,
-      s.action === "wind"
-        ? 0.32 * s.phase
-        : s.action === "strike"
-          ? 0.32 + 0.4 * s.phase
-          : 0.72 + 0.28 * s.phase,
-    ];
+/** A skeleton whose matrices are written from outside. */
+export class Joints extends T.Skeleton {
+  constructor(count) {
+    super(Array.from({ length: count }, () => new T.Bone()));
+    this.computeBoneTexture();
   }
-  return [];
-}
-function play(mixer, clips, name, previous, at) {
-  const clip = clips[name];
-  if (!clip) {
-    if (previous) previous.fadeOut(0.1);
-    return null;
+  update() {
+    this.boneTexture.needsUpdate = true;
   }
-  const act = mixer.clipAction(clip);
-  if (previous !== act) {
-    previous?.fadeOut(0.09);
-    act.reset().fadeIn(0.09).play();
-  }
-  act.paused = at !== undefined;
-  if (act.paused) act.time = clip.duration * at;
-  return act;
 }
+
+/** The meshes of an outfit on a skeleton: by level of detail, and the ones that cast shadows. */
+export function embody(group, { levels, shade }, joints, unseen, size = 2.4) {
+  // Matrices already hold the whole way from the model to the soldier's place.
+  const sphere = new T.Sphere(new T.Vector3(0, 1, 0), size);
+  const mesh = (geometry, material) => {
+    const m = new T.SkinnedMesh(geometry, material);
+    m.bindMode = T.DetachedBindMode;
+    m.bind(joints, new T.Matrix4());
+    m.boundingSphere = sphere;
+    m.visible = false;
+    group.add(m);
+    return m;
+  };
+  return {
+    levels: levels.map((parts) =>
+      parts.map(({ geometry, material }) => {
+        const m = mesh(geometry, material);
+        m.receiveShadow = true;
+        return m;
+      }),
+    ),
+    shades: shade.map((g) => {
+      const m = mesh(g, unseen);
+      m.castShadow = true;
+      return m;
+    }),
+  };
+}
+
+/** Only these classes, for the combat greybox. */
+export async function dress(names) {
+  const list = await (await fetch(FIGURES + "figures.json")).json();
+  const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
+  const shared = wardrobe();
+  const outfits = {};
+  await Promise.all(
+    names.map(async (name) => {
+      const { file } = list[name];
+      outfits[name] = outfit(
+        await loader.loadAsync(FIGURES + file),
+        file.replace(".glb", ""),
+        shared,
+      );
+    }),
+  );
+  return { outfits, shade: unseen() };
+}
+const unseen = () =>
+  new T.MeshBasicMaterial({ colorWrite: false, depthWrite: false });
+
 export class Fighter {
-  constructor(a, s, detail) {
-    const { store, sockets } = a;
-    this.a = a;
+  constructor(assets, actor, joints, id = 0) {
+    this.assets = assets;
+    this.type = actor.class;
     this.group = new T.Group();
-    this.type = s.class;
-    const kit = s.team ? "soldier" : "knight";
-    const body = (this.body = clone(store[kit]));
-    this.group.add(body);
-    this.mixer = new T.AnimationMixer(body);
-    this.tints = [];
-    const tint = (root) =>
-      root.traverse((n) => {
-        if (
-          !n.isMesh ||
-          !["faction", "paint", "paint.red", "gambeson"].includes(
-            n.material.name,
-          )
-        )
-          return;
-        n.material = n.material.clone();
-        this.tints.push(n.material);
-        n.material.color.setHex(
-          n.material.name === "paint.red" ? 0xf4ddaf : teams[s.team],
-        );
-      });
-    tint(body);
-    const armor = store[kit + "Armor"];
-    for (const node of armor.children) {
-      const piece = node.name.replace(kit, "").replace(/^_/, "");
-      const side = piece.slice(-1),
-        part = piece.slice(0, -2);
-      const bone = { pauldron: "upperarm", cuff: "lowerarm", greave: "calf" }[
-        part
-      ];
-      const slot =
-        bone && detail
-          ? bone + "_" + side + ".armor"
-          : /bascinet|kettle-hat/.test(piece)
-            ? "head.armor"
-            : null;
-      if (slot) attach(body, sockets[slot], node.clone());
-    }
-    const weapon = store[weapons[s.weapon]].clone();
-    const staff = ["Spear", "Lance"].includes(s.weapon);
-    this.weapon = attach(
-      body,
-      sockets[staff ? "hand_r.staff" : "hand_r.weapon"],
-      weapon,
+    this.figure = new T.Group();
+    this.group.add(this.figure);
+    this.joints = new Joints(joints);
+    const { levels, shades } = embody(
+      this.figure,
+      assets.outfits[actor.class],
+      this.joints,
+      assets.shade,
+      actor.weapon === "Lance" ? 3.6 : 2.4,
     );
-    if (s.weapon === "Lance") weapon.scale.y = 1.65;
-    if (s.shield > 0) {
-      const shield = store[s.team ? "shield.round" : "shield.kite"].clone();
-      tint(shield);
-      this.shield = attach(body, sockets["hand_l.shield"], shield);
+    this.levels = levels;
+    this.shades = shades;
+    this.level = -1;
+    if (actor.mount !== null) {
+      this.horse = clone(assets.horse);
+      this.group.add(this.horse);
+      const coat = assets.coats[(id * 7) % assets.coats.length];
+      this.horse.traverse((n) => {
+        if (n.material === assets.coats[0]) n.material = coat;
+        if (n.material === assets.caparison)
+          n.visible = actor.class === "Templar";
+      });
+      this.mixer = new T.AnimationMixer(this.horse);
+      const joint = this.horse.getObjectByName(SADDLE.joint);
+      this.seat = new T.Object3D();
+      this.seat.position.fromArray(SADDLE.at);
+      joint.add(this.seat);
+      this.place = new T.Vector3();
     }
-    if (s.ranged) {
-      const cross = s.class === "Crossbowman";
-      this.bow = attach(
-        body,
-        sockets[cross ? "hand_r.crossbow" : "hand_l.bow"],
-        store[cross ? "crossbow" : "bow.short"].clone(),
+  }
+  /** `pose` is this soldier's block of Game.pose(); `s` his state, or null once he has fallen. */
+  update(pose, s, dt, eye, casts = 40, own = false) {
+    const on = pose[0] > 0;
+    this.group.visible = on;
+    if (!on) return;
+    this.figure.position.set(pose[1], pose[2], pose[3]);
+    this.joints.boneMatrices.set(pose.subarray(HEAD));
+    if (own) {
+      // Seen from inside: the head and neck draw in to the collar.
+      for (const k of [4, 5])
+        this.joints.boneMatrices
+          .fill(0, k * 16, k * 16 + 16)
+          .set([pose[5], pose[6] - 0.06, pose[7] + 0.04, 1], k * 16 + 12);
+    }
+    const far = eye.distanceTo(this.figure.position);
+    const level = far < LOD[0] ? 0 : far < LOD[1] ? 1 : 2;
+    if (level !== this.level) {
+      this.level = level;
+      this.levels.forEach((ms, k) =>
+        ms.forEach((m) => (m.visible = k === level)),
       );
     }
-    if (s.mount !== null) {
-      this.horse = clone(store.horse);
-      this.group.add(this.horse);
-      this.horseMixer = new T.AnimationMixer(this.horse);
-      this.seat = attach(this.horse, sockets["saddle.seat"], new T.Group());
-    }
-  }
-  update(s, dt) {
-    this.group.position.fromArray(s.p);
-    this.body.rotation.set(0, s.yaw + Math.PI, 0);
-    this.body.position.set(0, 0, 0);
-    const moving = s.speed > 0.45,
-      riding = s.mount !== null;
-    if (this.horse) this.horse.visible = riding;
-    if (riding) {
-      this.horse.rotation.y = s.mount + Math.PI;
-      const gait =
-        s.speed > 6
-          ? "Gallop"
-          : s.speed > 3
+    this.shades[0].visible = far < 14;
+    this.shades[1].visible = far >= 14 && far < casts;
+    this.steps = pose[4];
+    if (!this.horse) return;
+    const riding = s && s.mount !== null;
+    this.horse.visible = !!riding;
+    if (!riding) return;
+    this.horse.position.copy(this.figure.position);
+    this.horse.rotation.y = s.mount + Math.PI;
+    const name =
+      s.speed > 6.5
+        ? "Gallop"
+        : s.speed > 4.2
+          ? "Canter"
+          : s.speed > 2.2
             ? "Trot"
-            : moving
+            : s.speed > 0.35
               ? "Walk"
               : "Ride_Idle";
-      this.gait = play(
-        this.horseMixer,
-        this.a.clips,
-        "horse/" + gait + "_Loop",
-        this.gait,
-      );
-      this.horseMixer.update(dt);
-      this.seat.getWorldPosition(this.body.position).sub(this.group.position);
-      this.seat.getWorldQuaternion(this.body.quaternion);
+    const act = this.mixer.clipAction(this.assets.gaits[name + "_Loop"]);
+    if (act !== this.gait) {
+      act.reset().fadeIn(0.25).play();
+      this.gait?.fadeOut(0.25);
+      this.gait = act;
     }
-    const [action, at] = pose(s);
-    const idle = s.ranged
-      ? s.class === "Crossbowman"
-        ? "Crossbow_Idle_Loop"
-        : "Bow_Idle_Loop"
-      : s.shield > 0
-        ? "Idle_Shield_Loop"
-        : "TwoHand_Idle_Loop";
-    const base = riding ? "Ride_Idle_Loop" : moving ? "Jog_Fwd_Loop" : idle;
-    this.base = play(this.mixer, this.a.clips, base, this.base);
-    this.action = play(
-      this.mixer,
-      this.a.clips,
-      action && (riding || moving) ? "upper/" + action : action,
-      this.action,
-      at,
-    );
-    if (this.action) this.action.setEffectiveWeight(5);
+    // Hooves keep to the ground: the clip runs at the horse's own pace.
+    const pace = { Gallop: 8, Canter: 5, Trot: 3.4, Walk: 1.5 }[name];
+    act.timeScale = pace ? T.MathUtils.clamp(s.speed / pace, 0.6, 1.5) : 1;
     this.mixer.update(dt);
-    this.weapon.visible = !s.ranged;
-    if (this.shield) this.shield.visible = s.shield > 0;
-    if (this.bow) this.bow.visible = s.ranged;
-    if (s.weapon === "Lance") {
-      if (s.tip) {
-        const tip = this.weapon.parent
-          .worldToLocal(new T.Vector3(...s.tip))
-          .sub(this.weapon.position)
-          .normalize();
-        this.weapon.quaternion.setFromUnitVectors(new T.Vector3(0, 1, 0), tip);
-      } else
-        this.weapon.quaternion.fromArray(
-          this.a.sockets["hand_r.staff"].rotation,
-        );
-    }
-  }
-  fall(dt) {
-    if (!this.dead) {
-      this.mixer.stopAllAction();
-      this.dead = this.mixer.clipAction(this.a.clips.Death01);
-      this.dead.clampWhenFinished = true;
-      this.dead.setLoop(T.LoopOnce).play();
-      if (this.horse) this.horse.visible = false;
-      this.body.position.set(0, 0, 0);
-    }
-    this.mixer.update(dt);
+    // The rider rises and falls with the saddle.
+    this.horse.updateMatrixWorld(true);
+    this.seat.getWorldPosition(this.place);
+    this.figure.position.y += this.place.y - this.horse.position.y - 1.6;
   }
   dispose() {
     this.group.removeFromParent();
-    this.tints.forEach((m) => m.dispose());
-    this.mixer.stopAllAction();
-    this.group.traverse((n) => n.skeleton?.dispose());
+    this.joints.dispose();
+    this.mixer?.stopAllAction();
+    this.horse?.traverse((n) => n.skeleton?.dispose());
   }
+}
+
+/** Arrows and bolts in flight. */
+export function shaftGeometry() {
+  const paint = (g, hex) => {
+    const c = new T.Color(hex);
+    const n = g.attributes.position.count;
+    g.setAttribute(
+      "color",
+      new T.Float32BufferAttribute(
+        Array.from({ length: n }, () => c.toArray()).flat(),
+        3,
+      ),
+    );
+    g.deleteAttribute("uv");
+    return g.index ? g.toNonIndexed() : g;
+  };
+  const shaft = new T.CylinderGeometry(0.0055, 0.0055, 0.74, 6).rotateX(
+    Math.PI / 2,
+  );
+  const head = new T.ConeGeometry(0.013, 0.07, 4)
+    .rotateX(Math.PI / 2)
+    .translate(0, 0, 0.4);
+  const vanes = [0, 1, 2].map((k) =>
+    new T.BoxGeometry(0.002, 0.032, 0.11)
+      .translate(0, 0.016, -0.3)
+      .rotateZ((k * Math.PI * 2) / 3),
+  );
+  return mergeGeometries([
+    paint(shaft, 0xc9ab7c),
+    paint(head, 0x8b8f92),
+    ...vanes.map((v) => paint(v, 0xe8dfca)),
+  ]);
 }

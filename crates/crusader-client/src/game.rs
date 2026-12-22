@@ -14,7 +14,7 @@ use crusader_sim::soldier::*;
 use crusader_sim::{Battle, BattleConfig, Team};
 
 use crate::content::Materials;
-use crate::figures::{self, Detail, PoseInput};
+use crate::figures;
 use crate::fx::Effects;
 use crate::scenery::Scenery;
 use crate::sound::Cue;
@@ -55,7 +55,7 @@ pub struct Assets {
     #[allow(dead_code)]
     pub lib: Library,
     pub mats: Materials,
-    pub figures: figures::Meshes,
+    pub figures: figures::Figures,
     pub fonts: Fonts,
     pub fx: Effects,
     pub flags: [crate::props::Flag; 3],
@@ -64,7 +64,6 @@ pub struct Assets {
     pub camel: crate::camel::Camel,
     pub stone: MeshId,
     pub pool: MeshId,
-    pub troops: Option<crate::troops::Troops>,
     pub vegetation: Option<crate::vegetation::Vegetation>,
     pub houses: Option<crate::houses::HouseKit>,
 }
@@ -73,13 +72,12 @@ impl Assets {
     pub fn new(world: &mut World, profile: &str) -> Self {
         let lib = Library::load(world);
         let mats = Materials::new(world, &lib);
-        let figures = figures::Meshes::new(world);
+        let figures = figures::Figures::load(world);
         let fonts = Fonts::new(world);
         let fx = Effects::new(world, lib.puff);
         let flags = std::array::from_fn(|i| crate::props::Flag::new(world, i as f32 * 2.1));
         let pole = world.add_mesh(&crate::mesh::limb(0.05, 0.04, 6.5, 6, Vec4::ONE).build());
         let pool = world.add_mesh(&blood_pool());
-        let troops = crate::troops::Troops::load(world, lib.weave);
         let vegetation = crate::vegetation::Vegetation::load(world);
         let houses = crate::houses::HouseKit::load(world);
         Self {
@@ -96,7 +94,6 @@ impl Assets {
             camel: crate::camel::Camel::new(world),
             stone: world.add_mesh(&crate::mesh::rock(0.37, 91, Vec4::ONE).build()),
             pool,
-            troops,
             vegetation,
             houses,
         }
@@ -645,7 +642,7 @@ impl Game {
                 let ctx = crate::menu::Context {
                     campaign: self.settings.campaign(),
                     trained: self.settings.trained(),
-                    full_assets: self.assets.troops.is_some(),
+                    full_assets: self.assets.vegetation.is_some() && self.assets.houses.is_some(),
                     name: self.settings.name(),
                     servers,
                     lan: self.lan.found.clone(),
@@ -1191,6 +1188,9 @@ fn handle_events(s: &mut Session, assets: &mut Assets, world: &mut World) {
         if let Some(d) = &mut s.drill {
             d.observe(&s.battle, &e);
         }
+        let away = |from: usize, to: usize| {
+            (s.battle.soldiers[to].pos - s.battle.soldiers[from].pos).normalize_or_zero()
+        };
         match e {
             Event::Hit {
                 attacker,
@@ -1198,8 +1198,13 @@ fn handle_events(s: &mut Session, assets: &mut Assets, world: &mut World) {
                 pos,
                 damage,
                 ranged,
+                part,
                 ..
             } => {
+                if part != BodyPart::Horse {
+                    let push = away(attacker, victim) * (damage * 0.045).min(2.2);
+                    assets.figures.jolt(victim, push);
+                }
                 Effects::burst(world, assets.fx.blood, (damage * 0.6) as u32 + 6, pos);
                 if attacker == player {
                     s.hit_marker = 0.25;
@@ -1222,6 +1227,9 @@ fn handle_events(s: &mut Session, assets: &mut Assets, world: &mut World) {
                 defender,
                 parry,
             } => {
+                let way = away(attacker, defender);
+                assets.figures.jolt(defender, way * 0.8);
+                assets.figures.jolt(attacker, way * -0.7);
                 if defender == player && parry {
                     s.guard_feedback = Some(("Parry · Counter now", 0.85));
                 } else if attacker == player {
@@ -1239,7 +1247,15 @@ fn handle_events(s: &mut Session, assets: &mut Assets, world: &mut World) {
                 Effects::burst(world, assets.fx.dust, 3, pos);
                 s.cues.push(Cue::Clang(pos));
             }
-            Event::Kick { pos, .. } => s.cues.push(Cue::Kick(pos)),
+            Event::Kick {
+                attacker,
+                victim,
+                pos,
+            } => {
+                let push = away(attacker, victim) * 1.6;
+                assets.figures.jolt(victim, push);
+                s.cues.push(Cue::Kick(pos));
+            }
             Event::Shot { pos, bolt, .. } => s.cues.push(if bolt {
                 Cue::Crossbow(pos)
             } else {
@@ -1361,7 +1377,7 @@ fn camera(s: &mut Session, alpha: f32, now: f32) -> (Vec3, Vec3) {
     let b = &s.battle;
     let me = b.player();
     if me.alive {
-        let input = PoseInput::of(me, alpha);
+        let feet = me.prev_pos.lerp(me.pos, alpha);
         let look = Vec3::new(
             -s.yaw.sin() * s.pitch.cos(),
             s.pitch.sin(),
@@ -1369,7 +1385,7 @@ fn camera(s: &mut Session, alpha: f32, now: f32) -> (Vec3, Vec3) {
         );
         let speed = Vec2::new(me.vel.x, me.vel.z).length();
         let bob = (me.gait * std::f32::consts::TAU * 2.0).sin() * 0.025 * (speed / 4.0).min(1.0);
-        let eye = input.pos + Vec3::Y * (EYE_HEIGHT + me.rise() + bob);
+        let eye = feet + Vec3::Y * (EYE_HEIGHT + me.rise() + bob);
         match s.mode {
             CameraMode::FirstPerson => {
                 // A blow taken jolts the view.
@@ -1382,11 +1398,11 @@ fn camera(s: &mut Session, alpha: f32, now: f32) -> (Vec3, Vec3) {
                 let f = Vec3::new(-s.yaw.sin(), 0.0, -s.yaw.cos());
                 let r = Vec3::new(s.yaw.cos(), 0.0, -s.yaw.sin());
                 if me.mount.is_some() {
-                    let cam = input.pos + f * 3.65 + r * 2.7 + Vec3::Y * 1.95;
-                    return (cam, input.pos + Vec3::Y * 1.42);
+                    let cam = feet + f * 3.65 + r * 2.7 + Vec3::Y * 1.95;
+                    return (cam, feet + Vec3::Y * 1.42);
                 }
-                let cam = input.pos + f * 3.0 + r * 1.3 + Vec3::Y * 1.75;
-                (cam, input.pos + Vec3::Y * 1.1)
+                let cam = feet + f * 3.0 + r * 1.3 + Vec3::Y * 1.75;
+                (cam, feet + Vec3::Y * 1.1)
             }
             CameraMode::Shoulder => {
                 let right = Vec3::new(s.yaw.cos(), 0.0, -s.yaw.sin());
@@ -1512,7 +1528,6 @@ fn build_frame(
     }
     let view_dir = (target - eye).normalize_or(Vec3::NEG_Z);
     let frame_dt = s.frame_dt;
-    // Keep full detail when a standing soldier spans more than 40 screen pixels.
     let fov_y = (if s.mode == CameraMode::FirstPerson {
         s.options.fov
     } else {
@@ -1524,7 +1539,7 @@ fn build_frame(
             .map_or(0.0, |m| (m.speed - 5.0).max(0.0) * 0.012);
     let player = b.player();
     let focus = player.prev_pos.lerp(player.pos, alpha) + Vec3::Y * (1.4 + player.rise());
-    let fade_ally = |parts: &mut [Instance], i: usize, sol: &Soldier| {
+    let shown = |i: usize, sol: &Soldier| {
         if i == b.player
             || sol.team != player.team
             || !player.alive
@@ -1532,17 +1547,14 @@ fn build_frame(
             || s.mode == CameraMode::FirstPerson
             || sol.pos.distance_squared(eye) > 49.
         {
-            return;
+            return 1.0;
         }
-        let fade = ally_visibility(
+        ally_visibility(
             eye,
             focus,
             sol.prev_pos.lerp(sol.pos, alpha),
             sol.mount.is_some(),
-        );
-        for part in parts {
-            part.appearance.fade *= fade;
-        }
+        )
     };
     for (i, sol) in b.soldiers.iter().enumerate() {
         if sol.alive
@@ -1562,7 +1574,10 @@ fn build_frame(
                     m.speed,
                     pos.distance_squared(eye) < 1600.,
                 );
-                fade_ally(&mut instances[first_part..], i, sol);
+                let fade = shown(i, sol);
+                for part in &mut instances[first_part..] {
+                    part.appearance.fade = fade;
+                }
             }
         }
     }
@@ -1579,157 +1594,26 @@ fn build_frame(
             .camel
             .draw(&mut instances, assets.mats.cloth, root, 0., 0., false);
     }
-    let detail_distance = (1.85 * size.y / (80.0 * (fov_y * 0.5).tan())).max(24.0);
-    if let Some(troops) = assets.troops.as_mut() {
-        // The humanoid soldiers.
-        troops.begin_frame();
-        for (i, sol) in b.soldiers.iter().enumerate() {
-            if !sol.alive {
-                continue;
-            }
-            let first_person = i == b.player && s.mode == CameraMode::FirstPerson;
-            let d = sol.pos - eye;
-            let dist = d.length();
-            if !first_person && ((dist > 8.0 && d.dot(view_dir) < -0.2 * dist) || dist > 220.0) {
-                continue;
-            }
-            let p = PoseInput::of(sol, alpha);
-            let (yaw, pitch) = if i == b.player {
-                (s.yaw, s.pitch)
-            } else {
-                (p.yaw, sol.pitch)
-            };
-            let draw = crate::troops::DrawSoldier {
-                distant: dist > detail_distance,
-                pos: p.pos,
-                yaw,
-                pitch,
-                vel: sol.vel,
-                action: sol.action,
-                class: sol.class,
-                team: sol.team,
-                look: sol.look,
-                wield: sol.wield,
-                grounded: sol.grounded,
-                dead_for: None,
-                mount: sol.mount,
-                lance_tip: sol.lance_world().map(|(_, tip)| tip + (p.pos - sol.pos)),
-                shield: sol.shield_hp > 0.0,
-            };
-            let first_part = instances.len();
-            troops.draw(
-                world,
-                &mut instances,
-                &assets.mats,
-                i as u64,
-                &draw,
-                frame_dt,
-                first_person,
-                dist < 100.0,
-            );
-            fade_ally(&mut instances[first_part..], i, sol);
-        }
-        for c in &b.corpses {
-            let dist = (c.pos - eye).length();
-            if dist > 90.0 {
-                continue;
-            }
-            let draw = crate::troops::DrawSoldier {
-                distant: dist > detail_distance,
-                pos: c.pos,
-                yaw: c.yaw,
-                pitch: 0.0,
-                vel: Vec3::ZERO,
-                action: Action::Idle,
-                class: c.class,
-                team: c.team,
-                look: c.look,
-                wield: Wield::Melee,
-                grounded: true,
-                dead_for: Some((b.time - c.died_at, c.fall)),
-                mount: None,
-                lance_tip: None,
-                shield: true,
-            };
-            let key = (1u64 << 40)
-                | ((c.died_at * 1000.0) as u64) << 8
-                | (c.look as u64 & 0xff)
-                | (c.horse as u64) << 39;
-            if c.horse {
-                if c.class == Class::CamelArcher {
-                    continue;
-                }
-                troops.draw_dead_horse(
-                    world,
-                    &mut instances,
-                    key,
-                    c.pos,
-                    c.yaw,
-                    c.team,
-                    b.time - c.died_at,
-                    draw.distant,
-                );
-            } else {
-                troops.draw(
-                    world,
-                    &mut instances,
-                    &assets.mats,
-                    key,
-                    &draw,
-                    frame_dt,
-                    false,
-                    dist < 40.0,
-                );
-            }
-        }
-        troops.end_frame();
-    }
-    let m = &assets.mats;
-    for (i, sol) in b.soldiers.iter().enumerate() {
-        if assets.troops.is_some() {
-            break;
-        }
-        if !sol.alive {
-            continue;
-        }
-        let first_person = i == b.player && s.mode == CameraMode::FirstPerson;
-        let d = sol.pos - eye;
-        let dist = d.length();
-        // Cheap culling behind the camera (the engine culls too, this saves posing).
-        if !first_person && dist > 8.0 && d.dot(view_dir) < -0.2 * dist {
-            continue;
-        }
-        let mut input = PoseInput::of(sol, alpha);
-        if sol.class == Class::CamelArcher && sol.mount.is_some() {
-            input.pos.y += SEAT_RISE;
-        }
-        if i == b.player {
-            input.yaw = s.yaw;
-            input.pitch = s.pitch;
-        }
-        let pose = figures::pose(&input);
-        let detail = if first_person {
-            Detail::FirstPerson
-        } else if dist > 60.0 {
-            Detail::Far
+    let view = figures::View {
+        eye,
+        dir: view_dir,
+        alpha,
+        step: if s.remote.is_some() {
+            crate::net::NET_INTERVAL
         } else {
-            Detail::Full
-        };
-        let first_part = instances.len();
-        figures::emit(
-            &mut instances,
-            &assets.figures,
-            m,
-            &pose,
-            sol.class,
-            sol.team,
-            sol.look,
-            sol.wield,
-            detail,
-            dist < 90.0,
-        );
-        fade_ally(&mut instances[first_part..], i, sol);
-    }
+            TICK
+        },
+        // Nobody stirs while the battle is held, but for a still picture they take their pose.
+        dt: if s.paused && s.remote.is_none() && s.fixed_camera.is_none() {
+            0.0
+        } else {
+            frame_dt
+        },
+        zoom: size.y / (1560.0 * (fov_y * 0.5).tan()),
+        look: (s.yaw, s.pitch),
+        first_person: s.mode == CameraMode::FirstPerson && s.fixed_camera.is_none(),
+    };
+    assets.figures.draw(world, &mut instances, b, &view, shown);
     // Blood spreading beneath the fallen.
     for c in b.corpses.iter().filter(|c| !c.horse) {
         if (c.pos - eye).length() > 60.0 {
@@ -1747,55 +1631,22 @@ fn build_frame(
         );
         instances.push(inst(assets.pool, assets.mats.blood, m, Vec3::ONE, false));
     }
-    // The fallen.
-    for c in b.corpses.iter().filter(|_| assets.troops.is_none()) {
-        let d = c.pos - eye;
-        if d.length() > 160.0 {
-            continue;
-        }
-        let pose = figures::pose(&PoseInput::corpse(c, b.time));
-        figures::emit(
-            &mut instances,
-            &assets.figures,
-            m,
-            &pose,
-            c.class,
-            c.team,
-            c.look,
-            Wield::Melee,
-            if d.length() > 60.0 {
-                Detail::Far
-            } else {
-                Detail::Full
-            },
-            d.length() < 60.0,
-        );
-    }
     if let Some(v) = &assets.vegetation {
         v.draw(&b.layout.props, b.spec.biome, eye, view_dir, &mut instances);
     }
     // Missiles in flight and stuck.
     for p in &b.projectiles {
         let dir = p.vel.normalize_or(Vec3::NEG_Z);
-        figures::arrow(
-            &mut instances,
-            &assets.figures,
-            m,
-            p.pos - dir * 0.8 + p.vel * TICK * alpha,
-            dir,
-        );
+        let tail = p.pos - dir * 0.8 + p.vel * TICK * alpha;
+        assets.figures.missile(&mut instances, tail, dir);
     }
     for st in &b.stuck {
         if (st.pos - eye).length() < 70.0 {
-            figures::arrow(
-                &mut instances,
-                &assets.figures,
-                m,
-                st.pos - st.dir * 0.62,
-                st.dir,
-            );
+            let tail = st.pos - st.dir * 0.62;
+            assets.figures.missile(&mut instances, tail, st.dir);
         }
     }
+    let m = &assets.mats;
     // Banners of the capture points, painted for who holds them.
     // Three cloth phases shared across the field. The breeze veers without spinning the poles.
     for flag in &mut assets.flags {

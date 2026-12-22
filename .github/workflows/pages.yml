@@ -32,8 +32,6 @@ jobs:
           echo "9687f3bb551b9f66f37ed32a40d7913a00f7962db653054e56857bc306c3227f  cli.tar.gz" | sha256sum -c
           tar -xf cli.tar.gz "$cli/wasm-bindgen"
           echo "$PWD/$cli" >> "$GITHUB_PATH"
-      - name: Fetch character and environment assets
-        run: CRUSADER_WEB_ONLY=1 scripts/fetch-humanoid.sh
       - name: Build and exercise both modes
         working-directory: web
         run: |

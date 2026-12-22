@@ -1,0 +1,304 @@
+use super::*;
+
+fn duel(mode: Mode, gap: f32) -> Ring {
+    let me = Fighter::new(
+        KITS[0],
+        0,
+        Vec3::new(0.0, 0.0, gap * 0.5),
+        0.0,
+        Mind::new(Mode::Player, 0.0, 1),
+    );
+    let foe = Fighter::new(
+        KITS[0],
+        1,
+        Vec3::new(0.0, 0.0, -gap * 0.5),
+        std::f32::consts::PI,
+        Mind::new(mode, 0.7, 2),
+    );
+    Ring::new(vec![me, foe], Tuning::default())
+}
+
+/// Winds up on `side`, lets go, and drags the mouse by `drag` a second across the swing.
+fn blow(ring: &mut Ring, i: usize, side: Vec2, drag: Vec2) -> Vec<Event> {
+    let mut path = vec![];
+    for k in 0..130 {
+        let f = &mut ring.fighters[i];
+        let cutting = matches!(f.act, Act::Cut(_));
+        f.controls = Controls {
+            yaw: f.yaw,
+            strike: k < 45,
+            mouse: if k == 0 {
+                side * 0.5
+            } else if cutting {
+                drag * TICK
+            } else {
+                Vec2::ZERO
+            },
+            ..Controls::default()
+        };
+        ring.tick();
+        path.append(&mut ring.events);
+    }
+    path
+}
+
+fn guard(ring: &mut Ring, i: usize, side: Vec2, first: bool) {
+    let f = &mut ring.fighters[i];
+    f.controls = Controls {
+        yaw: f.yaw,
+        guard: true,
+        mouse: if first { side * 0.8 } else { side * 0.1 },
+        ..Controls::default()
+    };
+}
+
+#[test]
+fn cuts_land_from_every_side() {
+    for k in 0..12 {
+        let a = k as f32 / 12.0 * std::f32::consts::TAU;
+        let mut ring = duel(Mode::Still, 1.25);
+        let events = blow(&mut ring, 0, Vec2::from_angle(a), Vec2::ZERO);
+        let hit = events.iter().find_map(|e| match e {
+            Event::Hit { damage, speed, .. } => Some((*damage, *speed)),
+            _ => None,
+        });
+        let (damage, speed) =
+            hit.unwrap_or_else(|| panic!("a cut from {:.0}° misses", a.to_degrees()));
+        assert!(
+            damage > 8.0,
+            "from {:.0}°: {damage} at {speed} m/s",
+            a.to_degrees()
+        );
+    }
+}
+
+/// The point's path through a swing from the right, as seen by the striker.
+fn heights(drag: Vec2) -> Vec<f32> {
+    let mut ring = duel(Mode::Still, 8.0);
+    let mut out = vec![];
+    for k in 0..130 {
+        let f = &mut ring.fighters[0];
+        let cutting = matches!(f.act, Act::Cut(_));
+        f.controls = Controls {
+            strike: k < 45,
+            mouse: if k == 0 {
+                Vec2::X * 0.5
+            } else if cutting {
+                drag * TICK
+            } else {
+                Vec2::ZERO
+            },
+            ..Controls::default()
+        };
+        ring.tick();
+        if matches!(ring.fighters[0].act, Act::Cut(_)) {
+            out.push(ring.fighters[0].arms[1].y);
+        }
+    }
+    out
+}
+
+#[test]
+fn the_mouse_bends_a_cut_up_or_down_and_drives_it() {
+    let level = heights(Vec2::ZERO);
+    let up = heights(Vec2::new(0.0, 5.0));
+    let down = heights(Vec2::new(0.0, -5.0));
+    let end = |v: &Vec<f32>| v[v.len() * 2 / 3];
+    assert!(
+        end(&up) > end(&level) + 0.15,
+        "{} {}",
+        end(&up),
+        end(&level)
+    );
+    assert!(
+        end(&down) < end(&level) - 0.15,
+        "{} {}",
+        end(&down),
+        end(&level)
+    );
+    let driven = heights(Vec2::new(-8.0, 0.0));
+    let dragged = heights(Vec2::new(6.0, 0.0));
+    assert!(
+        driven.len() < level.len(),
+        "a blow pulled along lands sooner"
+    );
+    assert!(dragged.len() > level.len(), "a blow held back lands later");
+}
+
+fn against_guard(cut: Vec2, held: Vec2, raise_at: usize) -> Vec<Event> {
+    let mut ring = duel(Mode::Player, 1.25);
+    let mut events = vec![];
+    for k in 0..110 {
+        let f = &mut ring.fighters[0];
+        f.controls = Controls {
+            strike: k < 45,
+            mouse: if k == 0 { cut * 0.5 } else { Vec2::ZERO },
+            ..Controls::default()
+        };
+        if k >= raise_at {
+            guard(&mut ring, 1, held, k == raise_at);
+        }
+        ring.tick();
+        events.append(&mut ring.events);
+    }
+    events
+}
+
+#[test]
+fn a_guard_stops_only_what_it_stands_in_the_way_of() {
+    // A cut from the striker's right arrives on the defender's left.
+    for (cut, right_guard, wrong_guard) in [
+        (Vec2::X, Vec2::NEG_X, Vec2::X),
+        (Vec2::NEG_X, Vec2::X, Vec2::NEG_X),
+        (Vec2::Y, Vec2::Y, Vec2::X),
+    ] {
+        let good = against_guard(cut, right_guard, 0);
+        assert!(
+            good.iter()
+                .any(|e| matches!(e, Event::Block { shield: false, .. })),
+            "{cut}: {good:?}"
+        );
+        assert!(
+            !good.iter().any(|e| matches!(e, Event::Hit { .. })),
+            "{cut}: {good:?}"
+        );
+        let bad = against_guard(cut, wrong_guard, 0);
+        assert!(
+            bad.iter().any(|e| matches!(e, Event::Hit { .. })),
+            "{cut}: {bad:?}"
+        );
+    }
+}
+
+#[test]
+fn a_guard_raised_in_time_parries_and_opens_the_striker() {
+    let events = against_guard(Vec2::X, Vec2::NEG_X, 62);
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, Event::Parry { by: 0, who: 1, .. })),
+        "{events:?}"
+    );
+}
+
+#[test]
+fn sparring_partners_fight_a_varied_bout() {
+    let mut ring = duel(Mode::Spars, 4.0);
+    ring.fighters[0].mind.mode = Mode::Spars;
+    ring.fighters[0].mind.skill = 0.7;
+    let mut seen = [0; 5];
+    for _ in 0..(120 * 120) {
+        ring.tick();
+        for e in ring.events.drain(..) {
+            match e {
+                Event::Hit { .. } => seen[0] += 1,
+                Event::Block { .. } => seen[1] += 1,
+                Event::Parry { .. } => seen[2] += 1,
+                Event::Clash { .. } => seen[3] += 1,
+                Event::Death { .. } => seen[4] += 1,
+                _ => {}
+            }
+        }
+        for f in &ring.fighters {
+            assert!(f.hand.is_finite() && f.blade.is_finite() && f.body.joints.head.is_finite());
+        }
+    }
+    println!("hits, blocks, parries, clashes, deaths in two minutes: {seen:?}");
+    assert!(seen.iter().take(3).all(|&n| n > 3), "{seen:?}");
+    assert!(seen[4] >= 2, "{seen:?}");
+}
+
+/// Holds the button for `ticks`; the foe guards toward `held` if given.
+fn press(ticks: usize, held: Option<Vec2>, gap: f32) -> (Vec<Event>, bool) {
+    let mut ring = duel(Mode::Player, gap);
+    let (mut events, mut stabbed) = (vec![], false);
+    for k in 0..200 {
+        ring.fighters[0].controls = Controls {
+            strike: k < ticks,
+            ..Controls::default()
+        };
+        if let Some(side) = held {
+            guard(&mut ring, 1, side, k == 0);
+        }
+        ring.tick();
+        stabbed |= matches!(ring.fighters[0].act, Act::Cut(c) if c.thrust);
+        events.append(&mut ring.events);
+    }
+    (events, stabbed)
+}
+
+fn wound(events: &[Event]) -> f32 {
+    events
+        .iter()
+        .map(|e| match e {
+            Event::Hit { damage, .. } => *damage,
+            _ => 0.0,
+        })
+        .sum()
+}
+
+#[test]
+fn a_tap_stabs_and_a_hold_slashes_harder_the_longer() {
+    let (tap, stabbed) = press(6, None, 1.5);
+    assert!(stabbed && wound(&tap) > 10.0, "{tap:?}");
+    let (quick, stabbed) = press(45, None, 1.25);
+    assert!(!stabbed && wound(&quick) > 10.0, "{quick:?}");
+    let (full, _) = press(150, None, 1.25);
+    assert!(full.iter().any(|e| matches!(e, Event::Charged { who: 0 })));
+    assert!(
+        wound(&full) > wound(&quick) * 1.25,
+        "{} {}",
+        wound(&full),
+        wound(&quick)
+    );
+}
+
+#[test]
+fn a_guard_in_the_middle_stops_a_stab_and_one_at_the_side_does_not() {
+    let (centre, _) = press(6, Some(Vec2::ZERO), 1.5);
+    assert_eq!(wound(&centre), 0.0, "{centre:?}");
+    assert!(
+        centre
+            .iter()
+            .any(|e| matches!(e, Event::Block { .. } | Event::Parry { .. }))
+    );
+    for side in [Vec2::X, Vec2::NEG_X] {
+        let (aside, _) = press(6, Some(side), 1.5);
+        assert!(wound(&aside) > 10.0, "{side}: {aside:?}");
+    }
+}
+
+#[test]
+fn the_blade_goes_where_its_path_was_drawn() {
+    let mut ring = duel(Mode::Still, 9.0);
+    let mut drawn = vec![];
+    let mut off = 0.0f32;
+    for k in 0..130 {
+        let f = &mut ring.fighters[0];
+        f.controls = Controls {
+            strike: k < 60,
+            mouse: if k == 0 {
+                Vec2::new(0.4, 0.3)
+            } else {
+                Vec2::ZERO
+            },
+            ..Controls::default()
+        };
+        ring.tick();
+        let f = &ring.fighters[0];
+        match f.act {
+            Act::Wind { .. } => drawn = f.path(),
+            Act::Cut(c) if c.swept > 0.4 => {
+                let near = drawn
+                    .windows(2)
+                    .map(|w| nearest(w[0], w[1], f.arms[1], f.arms[1] + Vec3::Y * 1e-3).0);
+                off = off.max(near.fold(f32::MAX, f32::min));
+            }
+            _ => {}
+        }
+    }
+    assert!(
+        !drawn.is_empty() && off < 0.16,
+        "strays {off} m from the line shown"
+    );
+}

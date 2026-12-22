@@ -11,11 +11,14 @@ use glam::{Vec2, Vec3};
 use serde_json::{Value, json};
 use wasm_bindgen::prelude::*;
 
+mod figures;
+
 #[wasm_bindgen]
 pub struct Game {
     battle: Battle,
     arena: bool,
     events: Vec<Value>,
+    figures: figures::Figures,
 }
 
 fn roster() -> impl Iterator<Item = Class> {
@@ -81,11 +84,31 @@ impl Game {
             battle,
             arena,
             events: vec![],
+            figures: figures::Figures::default(),
         })
     }
 
+    /// Every soldier near (x, y, z), `dt` seconds on: for each [shown, x, y, z, steps, neck] and a
+    /// 4x4 matrix a joint.
+    pub fn pose(&mut self, dt: f32, x: f32, y: f32, z: f32, far: f32) -> Vec<f32> {
+        self.figures.pose(&self.battle, dt, Vec3::new(x, y, z), far)
+    }
+    /// The skeleton's joint count.
+    pub fn joints(&self) -> usize {
+        crusader_melee::rig::rig().names.len()
+    }
     pub fn heights(&self) -> Vec<f32> {
         self.battle.terrain.heights.clone()
+    }
+    /// The kind of ground at each height sample (`Ground` as its discriminant): 0 sand, 1 dry
+    /// grass, 2 grass, 3 dirt, 4 rock, 5 beach, 6 scree, 7 field.
+    pub fn ground(&self) -> Vec<u8> {
+        self.battle
+            .terrain
+            .ground
+            .iter()
+            .map(|g| *g as u8)
+            .collect()
     }
     pub fn field(&self) -> String {
         let b = &self.battle;
@@ -108,13 +131,16 @@ impl Game {
             .layout
             .props
             .iter()
-            .filter(|p| {
-                p.collision_radius().is_some()
-                    || matches!(p.kind, crusader_sim::layout::PropKind::Scrub)
-            })
             .map(|p| json!([p.pos.to_array(), p.scale, format!("{:?}", p.kind), p.yaw]))
             .collect::<Vec<_>>();
-        json!({"n":t.n,"cell":t.cell,"origin":t.origin.to_array(),"sea":t.has_sea,"blocks":blocks,"props":props,"arena":self.arena,"name":b.spec.name,"date":b.spec.date}).to_string()
+        let roads = b
+            .spec
+            .roads
+            .iter()
+            .map(|r| r.iter().map(|p| p.to_array()).collect::<Vec<_>>())
+            .collect::<Vec<_>>();
+        let light = &b.spec.lighting;
+        json!({"biome":format!("{:?}", t.biome),"azimuth":light.sun_azimuth,"roads":roads,"playHalf":b.spec.play_half,"n":t.n,"cell":t.cell,"origin":t.origin.to_array(),"sea":t.has_sea,"blocks":blocks,"props":props,"arena":self.arena,"name":b.spec.name,"date":b.spec.date}).to_string()
     }
     pub fn camera(&self, x: f32, y: f32, z: f32, dx: f32, dy: f32, dz: f32) -> f32 {
         self.battle
@@ -162,6 +188,35 @@ impl Game {
         }
         b.tick();
         for e in b.events.drain(..) {
+            match e {
+                Event::Hit {
+                    attacker,
+                    victim,
+                    damage,
+                    part,
+                    ..
+                } if part != BodyPart::Horse => {
+                    let way =
+                        (b.soldiers[victim].pos - b.soldiers[attacker].pos).normalize_or_zero();
+                    self.figures.jolt(victim, way * (damage * 0.045).min(2.2));
+                }
+                Event::Blocked {
+                    attacker, defender, ..
+                } => {
+                    let way =
+                        (b.soldiers[defender].pos - b.soldiers[attacker].pos).normalize_or_zero();
+                    self.figures.jolt(defender, way * 0.8);
+                    self.figures.jolt(attacker, way * -0.7);
+                }
+                Event::Kick {
+                    attacker, victim, ..
+                } => {
+                    let way =
+                        (b.soldiers[victim].pos - b.soldiers[attacker].pos).normalize_or_zero();
+                    self.figures.jolt(victim, way * 1.6);
+                }
+                _ => {}
+            }
             let item = match e {
                 Event::Hit {
                     attacker,
@@ -169,6 +224,7 @@ impl Game {
                     damage,
                     pos,
                     part,
+                    ranged,
                     ..
                 } => json!([
                     "hit",
@@ -176,28 +232,55 @@ impl Game {
                     attacker,
                     victim,
                     damage.round(),
-                    format!("{part:?}")
+                    format!("{part:?}"),
+                    ranged
                 ]),
                 Event::Blocked {
                     attacker,
                     defender,
                     parry,
                     pos,
-                    ..
+                    shield,
                 } => json!([
                     if parry { "parry" } else { "block" },
                     pos.to_array(),
                     attacker,
-                    defender
+                    defender,
+                    shield
                 ]),
                 Event::Death {
                     victim,
                     killer,
                     pos,
                 } => json!(["death", pos.to_array(), killer, victim]),
-                Event::Swing { pos, soldier, .. } => json!(["swing", pos.to_array(), soldier]),
-                Event::Shot { pos, soldier, .. } => json!(["shot", pos.to_array(), soldier]),
+                Event::Swing {
+                    pos,
+                    soldier,
+                    heavy,
+                } => json!(["swing", pos.to_array(), soldier, null, heavy]),
+                Event::Shot { pos, soldier, bolt } => {
+                    json!(["shot", pos.to_array(), soldier, null, bolt])
+                }
                 Event::StoneImpact { pos } => json!(["impact", pos.to_array()]),
+                Event::Kick {
+                    attacker,
+                    victim,
+                    pos,
+                } => json!(["kick", pos.to_array(), attacker, victim]),
+                Event::Clang { soldier, pos } => json!(["clang", pos.to_array(), soldier]),
+                Event::ShieldBroken { soldier, pos } => {
+                    json!(["shieldbreak", pos.to_array(), null, soldier])
+                }
+                Event::MissileStuck {
+                    pos,
+                    on_shield,
+                    soldier,
+                } => json!(["stuck", pos.to_array(), null, soldier, on_shield]),
+                Event::Dismounted { soldier, pos } => {
+                    json!(["thrown", pos.to_array(), null, soldier])
+                }
+                Event::Captured { team, .. } => json!(["captured", null, team.map(team_index)]),
+                Event::Wave { team } => json!(["wave", null, team_index(team)]),
                 _ => continue,
             };
             self.events.push(item);

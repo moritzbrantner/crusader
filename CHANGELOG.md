@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Replaced the Ranger figures with the game's own: a new skeleton and eleven classes with
+  their own armour, clothes, arms and heraldry, posed around the blade the simulation
+  strikes with. Both clients draw them. Blows reach as far as the weapons shown.
+- Rebuilt the browser's battlefields: camps, palisades, stone towns, vegetation, ground,
+  sky and effects. First person shows your own arms and weapon.
+- Replaced every sound with layered CC0 recordings and gave the browser a spatial mixer.
+- Added a combat greybox (`greybox.html`): click to stab, hold to charge a slash from any
+  side and guide it with the mouse, and guard with a blade that stops only what it meets.
+  The battles still use the four attack directions.
+
 - Added a WebGL 2 / WebAssembly client on GitHub Pages with 24-a-side conquest
   and configurable single-life sandbox rounds. Both use the Rust battle simulation.
   Watch the AI, slow down attacks, switch cameras or take over a fighter.
@@ -12,9 +22,6 @@
 - Earn larger detachments by taking banners and defeating enemies. The map shows
   your troops in green. Multiplayer requires wire version 4 on both ends.
 
-- Attached Ranger shoulder, arm, hand and shin protection to animated sockets.
-  Added finger grips, shield guard heights, planted strike footwork and a longer lance
-  whose couched tip follows the simulated hit point.
 - Added distant ridges, moving daylight clouds, terrain variation, woven clothing and
   tensioned tent roofs. Retuned sunlight and haze and pulled the mounted camera back.
 - Added ambient occlusion and bloom to Medium and High graphics. Use `--quality`

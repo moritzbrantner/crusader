@@ -13,20 +13,19 @@ path = "src/main.rs"
 
 [dependencies]
 crusader-sim.workspace = true
+crusader-melee.workspace = true
 render-engine.workspace = true
 glam.workspace = true
 noise-kernels.workspace = true
-wgpu = "31.0.0"
 winit = { version = "0.30.13", features = ["serde"] }
 pollster = "1.0.1"
 # The drawn UI's fonts: glyphs rasterized into an atlas on demand.
 fontdue = "0.9.5"
 web-time = "1.1.0"
 png = "0.18.1"
-# The Poly Haven surfaces imported from asset-tooling (JPEG).
-image = { version = "0.25.10", default-features = false, features = ["jpeg", "png"] }
-# asset-tooling's humanoid: its packed glTF (meshopt, quantized) and KTX2 textures.
-gltf = { version = "=1.4.1", default-features = false, features = ["utils", "names", "allow_empty_texture"] }
+# The Poly Haven surfaces imported from asset-tooling (JPEG) and the figures' (WebP).
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
+# The figures are packed glTF (meshopt, quantized), read by hand.
 serde_json = "1.0.157"
 settings-core.workspace = true
 input-bindings-core.workspace = true
