@@ -2,7 +2,7 @@ import * as T from "three";
 import init, { Greybox, choices } from "wasm";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { audio } from "./noise.js";
-import { Joints, dress, embody } from "../fighters.js";
+import { Joints, dress, embody, shaftGeometry } from "../fighters.js";
 
 const $ = (id) => document.getElementById(id);
 const vec = (a) => new T.Vector3(...a);
@@ -13,7 +13,7 @@ renderer.shadowMap.enabled = true;
 const scene = new T.Scene();
 scene.background = new T.Color(0xcfd3d4);
 scene.fog = new T.Fog(0xcfd3d4, 12, 34);
-const camera = new T.PerspectiveCamera(62, 1, 0.05, 80);
+const camera = new T.PerspectiveCamera(62, 1, 0.05, 160);
 const US = 0x2f6fb3,
   THEM = 0xc4552d;
 
@@ -42,6 +42,7 @@ let game,
   last = 0,
   focus = 4,
   gaze = 6,
+  watcher = false,
   drama = 0,
   lens = 62,
   roll = 0,
@@ -65,11 +66,11 @@ Object.assign(sun.shadow.camera, {
   right: 16,
   top: 16,
   bottom: -16,
-  far: 30,
+  far: 60,
 });
-scene.add(sun);
+scene.add(sun, sun.target);
 const floor = new T.Mesh(
-  new T.PlaneGeometry(60, 60).rotateX(-Math.PI / 2),
+  new T.PlaneGeometry(200, 200).rotateX(-Math.PI / 2),
   new T.MeshStandardMaterial({ color: 0xb9bdbd, roughness: 1 }),
 );
 floor.receiveShadow = true;
@@ -123,45 +124,58 @@ function span(mesh, a, b, r, r2 = r) {
   mesh.scale.set(r, l, r2);
   mesh.quaternion.setFromUnitVectors(Y, d.divideScalar(l || 1));
 }
+/** A shape drawn as often as asked each frame: eighty men are a few draw calls. */
+class Many {
+  constructor(geometry, material, most, shadow = true) {
+    this.mesh = new T.InstancedMesh(geometry, material, most);
+    this.mesh.castShadow = shadow;
+    this.mesh.frustumCulled = false;
+    this.mesh.setColorAt(0, new T.Color());
+    scene.add(this.mesh);
+    this.count = 0;
+    this.most = most;
+  }
+  put(object, colour) {
+    if (this.count >= this.most) return;
+    object.updateMatrix();
+    this.mesh.setMatrixAt(this.count, object.matrix);
+    this.mesh.setColorAt(this.count++, colour);
+  }
+  show() {
+    this.mesh.count = this.count;
+    this.mesh.instanceMatrix.needsUpdate = true;
+    this.mesh.instanceColor.needsUpdate = true;
+    this.count = 0;
+  }
+}
+const plain = (roughness, more) =>
+  new T.MeshStandardMaterial({ roughness, ...more });
+const sticks = new Many(stick, plain(0.7), 4000),
+  knobs = new Many(knob, plain(0.75), 600),
+  boards = new Many(
+    new T.CylinderGeometry(1, 1, 0.035, 28),
+    plain(0.8, { transparent: true, opacity: 0.8 }),
+    130,
+  );
+const STEEL = new T.Color(0x30363a),
+  WOOD = new T.Color(0x8a6b4a),
+  GOLD = new T.Color(0xf0ac00),
+  READY = new T.Color(0x7d868c),
+  BOARD = new T.Color(0x5c6469),
+  LINEN = new T.Color(0xf2efe6),
+  WHITE = new T.Color(0xffffff);
+const at_ = new T.Object3D();
+function bone(a, b, r, colour, r2 = r) {
+  span(at_, a, b, r, r2);
+  sticks.put(at_, colour);
+}
+
 class Figure {
   constructor(f) {
     this.group = new T.Group();
     scene.add(this.group);
     this.colour = colourOf(f.team);
-    this.skin = new T.MeshStandardMaterial({
-      color: this.colour,
-      roughness: 0.75,
-    });
-    this.steel = new T.MeshStandardMaterial({
-      color: 0x30363a,
-      roughness: 0.4,
-    });
-    const wood = new T.MeshStandardMaterial({
-      color: 0x8a6b4a,
-      roughness: 0.9,
-    });
-    const add = (g, m) => {
-      const x = new T.Mesh(g, m);
-      x.castShadow = true;
-      this.group.add(x);
-      return x;
-    };
-    this.bones = BONES.map(() => add(stick, this.skin));
-    this.head = add(knob, this.skin);
-    this.hands = [6, 9].map((j) => [j, add(knob, this.skin)]);
-    this.haft = add(stick, f.edge > 0.5 ? wood : this.steel);
-    this.blade = add(stick, this.steel);
-    this.guard = add(stick, this.steel);
-    if (f.shield) {
-      this.shield = add(
-        new T.CylinderGeometry(f.shield, f.shield, 0.035, 28),
-        new T.MeshStandardMaterial({
-          color: 0x5c6469,
-          transparent: true,
-          opacity: 0.75,
-        }),
-      );
-    }
+    this.skin = this.colour.clone();
     // The blade's recent path.
     this.path = [];
     this.ribbon = new T.Mesh(
@@ -187,7 +201,7 @@ class Figure {
     geo.setIndex(index);
     this.group.add(this.ribbon);
     this.flash = 0;
-    this.trail = this.colour.clone().lerp(new T.Color(0xffffff), 0.25);
+    this.trail = this.colour.clone().lerp(WHITE, 0.25);
     // Health over the head, in the side's colour.
     const bar = (color) => {
       const s = new T.Sprite(
@@ -195,6 +209,7 @@ class Figure {
       );
       s.center.set(0, 0.5);
       s.renderOrder = 3;
+      s.visible = false;
       this.group.add(s);
       return s;
     };
@@ -202,8 +217,11 @@ class Figure {
     this.life[1].renderOrder = 4;
   }
   showLife(f, on) {
+    on &&= f.act !== "dead";
+    this.life.forEach((s) => (s.visible = on));
+    if (!on) return;
     const right = new T.Vector3().setFromMatrixColumn(camera.matrixWorld, 0);
-    const at = vec(f.joints[3]);
+    const at = vec(f.head);
     at.y += 0.42;
     // Much the same size on screen, near or far.
     const size = T.MathUtils.clamp(
@@ -213,7 +231,6 @@ class Figure {
     );
     at.addScaledVector(right, -0.26 * size);
     this.life.forEach((s, k) => {
-      s.visible = on && f.act !== "dead";
       s.position.copy(at);
       s.scale.set(
         size * (k ? Math.max(0.001, (0.52 * f.health) / 100) : 0.52),
@@ -222,97 +239,119 @@ class Figure {
       );
     });
   }
-  update(f, dt, hidden) {
+  /** The body and what it holds, as sticks. */
+  draw(f, hidden) {
     const j = f.joints.map(vec);
-    BONES.forEach(([a, b, r], i) => span(this.bones[i], j[a], j[b], r));
-    this.head.position.copy(j[3]);
-    this.head.scale.set(0.105, 0.125, 0.115);
-    this.head.visible = !hidden;
-    this.bones[2].visible = !hidden;
-    for (const [k, m] of this.hands) {
-      m.position.copy(j[k]);
-      m.scale.setScalar(0.05);
+    this.skin.copy(this.colour).lerp(WHITE, this.flash * 0.8);
+    BONES.forEach(([a, b, r], i) => {
+      if (i !== 2 || !hidden) bone(j[a], j[b], r, this.skin);
+    });
+    at_.rotation.set(0, 0, 0);
+    for (const k of [6, 9]) {
+      at_.position.copy(j[k]);
+      at_.scale.setScalar(0.05);
+      knobs.put(at_, this.skin);
     }
+    if (!hidden) {
+      at_.position.copy(j[3]);
+      at_.scale.set(0.105, 0.125, 0.115);
+      knobs.put(at_, this.skin);
+    }
+    if (f.bow) return this.drawBow(f.bow);
+    const steel = f.parry ? GOLD : f.act === "wind" && f.ready ? READY : STEEL;
     const [hilt, tip, boss] = f.arms.map(vec),
-      along = tip.clone().sub(hilt);
-    const from = hilt.clone().addScaledVector(along, f.edge > 0.5 ? f.edge : 0);
+      along = tip.clone().sub(hilt),
+      hafted = f.edge > 0.4;
+    const from = hilt.clone().addScaledVector(along, hafted ? f.edge : 0);
     const butt = hilt
       .clone()
       .addScaledVector(
         along,
-        -Math.max(f.butt / along.length(), f.edge > 0.4 ? 0.2 : 0.17),
+        -Math.max(f.butt / along.length(), hafted ? 0.2 : 0.17),
       );
-    span(this.haft, butt, from, 0.016);
-    span(
-      this.blade,
+    bone(butt, from, 0.016, hafted ? WOOD : steel);
+    const broad = /axe/i.test(f.kit)
+      ? 0.08
+      : /Mace/.test(f.kit)
+        ? 0.05
+        : f.kit === "Quarterstaff"
+          ? 0.017
+          : 0.026;
+    bone(
       from,
       tip,
-      /axe/i.test(f.kit)
-        ? 0.08
-        : /Mace/.test(f.kit)
-          ? 0.05
-          : f.kit === "Quarterstaff"
-            ? 0.017
-            : 0.026,
-      0.009,
+      broad,
+      f.kit === "Quarterstaff" ? WOOD : steel,
+      Math.min(broad, /Mace/.test(f.kit) ? 0.05 : 0.012),
     );
-    const cross = f.edge > 0.5 ? 0 : 0.09,
-      side = along
+    if (!hafted) {
+      const side = along
         .clone()
-        .cross(new T.Vector3(...f.facing))
-        .normalize();
-    this.guard.visible = cross > 0;
-    if (cross) {
+        .cross(vec(f.facing))
+        .normalize()
+        .multiplyScalar(0.09);
       const at = hilt.clone().addScaledVector(along, 0.06);
-      span(
-        this.guard,
-        at.clone().addScaledVector(side, -cross),
-        at.addScaledVector(side, cross),
-        0.013,
+      bone(at.clone().sub(side), at.add(side), 0.013, steel);
+    }
+    if (f.shield) {
+      at_.position.copy(boss);
+      at_.quaternion.setFromUnitVectors(Y, vec(f.facing));
+      at_.scale.set(f.shield, 1, f.shield);
+      boards.put(at_, f.parry ? GOLD : BOARD);
+    }
+  }
+  drawBow(b) {
+    const at = vec(b.at),
+      aim = vec(b.aim),
+      nock = vec(b.nock),
+      wide = b.crossbow
+        ? aim.clone().cross(Y).normalize()
+        : vec(b.up).normalize();
+    const mid = b.crossbow ? at.clone().addScaledVector(aim, 0.44) : at;
+    const back = Math.max(0, aim.dot(mid.clone().sub(nock)));
+    for (const s of [1, -1]) {
+      const tip = mid
+        .clone()
+        .addScaledVector(wide, s * (b.crossbow ? 0.36 : 0.62 - 0.12 * back))
+        .addScaledVector(
+          aim,
+          b.crossbow ? -0.1 : -0.1 - 0.25 * Math.max(0, back - 0.1),
+        );
+      bone(mid, tip, 0.014, WOOD);
+      bone(tip, nock, 0.003, LINEN);
+    }
+    if (b.crossbow)
+      bone(at.clone().addScaledVector(aim, -0.28), mid, 0.02, WOOD);
+    if (b.arrow)
+      bone(
+        nock,
+        nock.clone().addScaledVector(aim, b.crossbow ? 0.36 : 0.76),
+        0.006,
+        LINEN,
       );
-    }
-    if (this.shield) {
-      this.shield.position.copy(boss);
-      this.shield.quaternion.setFromUnitVectors(Y, vec(f.facing));
-    }
-    const glow = f.parry
-      ? 0xe0a100
-      : f.act === "wind" && f.ready
-        ? 0x555555
-        : 0;
-    this.steel.emissive.setHex(glow);
+  }
+  update(f, dt, hidden) {
     this.flash = Math.max(0, this.flash - dt * 5);
-    this.skin.emissive.setRGB(this.flash, this.flash, this.flash);
-
+    this.draw(f, hidden);
+    const cutting = f.act === "cut" || f.act === "thrust" ? 1 : 0;
     if (dt > 0) {
-      this.path.unshift([
-        from,
-        tip,
-        f.act === "cut" || f.act === "thrust" ? 1 : 0,
-      ]);
+      const [hilt, tip] = f.arms.map(vec);
+      const from = hilt.lerp(tip, f.edge > 0.4 ? f.edge : 0.05);
+      this.path.unshift([from, tip, cutting]);
       this.path.length = Math.min(this.path.length, 40);
     }
+    this.ribbon.visible = this.path.slice(0, 22).some((s) => s[2]);
+    if (!this.ribbon.visible) return;
     const colour = this.trail;
     for (let i = 0; i < 40; i++) {
-      const s = this.path[Math.min(i, this.path.length - 1)] ?? [tip, tip, 0];
+      const s = this.path[Math.min(i, this.path.length - 1)];
       this.spots.set([...s[0].toArray(), ...s[1].toArray()], i * 6);
       const a =
         s[2] *
         Math.max(0, 1 - i / 22) *
         (view === 1 && !watching ? 0.16 : f.team ? 0.4 : 0.55);
-      this.tints.set(
-        [
-          colour.r,
-          colour.g,
-          colour.b,
-          a * 0.15,
-          colour.r,
-          colour.g,
-          colour.b,
-          a,
-        ],
-        i * 8,
-      );
+      const c = [colour.r, colour.g, colour.b];
+      this.tints.set([...c, a * 0.15, ...c, a], i * 8);
     }
     this.ribbon.geometry.attributes.position.needsUpdate = true;
     this.ribbon.geometry.attributes.color.needsUpdate = true;
@@ -322,6 +361,30 @@ class Figure {
     this.ribbon.geometry.dispose();
   }
 }
+
+// --- Arrows ----------------------------------------------------------------------------------
+const shafts = new Many(
+  shaftGeometry(),
+  new T.MeshStandardMaterial({ vertexColors: true, roughness: 0.8 }),
+  700,
+);
+/** Those that have come down, until there are too many. */
+const spent = [];
+function drawArrows() {
+  for (const [x, y, z, a, b, c] of state.arrows) {
+    at_.position.set(x, y, z);
+    at_.scale.setScalar(1.25);
+    at_.lookAt(x + a, y + b, z + c);
+    shafts.put(at_, WHITE);
+  }
+  for (const s of spent) {
+    at_.position.copy(s.at);
+    at_.scale.setScalar(1);
+    at_.lookAt(s.to);
+    shafts.put(at_, WHITE);
+  }
+}
+
 /** Blue and red for two sides; a colour of his own for every man alone. */
 function colourOf(team) {
   if (team < 2) return new T.Color(team ? THEM : US);
@@ -350,8 +413,12 @@ const LOOKS = [
     "Spear and shield": "short-spear",
     Glaive: "glaive",
     Quarterstaff: "staff",
+    Bow: "dagger",
+    Crossbow: "falchion",
   };
 function lookOf(f, i) {
+  if (f.kit === "Bow") return "Archer";
+  if (f.kit === "Crossbow") return "Crossbowman";
   const side = LOOKS[f.team % 2];
   // Only the first two of a side have a shield to show.
   return side[Math.floor(i / 2 + f.team) % (f.shield ? 2 : 3)];
@@ -360,23 +427,16 @@ class Soldier extends Figure {
   constructor(f, i) {
     super(f);
     this.index = i;
-    for (const m of this.group.children)
-      if (m !== this.ribbon) m.visible = false;
     this.joints = new Joints(84);
     this.worn = [
       wardrobe.outfits[lookOf(f, i)],
       wardrobe.weapons[ARMS[f.kit]],
     ].map((o) => embody(this.group, o, this.joints, wardrobe.shade, 60));
     this.worn.forEach((w) => (w.shades[1].visible = true));
-    this.parryGlow = new T.PointLight(0xffc040, 0, 1.6);
-    this.group.add(this.parryGlow);
   }
-  update(f, dt, hidden) {
-    super.update(f, dt, hidden);
-    for (const m of [this.head, this.bones[2], this.guard]) m.visible = false;
-    if (this.shield) this.shield.visible = false;
+  draw(f, hidden) {
     const far = camera.position.distanceTo(vec(f.pos)),
-      level = far < 7 ? 0 : far < 18 ? 1 : 2;
+      level = far < (figures.length > 20 ? 5 : 7) ? 0 : far < 16 ? 1 : 2;
     if (level !== this.level) {
       this.level = level;
       for (const w of this.worn)
@@ -394,8 +454,8 @@ class Soldier extends Figure {
             [f.joints[2][0], f.joints[2][1] - 0.06, f.joints[2][2], 1],
             k * 16 + 12,
           );
-    this.parryGlow.position.copy(vec(f.arms[0]).lerp(vec(f.arms[1]), 0.5));
-    this.parryGlow.intensity = f.parry ? 3 : 0;
+    // A blade that would parry now shows it.
+    if (f.parry) bone(vec(f.arms[0]), vec(f.arms[1]), 0.012, GOLD);
   }
   dispose() {
     super.dispose();
@@ -462,6 +522,7 @@ function star() {
 function drawLine(dt) {
   const me = state.fighters[0],
     path = watching ? [] : game.path();
+  if (me.act === "draw") me.ready = true;
   line.visible =
     path.length > 0 &&
     (me.act === "cut" || me.ready || me.phase > 0 || !me.stab);
@@ -556,6 +617,24 @@ function happen(e) {
         if (Math.random() < 0.4) audio.play("effort", { at, gain: 0.7 });
       }
       break;
+    case "shot":
+      audio.play(e.crossbow ? "crossbow-loose" : "bow-loose", {
+        at: state.fighters[e.who].arms[1],
+      });
+      break;
+    case "stuck":
+      audio.play(e.who === null ? "arrow-ground" : "arrow-shield", {
+        at: e.at,
+      });
+      if (e.who === null) {
+        spent.push({
+          at: vec(e.at).addScaledVector(vec(e.way), -0.3),
+          to: vec(e.at).add(vec(e.way)),
+        });
+        if (spent.length > 400) spent.shift();
+      } else burst(e.at, 0x8a6b4a, 5);
+      if (e.who === 0 && !watching) jolt(0.02);
+      break;
     case "charged":
       if (e.who === 0 && !watching) {
         glint.age = 0;
@@ -568,11 +647,15 @@ function happen(e) {
       break;
     case "hit": {
       const hard = Math.min(1.5, e.damage / 34);
-      audio.play(e.zone === "Head" ? "hit-head" : "hit-mail", {
-        at: e.at,
-        gain: 0.6 + hard * 0.4,
-      });
+      audio.play(
+        e.shot ? "arrow-flesh" : e.zone === "Head" ? "hit-head" : "hit-mail",
+        {
+          at: e.at,
+          gain: 0.6 + hard * 0.4,
+        },
+      );
       if (
+        !e.shot &&
         [
           "Great sword",
           "Long axe",
@@ -593,7 +676,13 @@ function happen(e) {
       figures[e.who].flash = 0.5 + hard * 0.4;
       hold(35 + 45 * hard);
       jolt(0.03 + 0.05 * hard);
-      if (e.by === 0 && !watching)
+      if (
+        e.by === 0 &&
+        !watching &&
+        state.fighters[e.who].team === state.fighters[0].team
+      )
+        say("That was a friend!", "#b02a1e");
+      else if (e.by === 0 && !watching)
         say(
           e.zone +
             "  ·  " +
@@ -712,7 +801,9 @@ function start(watch) {
       foe_kit: kit("foeKit"),
       mode: +$("mode").value,
       skill: +$("skill").value,
-      allies: format === "teams" ? +$("allies").value : 0,
+      army: format === "army",
+      archers: +$("archers").value,
+      allies: format === "army" ? +$("allies").value : 0,
       foes: +$("foes").value,
       all: format === "all",
       rounds: format !== "duel",
@@ -724,8 +815,11 @@ function start(watch) {
   for (const [k, v] of Object.entries(changed))
     if (!(k in page)) game.tune(k, v);
   figures.forEach((f) => f.dispose());
-  state = JSON.parse(game.frame());
+  state = JSON.parse(game.frame(!(wardrobe && $("look").value === "1")));
   yard.scale.set(state.half / 9, 1, state.half / 9);
+  scene.fog.near = 8 + state.half;
+  scene.fog.far = 20 + state.half * 2.6;
+  spent.length = 0;
   const real = wardrobe && $("look").value === "1";
   const Kind = real ? Soldier : Figure;
   scene.environment = real ? wardrobe.sky : null;
@@ -795,7 +889,7 @@ addEventListener("keydown", (e) => {
   )
     return;
   keys.add(e.code);
-  const once = { KeyE: 4, KeyF: 8, Space: 16 }[e.code];
+  const once = { KeyE: 4, KeyF: 8, Space: 16, KeyQ: 64 }[e.code];
   if (once) tap |= once;
   if (e.code === "KeyT") slow = slow === 1 ? 0.4 : slow === 0.4 ? 0.12 : 1;
   if (e.code === "KeyC") view = (view + 1) % 3;
@@ -830,7 +924,8 @@ function advance(dt) {
   if (game.ticks_for(dt)) {
     const me = state.fighters[0];
     const fighting =
-      ["wind", "cut", "thrust", "guard"].includes(me.act) || flags & 7;
+      !me.shoots &&
+      (["wind", "cut", "thrust", "guard"].includes(me.act) || flags & 7);
     const share = fighting ? page.view[0] : 1;
     yaw -= px * 0.0024 * share;
     pitch = T.MathUtils.clamp(pitch - py * 0.0021 * share, -1.1, 1.1);
@@ -849,7 +944,7 @@ function advance(dt) {
     mouse.set(0, 0);
     tap = 0;
   } else game.step(dt, yaw, pitch, 0, 0, flags, 0, 0);
-  state = JSON.parse(game.frame());
+  state = JSON.parse(game.frame(!(wardrobe && $("look").value === "1")));
   yaw += state.help[0];
   pitch += state.help[1];
   if (watching || state.fighters[0].act === "dead") yaw = state.fighters[0].yaw;
@@ -866,12 +961,17 @@ function look(dt) {
     p = vec(me.pos),
     head = vec(me.joints[3]);
   const foe = nearest();
-  const watcher =
+  watcher =
     watching ||
     (me.act === "dead" && $("format").value !== "duel" && me.phase > 1.2);
   if (watcher) {
     // Turn about the press of the fight, near enough to see it.
-    const up = state.fighters.filter((f) => f.act !== "dead");
+    const standing = state.fighters.filter((f) => f.act !== "dead");
+    // In a big battle, where blades are crossing.
+    const hot = standing.filter((f) =>
+      ["wind", "cut", "thrust", "guard", "stagger"].includes(f.act),
+    );
+    const up = standing.length > 16 && hot.length > 3 ? hot : standing;
     const mid = new T.Vector3();
     if (state.fighters.length > 2) {
       up.forEach((f) => mid.addScaledVector(vec(f.pos), 1 / up.length));
@@ -913,9 +1013,11 @@ function look(dt) {
         .add(new T.Vector3(0, 0.06, -0.09).applyQuaternion(q));
     else {
       // The crosshair sits where a blow lands: on the line of the strike, at the foe's distance.
-      const far = foe
-        ? T.MathUtils.clamp(p.distanceTo(vec(foe.pos)), 1.3, 7)
-        : 5;
+      const far = me.shoots
+        ? 20
+        : foe
+          ? T.MathUtils.clamp(p.distanceTo(vec(foe.pos)), 1.3, 7)
+          : 5;
       focus += (far - focus) * (1 - Math.exp(-dt * 7));
       const aim = new T.Vector3(0, 0, -1).applyEuler(
         new T.Euler(pitch, yaw, 0, "YXZ"),
@@ -938,7 +1040,13 @@ function look(dt) {
     }
   }
   // The view tightens as a slash is wound up, and gives as it is let go.
-  const wound = !watching && me.act === "wind" ? me.phase : 0,
+  const wound = watching
+      ? 0
+      : me.act === "draw"
+        ? me.phase * 3.2
+        : me.act === "wind"
+          ? me.phase
+          : 0,
     loose = !watching && (me.act === "cut" || me.act === "thrust") ? 1 : 0;
   lens +=
     (62 - 5 * wound + 3 * loose - lens) *
@@ -975,11 +1083,15 @@ const ACTS = {
   kick: "Kick",
   dodge: "Dodge",
   dead: "Down",
+  draw: "Drawing",
+  load: "Loading",
+  swap: "Changing arms",
 };
 function bars(id, f) {
   $(id).hidden = !f;
   if (!f) return;
-  $(id + "Name").textContent = f.kit;
+  $(id + "Name").textContent =
+    f.kit + (f.ammo === null || id === "foe" ? "" : "  ·  " + f.ammo + " left");
   $(id + "Act").textContent = f.riposte ? "Riposte!" : ACTS[f.act];
   $(id + "Health").style.width = f.health + "%";
   $(id + "Breath").style.width = f.stamina * 100 + "%";
@@ -1006,6 +1118,17 @@ function drawDial() {
   g.fill();
   const busy = ["wind", "cut", "guard"].includes(me.act) && !me.stab;
   if (me.stab || me.act === "thrust") arc(0, Math.PI, 9, 3, "#2f6fb3");
+  // A bow's ring closes as it is drawn.
+  if (me.act === "draw")
+    arc(
+      0,
+      Math.PI,
+      44 - 34 * me.phase,
+      3,
+      me.phase >= 1 ? "#e0a100" : "#2f6fb3",
+    );
+  if (me.act === "load")
+    arc(-Math.PI / 2, Math.PI * me.phase, 16, 4, "rgba(31,36,40,.5)");
   if (busy) {
     arc(0, Math.PI, 52, 1.5, "rgba(31,36,40,.25)");
     const a = angle(me.side);
@@ -1074,6 +1197,12 @@ function coach() {
       off = Math.hypot(x - me.dial[0], y - me.dial[1]);
     return off > 0.7 ? "Pull the guard to the mark" : "";
   }
+  if (me.shoots) {
+    if (gap < 4 && fresh("swap")) return "Too close: Q draws a blade";
+    if (me.act === "ready" && fresh("shoot"))
+      return "Hold to draw, let go to shoot";
+    return "";
+  }
   if (me.stamina < 0.15) return "Out of breath: step back";
   if (foe.act === "guard" && foe.phase > 0.6 && fresh("kick"))
     return gap < 1.5 ? "F kicks a guard open" : "";
@@ -1092,6 +1221,7 @@ function learn(e) {
     if (state.fighters[0].riposte) did("riposte");
   }
   if (e.by === 0 && e.kind === "kick") did("kick");
+  if (e.who === 0 && e.kind === "shot") did("shoot");
   if (e.who === 0 && (e.kind === "block" || e.kind === "parry"))
     did(Math.hypot(...state.fighters[0].dial) < 0.35 ? "centre" : "side");
 }
@@ -1100,8 +1230,15 @@ function draw(dt) {
   figures.forEach((f, i) =>
     f.update(state.fighters[i], dt, i === 0 && view === 1 && !watching),
   );
+  drawArrows();
   look(Math.max(dt, 0.001));
   drawLine(dt);
+  for (const m of [sticks, knobs, boards, shafts]) m.show();
+  // The sun's shadows go where the eye is.
+  sun.target.position.copy(watcher ? watched : vec(state.fighters[0].pos));
+  sun.position
+    .copy(sun.target.position)
+    .add(new T.Vector3(4, 9, 3).multiplyScalar(2));
   const o = new T.Object3D();
   let n = 0;
   for (let i = sparks.length; i--; ) {
@@ -1227,7 +1364,7 @@ async function open() {
       slider(...t.map((x) => (typeof x === "number" ? +x.toFixed(3) : x))),
     ),
   );
-  for (const id of ["skill", "allies", "foes"]) {
+  for (const id of ["skill", "archers", "allies", "foes"]) {
     const o = $(id).parentElement.querySelector("output");
     ($(id).oninput = () => (o.textContent = $(id).value))();
   }
@@ -1248,7 +1385,10 @@ async function open() {
   };
   resize();
   if (location.protocol.startsWith("http"))
-    dress(LOOKS.flat(), [...new Set(Object.values(ARMS))]).then(
+    dress(
+      [...LOOKS.flat(), "Archer", "Crossbowman"],
+      [...new Set(Object.values(ARMS))],
+    ).then(
       (w) => {
         wardrobe = w;
         const light = () => {
@@ -1286,6 +1426,7 @@ async function open() {
     "skill",
     "foes",
     "allies",
+    "archers",
     "format",
   ];
   $("friendKit").value = "";
@@ -1304,22 +1445,23 @@ async function open() {
   const q = new URLSearchParams(location.search);
   const fitForm = () => {
     const f = $("format").value;
-    $("alliesRow").hidden = $("friendsRow").hidden = f !== "teams";
-    $("mode").parentElement.hidden = f === "all";
+    for (const id of ["alliesRow", "friendsRow", "archersRow"])
+      $(id).hidden = f !== "army";
+    const most = f === "army" ? 60 : 10;
+    if (+$("foes").value > most) $("foes").value = f === "duel" ? 1 : most;
+    $("foes").max = most;
+    $("mode").parentElement.hidden = f !== "duel";
+    for (const id of ["skill", "archers", "allies", "foes"]) $(id).oninput();
   };
-  $("format").onchange = fitForm;
-  for (const id of [
-    "kit",
-    "foeKit",
-    "mode",
-    "skill",
-    "foes",
-    "allies",
-    "format",
-  ])
-    if (q.has(id)) $(id).value = q.get(id);
+  $("format").onchange = () => {
+    const army = $("format").value === "army";
+    $("foes").max = 60;
+    $("foes").value = army ? 20 : $("format").value === "all" ? 7 : 1;
+    $("foeKit").value = army || $("format").value === "all" ? "" : 0;
+    fitForm();
+  };
+  for (const id of form) if (q.has(id)) $(id).value = q.get(id);
   fitForm();
-  for (const id of ["skill", "allies", "foes"]) $(id).oninput();
   start(true);
   $("panel").hidden = q.has("watch");
   hint();

@@ -1,6 +1,7 @@
 //! Browser boundary of the combat greybox. The page draws stick figures from the joints the
 //! rules strike at; everything that decides a fight is in `crusader-melee`.
 
+use crusader_melee::army::{self, HOSTS};
 use crusader_melee::{
     Act, Controls, Event, Fighter, KITS, Mind, Mode, Ring, STAMINA, TICK, Tuning,
 };
@@ -37,7 +38,8 @@ pub fn choices() -> String {
 impl Greybox {
     /// `setup` is JSON: kit, friend_kit and foe_kit (indices, or null for mixed arms), mode, skill, allies,
     /// foes, all (everyone for himself), watch (a mind in the player's place as well), rounds
-    /// (the fallen stay down until one side stands), seed.
+    /// (the fallen stay down until one side stands), seed. With `army` the sides are drawn up in
+    /// ranks, `archers` of every hundred men shoot, and mixed arms are each host's own.
     #[wasm_bindgen(constructor)]
     pub fn new(setup: &str) -> Self {
         let s: Value = serde_json::from_str(setup).unwrap_or_default();
@@ -47,6 +49,33 @@ impl Greybox {
         let seed = count("seed") as u32;
         let (all, watch, rounds) = (yes("all"), yes("watch"), yes("rounds"));
         let mode = MODES[count("mode").min(MODES.len() - 1)].1;
+        if yes("army") {
+            let own = |k: &str| s[k].as_u64().map(|k| k as usize % KITS.len());
+            let archers = s["archers"].as_f64().unwrap_or(25.0) as f32 / 100.0;
+            let size = |k: &str, least: usize| count(k).clamp(least, 60);
+            let mut ours = match own("friend_kit") {
+                Some(k) => vec![k; size("allies", 0) + 1],
+                None => HOSTS[0].arms(size("allies", 0) + 1, archers),
+            };
+            // The player takes the place of a man who would have fought like him.
+            if let Some(k) = own("kit") {
+                ours[0] = k;
+            }
+            let theirs = match own("foe_kit") {
+                Some(k) => vec![k; size("foes", 1)],
+                None => HOSTS[1].arms(size("foes", 1), archers),
+            };
+            let mut ring = army::battle([&ours, &theirs], [skill; 2], seed);
+            if !watch {
+                ring.fighters[0].mind.mode = Mode::Player;
+            }
+            return Self {
+                ring,
+                behind: 0.0,
+                events: vec![],
+                help: (0.0, 0.0),
+            };
+        }
         // Mixed arms: a different one for each man, another order every round.
         let pick = |key: &str, k: usize| {
             let own = s[key].as_u64().map(|k| k as usize);
@@ -125,7 +154,7 @@ impl Greybox {
     }
 
     /// Advances by `dt` seconds. The mouse is this frame's movement in dial units; `flags`:
-    /// 1 strike, 2 guard, 4 thrust, 8 kick, 16 dodge, 32 sprint.
+    /// 1 strike, 2 guard, 4 thrust, 8 kick, 16 dodge, 32 sprint, 64 bow or blade.
     #[allow(clippy::too_many_arguments)]
     pub fn step(
         &mut self,
@@ -158,6 +187,7 @@ impl Greybox {
                 kick: flags & 8 != 0,
                 dodge: flags & 16 != 0,
                 sprint: flags & 32 != 0,
+                swap: flags & 64 != 0,
                 mouse: Vec2::new(mouse_x, mouse_y) / ticks,
             };
             self.ring.tick();
@@ -187,7 +217,8 @@ impl Greybox {
         self.behind + dt >= TICK
     }
 
-    pub fn frame(&mut self) -> String {
+    /// Everything to draw. `joints` includes every body's; the player's always comes.
+    pub fn frame(&mut self, joints: bool) -> String {
         let fighters: Vec<Value> = self
             .ring
             .fighters
@@ -204,6 +235,9 @@ impl Greybox {
                     Act::Kick { t, .. } => ("kick", t),
                     Act::Dodge { t, .. } => ("dodge", t),
                     Act::Dead { t, .. } => ("dead", t),
+                    Act::Draw { .. } => ("draw", f.drawn()),
+                    Act::Load { t, dur } => ("load", t / dur),
+                    Act::Swap { t } => ("swap", t),
                 };
                 let ready = matches!(f.act, Act::Wind { held, .. } if held > 0.0);
                 let parry = matches!(f.act, Act::Guard { t, fresh: true }
@@ -223,7 +257,12 @@ impl Greybox {
                     "riposte": f.riposte > 0.0,
                     "dial": f.dial.to_array(),
                     "side": f.side.to_array(),
-                    "joints": f.body.joints.all().map(|p| p.to_array()),
+                    "joints": (joints || i == 0).then(|| f.body.joints.all().map(|p| p.to_array())),
+                    "head": f.body.joints.head.to_array(),
+                    "shoots": f.bow_out,
+                    "ammo": f.kit.shoots.map(|_| f.ammo + u32::from(f.loaded)),
+                    "bow": f.bow().map(|b| json!({"at": b.at.to_array(), "aim": b.aim.to_array(), "up": b.up.to_array(),
+                        "nock": b.nock.to_array(), "arrow": b.arrow, "crossbow": b.crossbow})),
                     "arms": f.arms.map(|p| p.to_array()),
                     "shield": f.kit.shield,
                     "facing": (f.turn() * f.shield_facing()).to_array(),
@@ -237,6 +276,7 @@ impl Greybox {
         let help = std::mem::take(&mut self.help);
         let events = std::mem::take(&mut self.events);
         json!({"fighters": fighters, "help": [help.0, help.1], "events": events, "time": self.ring.time,
+            "arrows": self.ring.arrows.iter().map(|a| json!([a.pos.x, a.pos.y, a.pos.z, a.vel.x, a.vel.y, a.vel.z])).collect::<Vec<_>>(),
             "half": self.ring.half, "winner": self.ring.winner()})
             .to_string()
     }
@@ -245,6 +285,12 @@ impl Greybox {
 fn tell(e: Event) -> Value {
     let p = |v: Vec3| v.to_array();
     match e {
+        Event::Shot { who, crossbow } => {
+            json!({"kind": "shot", "who": who, "crossbow": crossbow})
+        }
+        Event::Stuck { at, way, on } => {
+            json!({"kind": "stuck", "at": p(at), "way": p(way), "who": on})
+        }
         Event::Charged { who } => json!({"kind": "charged", "who": who}),
         Event::Swing { who, heavy } => json!({"kind": "swing", "who": who, "heavy": heavy}),
         Event::Hit {
@@ -256,8 +302,9 @@ fn tell(e: Event) -> Value {
             zone,
             speed,
             edge,
+            shot,
         } => json!({"kind": "hit", "by": by, "who": who, "at": p(at), "way": p(way),
-            "damage": damage, "zone": format!("{zone:?}"), "speed": speed, "edge": edge}),
+            "damage": damage, "zone": format!("{zone:?}"), "speed": speed, "edge": edge, "shot": shot}),
         Event::Block {
             by,
             who,

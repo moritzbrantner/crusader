@@ -133,6 +133,15 @@ impl Puppet {
 
     /// Every joint's matrix relative to the soldier's feet.
     pub fn update(&mut self, c: &Cue, dt: f32) -> Vec<Mat4> {
+        let held = self.stand(c, dt);
+        let seat = c
+            .mount
+            .map(|(heading, speed, gait)| seat(SADDLE, heading, speed, gait));
+        palette(&self.body, &held, &self.cloth, seat, c.pos)
+    }
+
+    /// Poses the body and says how what it holds lies in the world.
+    pub fn stand(&mut self, c: &Cue, dt: f32) -> Held {
         let turn = Quat::from_rotation_y(c.yaw);
         let fwd = turn * Vec3::NEG_Z;
         let look = Quat::from_rotation_x(c.pitch) * Vec3::NEG_Z;
@@ -455,7 +464,7 @@ impl Puppet {
         let f = &self.body.frames;
         let down = fallen.0 > 0.0;
         let world = |v: Vec3| turn * v;
-        let held = Held {
+        Held {
             weapon: c.ranged.is_none().then(|| {
                 let point = if down { f.grip[0] } else { world(self.blade) };
                 (j.hand[0], point, world(self.edge))
@@ -499,8 +508,7 @@ impl Puppet {
                     crossbow,
                 }
             }),
-        };
-        palette(&self.body, &held, &self.cloth, seat, c.pos)
+        }
     }
 }
 

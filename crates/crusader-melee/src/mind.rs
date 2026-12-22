@@ -1,7 +1,7 @@
 //! Opponents. They hold the same mouse and buttons a player does: a dial that takes time to
 //! move, a wind-up that shows, a guard that has to be brought to the right side.
 
-use crate::{Act, Controls, Fighter, Ring, Threat, wrap};
+use crate::{Act, Controls, Fighter, GRAVITY, Ring, Threat, wrap};
 use glam::{Vec2, Vec3};
 use std::f32::consts::PI;
 
@@ -43,6 +43,8 @@ pub struct Mind {
     circle: f32,
     circle_for: f32,
     beat: usize,
+    /// How long friends have stood in the way of a shot.
+    blocked: f32,
 }
 
 /// The drill master's blows, as angles of the side they come from.
@@ -69,6 +71,7 @@ impl Mind {
             circle: 1.0,
             circle_for: 0.0,
             beat: 0,
+            blocked: 0.0,
         }
     }
 
@@ -135,9 +138,133 @@ fn decide(ring: &Ring, i: usize, m: &mut Mind, dt: f32) -> Controls {
             c.mouse = m.drive(me, 1.0, dt);
         }
         Mode::Drills => drill(me, m, dist, dt, &mut c),
-        Mode::Spars => spar(ring, i, foe, m, dist, dt, &mut c),
+        Mode::Spars => {
+            // Bow at a distance, blade when it comes to that.
+            let far = if me.bow_out { 3.6 } else { 7.5 };
+            let has = me.ammo > 0 || me.loaded;
+            if me.kit.shoots.is_some()
+                && matches!(me.act, Act::Ready | Act::Draw { .. } | Act::Load { .. })
+            {
+                c.swap = me.bow_out != (dist > far && has);
+            }
+            if me.bow_out {
+                shoot(ring, i, foe, m, dist, dt, &mut c);
+            } else {
+                spar(ring, i, foe, m, dist, dt, &mut c);
+            }
+        }
     }
     c
+}
+
+/// An archer: finds his range, leads his man, and gives ground to whoever comes at him.
+fn shoot(ring: &Ring, i: usize, foe: &Fighter, m: &mut Mind, dist: f32, dt: f32, c: &mut Controls) {
+    let me = &ring.fighters[i];
+    let Some(bow) = me.kit.shoots else { return };
+    // Where he will be, and how high to hold over him.
+    let chest = foe.body.joints.chest - Vec3::Y * 0.12;
+    let eye = me.pos + Vec3::Y * 1.5;
+    let flight = dist / (bow.speed * 0.97);
+    let at = chest + foe.vel * flight * (0.35 + 0.6 * m.skill);
+    let to = at - eye;
+    let flat = Vec2::new(to.x, to.z).length().max(0.5);
+    let drop = 0.5 * GRAVITY * (flat / bow.speed).powi(2) * 1.04;
+    let zeroed = 0.5 * GRAVITY * 20.0 / (bow.speed * bow.speed);
+    // A hand that never holds quite still.
+    let shake = (1.1 - m.skill) * 0.036;
+    let sway = Vec2::new(
+        (m.clock * 1.7 + m.misread * 9.0).sin(),
+        (m.clock * 2.3 + m.misread * 5.0).cos(),
+    );
+    let yaw = (-to.x).atan2(-to.z) + sway.x * shake;
+    let pitch = ((to.y + drop) / flat).atan() - zeroed + sway.y * shake * 0.6;
+    let turn = wrap(yaw - me.yaw);
+    let quick = (3.0 + 4.0 * m.skill) * dt;
+    c.yaw = me.yaw + turn.clamp(-quick, quick);
+    c.pitch = me.pitch + (pitch - me.pitch).clamp(-quick, quick);
+    let on = turn.abs() < 0.05 && (pitch - me.pitch).abs() < 0.04;
+    let range = if bow.crossbow { 38.0 } else { 34.0 };
+    match me.act {
+        Act::Ready => {
+            let clear = me.target.is_some_and(|j| ring.clear_shot(i, j));
+            c.strike = me.loaded && m.cool <= 0.0 && dist < range && turn.abs() < 0.3 && clear;
+            if me.loaded && !clear {
+                // Step out from behind them.
+                m.circle = if m.circle == 0.0 {
+                    1.0
+                } else {
+                    m.circle.signum()
+                };
+                m.blocked += dt;
+            } else {
+                m.blocked = 0.0;
+            }
+            if c.strike {
+                m.hold = bow.draw + (0.1 + 0.5 * m.roll()) * (1.3 - m.skill);
+                m.misread = (m.roll() - 0.5) * 2.0;
+            }
+        }
+        Act::Draw { t } => {
+            let clear = me.target.is_some_and(|j| ring.clear_shot(i, j));
+            c.strike = t < m.hold || (!on || !clear) && t < m.hold + 1.6;
+            // Better lowered than into a friend's back.
+            if !clear && t > m.hold + 1.4 {
+                c.guard = true;
+            }
+            if !c.strike {
+                m.cool = 0.1 + 0.4 * m.roll();
+            }
+        }
+        _ => {}
+    }
+    m.circle_for -= dt;
+    if m.circle_for <= 0.0 {
+        m.circle_for = 1.0 + m.roll() * 2.5;
+        m.circle = [-1.0, 0.0, 0.0, 1.0][(m.roll() * 3.99) as usize];
+    }
+    let along = if dist > range * 0.72 {
+        0.9
+    } else if dist < 8.0 && !foe.bow_out {
+        -1.0
+    } else {
+        0.0
+    };
+    let aside = if m.blocked > 0.0 { 0.9 } else { 0.3 };
+    if m.blocked > 2.5 {
+        m.circle = -m.circle;
+        m.blocked = 0.01;
+    }
+    c.movement = Vec2::new(m.circle * aside, along);
+    let apart = apart(ring, i, 1.6);
+    c.movement = (c.movement + apart).clamp_length_max(1.0);
+    keep_in(ring, me, c);
+}
+
+/// Which way to move to give friends room, in the fighter's own frame.
+fn apart(ring: &Ring, i: usize, room: f32) -> Vec2 {
+    let me = &ring.fighters[i];
+    let mut push = Vec3::ZERO;
+    for (k, f) in ring.fighters.iter().enumerate() {
+        if k == i || f.team != me.team || !f.alive() {
+            continue;
+        }
+        let d = (me.pos - f.pos).with_y(0.0);
+        let near = room - d.length();
+        if near > 0.0 {
+            push += d.normalize_or(Vec3::X) * near;
+        }
+    }
+    let push = me.turn().inverse() * push;
+    Vec2::new(push.x, -push.z * 0.6) * 1.3
+}
+
+/// The ring's edge is no place to back into.
+fn keep_in(ring: &Ring, me: &Fighter, c: &mut Controls) {
+    let ahead = me.turn() * Vec3::new(c.movement.x, 0.0, -c.movement.y);
+    let next = me.pos + ahead * 0.8;
+    if next.x.abs().max(next.z.abs()) > ring.half - 0.3 {
+        c.movement = Vec2::new(-c.movement.x, c.movement.y.max(0.0));
+    }
 }
 
 /// Seconds since the wind-up began.
@@ -351,29 +478,29 @@ fn spar(ring: &Ring, i: usize, foe: &Fighter, m: &mut Mind, dist: f32, dt: f32, 
         (off * 2.2).clamp(-0.85, 1.0)
     };
     c.movement = Vec2::new(if dist < 4.0 { m.circle * 0.4 } else { 0.0 }, along);
-    c.sprint = dist > 6.0;
-    // Room for friends, and round a man others are already facing.
-    let mut apart = Vec3::ZERO;
-    for (k, f) in ring.fighters.iter().enumerate() {
-        if k == i || f.team != me.team || !f.alive() {
-            continue;
-        }
-        let d = (me.pos - f.pos).with_y(0.0);
-        let near = 1.5 - d.length();
-        if near > 0.0 {
-            apart += d.normalize_or(Vec3::X) * near;
-        }
+    // An army comes on together and runs the last stretch, or at archers.
+    let army = ring.fighters.len() > 8;
+    c.sprint = if army {
+        dist < 9.0 && dist > 5.0 || foe.bow_out && dist > 4.0 && dist < 22.0
+    } else {
+        dist > 6.0
+    };
+    if army && dist > 9.0 && !c.sprint {
+        c.movement.y = c.movement.y.min(0.75);
     }
-    let apart = me.turn().inverse() * apart;
-    c.movement += Vec2::new(apart.x, -apart.z * 0.6) * 1.3;
+    // Shields up against arrows.
+    if me.kit.shield.is_some() && dist > 3.0 && !wind && ring.under_fire(i) {
+        c.guard = true;
+        c.sprint = false;
+        m.want = Vec2::ZERO;
+        c.mouse = m.drive(me, 1.0, dt);
+        m.guard_for = m.guard_for.max(0.25);
+    }
+    // Room for friends, and round a man others are already facing.
+    c.movement += apart(ring, i, 1.5);
     if waits {
         c.movement.x += m.circle.signum() * 0.35;
     }
     c.movement = c.movement.clamp_length_max(1.0);
-    // The ring's edge is no place to back into.
-    let ahead = me.turn() * Vec3::new(c.movement.x, 0.0, -c.movement.y);
-    let next = me.pos + ahead * 0.8;
-    if next.x.abs().max(next.z.abs()) > ring.half - 0.3 {
-        c.movement = Vec2::new(-c.movement.x, c.movement.y.max(0.0));
-    }
+    keep_in(ring, me, c);
 }

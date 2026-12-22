@@ -27,7 +27,7 @@ Click the field to recapture the mouse. Touch devices get a movement stick, drag
 
 ## Combat greybox
 
-Stick figures fighting with the rules in `crates/crusader-melee`, for trying out combat before it goes into the game. Click to stab, hold to charge a slash and guide it, hold right to guard. Fight duels, two sides to the last man or every man for himself with up to twenty fighters, or watch the bots. `node greybox/build.mjs` writes one self-contained page, `dist-greybox/index.html`, that opens from disk; the full build also puts it at `dist/greybox.html`, where it can dress the fighters as soldiers. Every number in `tuning.rs` has a slider in the page; **Copy settings** exports the changed ones. `cargo run --release -p crusader-melee --example bouts` tallies AI duels for every pair of weapons, team battles and free-for-alls; keep each weapon's average between 40 and 60%.
+Stick figures fighting with the rules in `crates/crusader-melee`, for trying out combat before it goes into the game. Click to stab, hold to charge a slash and guide it, hold right to guard. Bows draw and loose on the same button. Fight duels, army against army with up to sixty a side, or every man for himself, or watch the bots. `node greybox/build.mjs` writes one self-contained page, `dist-greybox/index.html`, that opens from disk; the full build also puts it at `dist/greybox.html`, where it can dress the fighters as soldiers. Every number in `tuning.rs` has a slider in the page; **Copy settings** exports the changed ones. `cargo run --release -p crusader-melee --example bouts` tallies AI duels for every pair of weapons, and `--example armies` whole hosts with archers. Balance is judged army against army; keep each weapon's average between 40 and 60%.
 
 ## Build and verify
 
