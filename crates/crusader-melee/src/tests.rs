@@ -798,3 +798,75 @@ fn arms_stay_within_what_arms_can_do() {
         assert!(off / all < 0.06, "{name}: off the grip {:.2}", off / all);
     }
 }
+
+#[test]
+fn an_arrow_finds_either_shin() {
+    for k in 0..2 {
+        let mut ring = duel(Mode::Player, 4.0);
+        for _ in 0..30 {
+            ring.tick();
+        }
+        let j = ring.fighters[1].body.joints;
+        let at = j.knee[k].lerp(j.foot[k], 0.5);
+        // From outside, so that the other leg is not in the way.
+        let out = (j.knee[k] - j.knee[1 - k]).with_y(0.0).normalize();
+        ring.events.clear();
+        ring.arrows.push(Arrow {
+            pos: at + out * 0.5,
+            vel: -out * 60.0,
+            by: 0,
+            team: 0,
+            damage: 10.0,
+            full: 60.0,
+            crossbow: false,
+            age: 0.0,
+        });
+        // As far as the leg and no further.
+        ring.fly(0.55 / 60.0);
+        let hit = ring.events.iter().any(|e| {
+            matches!(
+                e,
+                Event::Hit {
+                    who: 1,
+                    zone: Zone::Leg,
+                    ..
+                }
+            )
+        });
+        assert!(hit, "shin {k}: {:?}", ring.events);
+    }
+}
+
+#[test]
+fn a_blow_does_not_stand_a_fallen_man_up() {
+    let fall = |hurts: &dyn Fn(&mut Ring)| {
+        let mut ring = duel(Mode::Player, 1.0);
+        ring.fighters[1].body.throw(Vec3::Y, Vec3::X);
+        ring.fighters[1].act = Act::Thrown { t: 0.0 };
+        for _ in 0..40 {
+            ring.tick();
+        }
+        hurts(&mut ring);
+        let lies = matches!(ring.fighters[1].act, Act::Thrown { .. });
+        for _ in 0..((LIES + RISES) / TICK) as usize {
+            ring.tick();
+        }
+        (lies, ring.fighters[1].act == Act::Ready)
+    };
+    let struck = fall(&|ring| {
+        let at = ring.fighters[1].body.joints.chest;
+        ring.wound(0, 1, at, Vec3::NEG_Z, 20.0, Zone::Trunk, true, false);
+        assert!(ring.fighters[1].health < HEALTH);
+    });
+    let kicked = fall(&|ring| {
+        ring.fighters[1].pos = ring.fighters[0].pos + ring.fighters[0].forward();
+        ring.events.clear();
+        ring.fighters[0].act = Act::Kick {
+            t: 0.3,
+            done: false,
+        };
+        ring.kick(0);
+        assert!(matches!(ring.events[..], [Event::Kick { who: 1, .. }]));
+    });
+    assert_eq!((struck, kicked), ((true, true), (true, true)));
+}
