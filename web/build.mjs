@@ -37,10 +37,10 @@ for (const name of [
 ])
   copy(source + "/" + name, name);
 await build({
-  entryPoints: ["main.js"],
+  entryPoints: { game: "main.js", "texture-worker": "texture-worker.js" },
   bundle: true,
   format: "esm",
-  outfile: "dist/game.js",
+  outdir: dest,
   external: ["./wasm/crusader_web.js"],
   minify: true,
   legalComments: "linked",

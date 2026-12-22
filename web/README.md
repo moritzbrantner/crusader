@@ -44,6 +44,8 @@ npm test
 
 Serve the contents of `web/dist` over HTTP with the WebAssembly MIME type. All URLs are relative to the project path. The Pages workflow builds on main and publishes only this directory. The smoke test runs the compiled WebAssembly and checks a practice hit and conquest movement. Build outside the GPU lock. For browser tests on a shared workstation use `heavy --gpu` around the short browser process.
 
+The scenery's texture layers are decoded and packed in workers (`texture-worker.js`; the page does it where workers cannot). `npm test` checks the packing and the fallback. To see where a start goes, build `main.js` and `texture-worker.js` with esbuild unminified over a copy of `dist` and record it with render-engine's `scripts/time-tree/run.mjs` and its `scenarios/crusader.mjs`.
+
 Add a matchup in `preset` in `main.js`. All setups use `Round::start` in `crusader-sim/src/sandbox.rs` to validate sides, level the ring and deploy actors before the first tick. Keep new weapon rules in the shared simulation. The adapter in `crusader-web` exposes the roster, controls, terrain and render state. New classes are dressed in `art/figures/outfits.py`; `crusader-melee` poses them around the simulation's blade and `crates/crusader-web/src/figures.rs` says who does what. `fighters.js` only hands the matrices to the GPU.
 
 The browser uses Three.js and its bundled Meshopt decoder. Soldiers and horse (`art/figures`), scenery (`art/scenery`) and sounds (`art/audio`) are built by scripts in this repository and committed with their credits, so nothing is fetched. The distribution includes the Three.js license and the project's font and texture credits.

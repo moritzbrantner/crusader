@@ -4,6 +4,7 @@ import * as T from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
 import "./atmosphere.js";
+import { LayerPool, workerCount } from "./texture-layers.js";
 
 /** "high", "medium" or "low": integrated and mobile GPUs start low. */
 export const quality = (() => {
@@ -59,45 +60,20 @@ export const DYE = 64;
 export const wind = { value: 0 };
 
 const root = "scenery/";
-async function pixels(name, w, h) {
-  const blob = await (await fetch(root + name)).blob();
-  const bitmap = await createImageBitmap(blob);
-  const canvas =
-    typeof OffscreenCanvas === "undefined"
-      ? Object.assign(document.createElement("canvas"), { width: w, height: h })
-      : new OffscreenCanvas(w, h);
-  const g = canvas.getContext("2d", { willReadFrequently: true });
-  g.imageSmoothingQuality = "high";
-  g.drawImage(bitmap, 0, 0, w, h);
-  bitmap.close();
-  return new Uint32Array(g.getImageData(0, 0, w, h).data.buffer);
-}
 
 /** Two arrays: albedo with height in alpha, and normal x, y with height. Rows run upward. */
-async function layers(list, size) {
+async function layers(pool, list, size) {
   const area = size * size;
   const color = new Uint32Array(area * list.length),
     detail = new Uint32Array(area * list.length);
   await Promise.all(
     list.map(async ({ name }, k) => {
-      const [c, d] = await Promise.all([
-        pixels(name + ".webp", size, size),
-        pixels(name + "_d.webp", size * 3, size),
-      ]);
-      for (let y = 0; y < size; y++) {
-        const from = (size - 1 - y) * size,
-          strip = from * 3;
-        let to = k * area + y * size;
-        for (let x = 0; x < size; x++, to++) {
-          const h = d[strip + 2 * size + x] & 255;
-          color[to] = (c[from + x] & 0xffffff) | (h << 24);
-          detail[to] =
-            (d[strip + x] & 255) |
-            ((d[strip + size + x] & 255) << 8) |
-            (h << 16) |
-            0xff000000;
-        }
-      }
+      const layer = await pool.layer(
+        new URL(root + name, document.baseURI).href,
+        size,
+      );
+      color.set(layer.color, k * area);
+      detail.set(layer.detail, k * area);
     }),
   );
   return [color, detail].map((data, i) => {
@@ -394,9 +370,21 @@ async function load() {
   const lib = { manifest, kit: new Map() };
   lib.layer = Object.fromEntries(manifest.surfaces.map((s, i) => [s.name, i]));
   const gltf = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
+  const pool = new LayerPool(
+    workerCount(navigator.hardwareConcurrency),
+    () =>
+      new Worker(new URL("./texture-worker.js", import.meta.url), {
+        type: "module",
+      }),
+  );
   await Promise.all([
-    layers(manifest.ground, settings.texture).then((t) => (lib.ground = t)),
-    layers(manifest.surfaces, settings.texture).then((t) => (lib.surfaces = t)),
+    Promise.all(
+      [manifest.ground, manifest.surfaces].map((list) =>
+        layers(pool, list, settings.texture),
+      ),
+    )
+      .then(([ground, surfaces]) => Object.assign(lib, { ground, surfaces }))
+      .finally(() => pool.dispose()),
     new T.TextureLoader().loadAsync(root + "foliage.webp").then((t) => {
       t.colorSpace = T.SRGBColorSpace;
       t.anisotropy = 4;

@@ -37,7 +37,7 @@ jobs:
         run: |
           npm ci
           npm run build
-          node smoke.mjs
+          npm test
       - uses: actions/upload-pages-artifact@v5
         with:
           path: web/dist
