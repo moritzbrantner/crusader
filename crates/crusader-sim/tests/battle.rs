@@ -196,3 +196,24 @@ fn every_banner_can_be_reached_from_both_camps() {
         }
     }
 }
+
+/// `cargo test --release -p crusader-sim --test battle time_deployment -- --ignored --nocapture`
+#[test]
+#[ignore = "release benchmark"]
+fn time_deployment() {
+    for map in MapId::ALL {
+        let config = BattleConfig {
+            map,
+            ..BattleConfig::default()
+        };
+        let best = (0..21)
+            .map(|_| {
+                let start = std::time::Instant::now();
+                std::hint::black_box(Battle::new(config));
+                start.elapsed()
+            })
+            .min()
+            .unwrap();
+        eprintln!("{map:?}: {best:.1?}");
+    }
+}

@@ -87,6 +87,13 @@ pub fn polyline_distance(p: Vec2, line: &[Vec2]) -> f32 {
     best
 }
 
+fn road_distance(spec: &MapSpec, p: Vec2) -> f32 {
+    spec.roads
+        .iter()
+        .map(|r| polyline_distance(p, r))
+        .fold(f32::MAX, f32::min)
+}
+
 impl Terrain {
     pub fn generate(spec: &MapSpec) -> Self {
         let key = |label: &[u8]| Lattice::new(derive_key(spec.seed, b"crusader.terrain", label));
@@ -103,7 +110,8 @@ impl Terrain {
         let origin = Vec2::splat(-half);
         let t = &spec.terrain;
 
-        let raw = |p: Vec2| -> f32 {
+        // The height before anything is levelled, and how much of a ridge of rock is there.
+        let raw = |p: Vec2| -> (f32, f32) {
             let warp = Vec2::new(
                 fbm(&noise.warp, p / 200.0, 2),
                 fbm(&noise.warp, p / 200.0 + Vec2::splat(31.7), 2),
@@ -126,25 +134,36 @@ impl Terrain {
             // The rim beyond the playable square rises into hills (except toward the sea).
             let edge = p.x.abs().max(p.y.abs());
             let rim = smoothstep(spec.play_half + 15.0, half - 10.0, edge);
-            let mut rim_height = rim * (14.0 + 10.0 * fbm(&noise.broad, p / 60.0, 3));
+            let mut rim_height = if rim > 0.0 {
+                rim * (14.0 + 10.0 * fbm(&noise.broad, p / 60.0, 3))
+            } else {
+                0.0
+            };
             if let Some(sea) = spec.terrain.sea {
                 let s = p.dot(sea.toward) - sea.shore;
                 rim_height *= 1.0 - smoothstep(-120.0, -40.0, s);
                 // The coast: a beach falling into the sea.
-                let beach_top = 1.6 + 0.6 * fbm(&noise.detail, p / 30.0, 2);
                 let beach = smoothstep(-70.0, -10.0, s);
-                h = h * (1.0 - beach) + beach_top * beach;
+                if beach > 0.0 {
+                    let beach_top = 1.6 + 0.6 * fbm(&noise.detail, p / 30.0, 2);
+                    h = h * (1.0 - beach) + beach_top * beach;
+                }
                 let under = smoothstep(-12.0, 40.0, s);
                 h = h * (1.0 - under) + (-5.0) * under;
             }
-            h + rim_height
+            (h + rim_height, ridge)
         };
 
         let mut heights = Vec::with_capacity(n * n);
+        let mut ridges = Vec::with_capacity(n * n);
+        let mut roads = Vec::with_capacity(n * n);
         for j in 0..n {
             for i in 0..n {
                 let p = origin + Vec2::new(i as f32, j as f32) * cell;
-                heights.push(raw(p));
+                let (height, ridge) = raw(p);
+                heights.push(height);
+                ridges.push(ridge);
+                roads.push(road_distance(spec, p));
             }
         }
 
@@ -156,7 +175,7 @@ impl Terrain {
             for k in 0..24 {
                 let a = k as f32 / 24.0 * std::f32::consts::TAU;
                 for r in [0.0, 0.5, 1.0] {
-                    sum += raw(pad.at + Vec2::new(a.cos(), a.sin()) * pad.radius * r);
+                    sum += raw(pad.at + Vec2::new(a.cos(), a.sin()) * pad.radius * r).0;
                     count += 1.0;
                 }
             }
@@ -179,14 +198,19 @@ impl Terrain {
         // thermal erosion would. Hills keep their shape; their flanks become walkable.
         let max_step = cell * 0.78;
         let reach = spec.play_half + 12.0;
+        let near: Vec<usize> = (1..n - 1)
+            .filter(|&i| (origin.x + i as f32 * cell).abs() <= reach)
+            .collect();
+        // A row can only move once something in it or beside it has moved since it was last still.
+        let mut stirred = vec![true; n];
         for _ in 0..60 {
             let mut moved = 0.0f32;
-            for j in 1..n - 1 {
-                for i in 1..n - 1 {
-                    let p = origin + Vec2::new(i as f32, j as f32) * cell;
-                    if p.x.abs() > reach || p.y.abs() > reach {
-                        continue;
-                    }
+            for &j in &near {
+                if !std::mem::take(&mut stirred[j]) {
+                    continue;
+                }
+                let mut stirs = false;
+                for &i in &near {
                     let k = j * n + i;
                     for nk in [k + 1, k - 1, k + n, k - n] {
                         let d = heights[k] - heights[nk];
@@ -195,8 +219,13 @@ impl Terrain {
                             heights[k] -= shift;
                             heights[nk] += shift;
                             moved += shift;
+                            stirs = true;
                         }
                     }
+                }
+                if stirs {
+                    // It changed the rows beside it too, and those have neighbours of their own.
+                    stirred[j.saturating_sub(2)..(j + 3).min(n)].fill(true);
                 }
             }
             if moved < 0.01 {
@@ -217,14 +246,8 @@ impl Terrain {
         let smoothed = terrain.blurred(3);
         for j in 0..n {
             for i in 0..n {
-                let p = terrain.sample_pos(i, j);
-                let d = spec
-                    .roads
-                    .iter()
-                    .map(|r| polyline_distance(p, r))
-                    .fold(f32::MAX, f32::min);
-                let w = 1.0 - smoothstep(2.0, 6.0, d);
                 let k = j * n + i;
+                let w = 1.0 - smoothstep(2.0, 6.0, roads[k]);
                 terrain.heights[k] += (smoothed[k] - 0.15 - terrain.heights[k]) * w;
             }
         }
@@ -237,23 +260,21 @@ impl Terrain {
                 let h = terrain.heights[k];
                 let normal = terrain.normal(p.x, p.y);
                 let slope = 1.0 - normal.y;
-                let patch = fbm(&noise.patch, p / 24.0, 3);
-                let fine = fbm(&noise.detail, p / 5.0, 2);
-                let ridge = 1.0 - fbm(&noise.rock, p / 38.0, 3).abs() * 2.0;
-                let road = spec
-                    .roads
-                    .iter()
-                    .map(|r| polyline_distance(p, r))
-                    .fold(f32::MAX, f32::min);
+                let (road, ridge) = (roads[k], ridges[k]);
+                // Noise only where it can decide something; it stays within about -1..1.
+                let patch = || fbm(&noise.patch, p / 24.0, 3);
+                let fine = || fbm(&noise.detail, p / 5.0, 2);
                 let valley = spec
                     .terrain
                     .valley
                     .as_ref()
                     .map(|(line, w, _)| polyline_distance(p, line) / w)
                     .unwrap_or(f32::MAX);
-                let rocky =
-                    slope > 0.36 || (ridge > 0.88 + 0.08 * fine && spec.terrain.rockiness > 0.2);
-                let g = if road < 2.4 + fine * 1.2 {
+                let rocky = slope > 0.36
+                    || (spec.terrain.rockiness > 0.2
+                        && ridge > 0.75
+                        && ridge > 0.88 + 0.08 * fine());
+                let g = if road < 4.0 && road < 2.4 + fine() * 1.2 {
                     Ground::Dirt
                 } else if terrain.has_sea && h < 2.6 {
                     if h < 0.6 { Ground::Beach } else { Ground::Sand }
@@ -268,15 +289,19 @@ impl Terrain {
                         Biome::Arid => {
                             if valley < 0.5 {
                                 Ground::Scree
-                            } else if patch > 0.25 {
-                                Ground::Dirt
-                            } else if patch < -0.35 {
-                                Ground::Grass
                             } else {
-                                Ground::DryGrass
+                                let patch = patch();
+                                if patch > 0.25 {
+                                    Ground::Dirt
+                                } else if patch < -0.35 {
+                                    Ground::Grass
+                                } else {
+                                    Ground::DryGrass
+                                }
                             }
                         }
                         Biome::Coastal => {
+                            let patch = patch();
                             if patch > 0.35 {
                                 Ground::DryGrass
                             } else if patch < -0.4 {
@@ -288,18 +313,21 @@ impl Terrain {
                         Biome::Green => {
                             if valley < 0.45 {
                                 Ground::Grass
-                            } else if patch > 0.4 {
-                                Ground::Field
-                            } else if patch < -0.45 {
-                                Ground::Dirt
                             } else {
-                                Ground::Grass
+                                let patch = patch();
+                                if patch > 0.4 {
+                                    Ground::Field
+                                } else if patch < -0.45 {
+                                    Ground::Dirt
+                                } else {
+                                    Ground::Grass
+                                }
                             }
                         }
                         Biome::Desert => {
                             if valley < 0.6 {
                                 Ground::Scree
-                            } else if patch > 0.3 {
+                            } else if patch() > 0.3 {
                                 Ground::DryGrass
                             } else {
                                 Ground::Sand

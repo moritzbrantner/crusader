@@ -86,8 +86,13 @@ impl Block {
 
     /// Whether (x, z) lies inside the footprint grown by `margin`.
     pub fn contains_xz(&self, p: Vec2, margin: f32) -> bool {
-        let (s, c) = self.yaw.sin_cos();
         let d = p - Vec2::new(self.center.x, self.center.z);
+        // Most points asked about are nowhere near, however the block is turned.
+        let reach = self.half.x + self.half.z + 2.0 * margin.max(0.0) + 0.01;
+        if d.length_squared() > reach * reach {
+            return false;
+        }
+        let (s, c) = self.yaw.sin_cos();
         let lx = d.x * c - d.y * s;
         let lz = d.x * s + d.y * c;
         lx.abs() <= self.half.x + margin && lz.abs() <= self.half.z + margin
@@ -1837,6 +1842,40 @@ fn kind_blocks(kind: PropKind) -> bool {
 mod tests {
     use super::*;
     use crate::maps::{self, MapId};
+
+    /// A footprint reaches into its corners whichever way it is turned.
+    #[test]
+    fn a_block_holds_the_points_its_turned_footprint_covers() {
+        let mut inside = 0;
+        for k in 0..40_000 {
+            let at = |n: i64, lo: f32, hi: f32| lo + (hi - lo) * hash01(7, k, n);
+            let block = Block {
+                center: Vec3::new(at(0, -90.0, 90.0), 0.0, at(1, -90.0, 90.0)),
+                half: Vec3::new(at(2, 0.1, 20.0), 1.0, at(3, 0.1, 20.0)),
+                yaw: at(4, -7.0, 7.0),
+                stone: Stone::Wood,
+                kind: BlockKind::Wall,
+                solid: true,
+            };
+            let margin = at(5, -0.05, 6.0);
+            let l = Vec2::new(at(6, -1.1, 1.1), at(7, -1.1, 1.1))
+                * (Vec2::new(block.half.x, block.half.z) + margin);
+            let own = Vec2::new(block.center.x, block.center.z);
+            let p = local_to_world(own, block.yaw, l);
+            let near = |a: f32, b: f32| (a.abs() - b - margin).abs() < 1e-3;
+            if near(l.x, block.half.x) || near(l.y, block.half.z) {
+                continue;
+            }
+            let covers = l.x.abs() <= block.half.x + margin && l.y.abs() <= block.half.z + margin;
+            inside += usize::from(covers);
+            assert_eq!(
+                block.contains_xz(p, margin),
+                covers,
+                "{block:?} {p} {margin}"
+            );
+        }
+        assert!(inside > 10_000, "{inside}");
+    }
 
     #[test]
     fn houses_lie_on_the_kit_grid() {
