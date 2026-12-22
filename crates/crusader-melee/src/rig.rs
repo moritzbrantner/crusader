@@ -155,6 +155,8 @@ pub struct Held {
     /// Fist, the way the shield faces, and its upward edge.
     pub shield: Option<(Vec3, Vec3, Vec3)>,
     pub bow: Option<HeldBow>,
+    /// Lying by him rather than in his hands.
+    pub dropped: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -248,7 +250,9 @@ pub fn palette(
         pos[a.fore] = e;
         pos[a.wrist] = w;
         pos[a.hand] = w;
-        let holds = if k == 0 {
+        let holds = if held.dropped {
+            false
+        } else if k == 0 {
             held.weapon.is_some() || held.bow.is_some()
         } else {
             held.shield.is_some() || held.bow.is_some() || held.weapon.is_some()
@@ -359,7 +363,9 @@ pub fn palette(
             }
             let hang =
                 level * Quat::from_rotation_x(-lift.min(1.2)) * Quat::from_rotation_z(aside * 0.5);
-            // It cannot fall through a leaning back.
+            // It cannot fall through a leaning back, and lies with him on the ground.
+            let lies = 1.0 - ((f.trunk * Vec3::Y).y * 1.6).clamp(0.0, 1.0);
+            let hang = hang.slerp(rot[chest], lies);
             rot[q] = if i == 0 {
                 hang.slerp(rot[chest], 0.5)
             } else {

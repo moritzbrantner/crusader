@@ -145,8 +145,8 @@ export async function arsenal(renderer) {
   const shared = wardrobe();
   const list = await (await fetch(FIGURES + "figures.json")).json();
   const outfits = {};
-  const [horse] = await Promise.all([
-    loader.loadAsync(FIGURES + "horse.glb"),
+  const [stock] = await Promise.all([
+    stable(loader, shared),
     ...Object.entries(list).map(async ([name, { file }]) => {
       const slug = file.replace(".glb", "");
       outfits[name] = outfit(
@@ -156,6 +156,12 @@ export async function arsenal(renderer) {
       );
     }),
   ]);
+  return { outfits, ...stock, shade: unseen() };
+}
+
+/** The horse, its gaits and its coats. */
+async function stable(loader, shared) {
+  const horse = await loader.loadAsync(FIGURES + "horse.glb");
   const coats = COATS.map((color) =>
     shaded(
       new T.MeshStandardMaterial({
@@ -179,14 +185,105 @@ export async function arsenal(renderer) {
     if (n.material.metalness > 0.8) n.material.metalness = 0.56;
   });
   return {
-    outfits,
     horse: horse.scene,
     gaits: Object.fromEntries(horse.animations.map((a) => [a.name, a])),
     coats,
     caparison,
-    shade: unseen(),
   };
 }
+
+/** One horse: it goes at the pace it is told, and lies down when it is killed. */
+export class Steed {
+  constructor(assets, id, dressed) {
+    this.assets = assets;
+    this.model = clone(assets.horse);
+    const coat = assets.coats[(id * 7) % assets.coats.length];
+    this.model.traverse((n) => {
+      if (n.material === assets.coats[0]) n.material = coat;
+      if (n.material === assets.caparison) n.visible = dressed;
+    });
+    this.mixer = new T.AnimationMixer(this.model);
+    this.seat = new T.Object3D();
+    this.seat.position.fromArray(SADDLE.at);
+    this.model.getObjectByName(SADDLE.joint).add(this.seat);
+    this.place = new T.Vector3();
+  }
+  play(name, fade = 0.25) {
+    const act = this.mixer.clipAction(this.assets.gaits[name]);
+    if (act !== this.gait) {
+      act.reset().fadeIn(fade).play();
+      this.gait?.fadeOut(fade);
+      this.gait = act;
+    }
+    return act;
+  }
+  /** Returns how far the saddle now lies above its usual height. */
+  update(at, heading, speed, dt, rears = false) {
+    this.model.position.copy(at);
+    this.model.rotation.set(0, heading + Math.PI, 0);
+    const name =
+      speed > 6.5
+        ? "Gallop"
+        : speed > 4.2
+          ? "Canter"
+          : speed > 2.2
+            ? "Trot"
+            : Math.abs(speed) > 0.35
+              ? "Walk"
+              : "Ride_Idle";
+    if (rears) this.rearing = 1.15;
+    this.rearing = (this.rearing ?? 0) - dt;
+    if (this.rearing > 0) {
+      const act = this.play("Rear", 0.12);
+      act.timeScale = 1.7;
+    } else {
+      const act = this.play(name + "_Loop");
+      // Hooves keep to the ground: the clip runs at the horse's own pace.
+      const pace = { Gallop: 8, Canter: 5, Trot: 3.4, Walk: 1.5 }[name];
+      act.timeScale = pace
+        ? T.MathUtils.clamp(Math.abs(speed) / pace, 0.6, 1.5) *
+          (speed < 0 ? -1 : 1)
+        : 1;
+    }
+    this.mixer.update(dt);
+    this.model.updateMatrixWorld(true);
+    this.seat.getWorldPosition(this.place);
+    this.model.parent?.worldToLocal(this.place);
+    return this.place.y - at.y - 1.6;
+  }
+  /** Fallen `t` seconds ago onto its right (1) or left (-1). */
+  lie(at, heading, t, side, dt) {
+    const act = this.play("Gallop_Loop", 0.1);
+    // The legs run on for a moment, then fold.
+    act.timeScale = Math.max(0, 1 - t * 1.4);
+    if (t > 0.72) act.time += (0.2 - act.time) * Math.min(1, dt * 5);
+    this.mixer.update(dt);
+    const u = Math.min(1, t / 0.75),
+      over = u * u * (3 - 2 * u) * 1.5,
+      // It comes down on the shoulder and rocks back once.
+      rock =
+        t > 0.75
+          ? 0.12 * Math.exp(-(t - 0.75) * 5) * Math.sin((t - 0.75) * 11)
+          : 0;
+    const pitch = 0.32 * Math.sin(Math.min(1, t / 0.6) * Math.PI);
+    this.model.rotation.set(0, 0, 0);
+    this.model.quaternion
+      .setFromAxisAngle(new T.Vector3(0, 1, 0), heading + Math.PI)
+      .multiply(TURN.setFromAxisAngle(new T.Vector3(1, 0, 0), pitch))
+      .multiply(
+        TURN.setFromAxisAngle(new T.Vector3(0, 0, 1), side * (over - rock)),
+      );
+    this.model.position.copy(at);
+    this.model.position.y +=
+      0.33 * Math.sin(over) - 0.12 * Math.sin(u * Math.PI);
+  }
+  dispose() {
+    this.model.removeFromParent();
+    this.mixer.stopAllAction();
+    this.model.traverse((n) => n.skeleton?.dispose());
+  }
+}
+const TURN = new T.Quaternion();
 
 /** A skeleton whose matrices are written from outside. */
 export class Joints extends T.Skeleton {
@@ -235,7 +332,8 @@ export async function dress(names, arms) {
   const shared = wardrobe();
   const outfits = {},
     weapons = {};
-  await Promise.all([
+  const [stock] = await Promise.all([
+    stable(loader, shared),
     ...names.map(async (name) => {
       const { file } = list[name];
       const gltf = await loader.loadAsync(FIGURES + file);
@@ -247,7 +345,7 @@ export async function dress(names, arms) {
       weapons[name] = outfit(gltf, name, shared);
     }),
   ]);
-  return { outfits, weapons, shade: unseen() };
+  return { outfits, weapons, ...stock, shade: unseen() };
 }
 /** Drops the triangles that hang on the weapon's joint. */
 function disarm(gltf) {
@@ -285,20 +383,9 @@ export class Fighter {
     this.shades = shades;
     this.level = -1;
     if (actor.mount !== null) {
-      this.horse = clone(assets.horse);
+      this.steed = new Steed(assets, id, actor.class === "Templar");
+      this.horse = this.steed.model;
       this.group.add(this.horse);
-      const coat = assets.coats[(id * 7) % assets.coats.length];
-      this.horse.traverse((n) => {
-        if (n.material === assets.coats[0]) n.material = coat;
-        if (n.material === assets.caparison)
-          n.visible = actor.class === "Templar";
-      });
-      this.mixer = new T.AnimationMixer(this.horse);
-      const joint = this.horse.getObjectByName(SADDLE.joint);
-      this.seat = new T.Object3D();
-      this.seat.position.fromArray(SADDLE.at);
-      joint.add(this.seat);
-      this.place = new T.Vector3();
     }
   }
   /** `pose` is this soldier's block of Game.pose(); `s` his state, or null once he has fallen. */
@@ -330,38 +417,18 @@ export class Fighter {
     const riding = s && s.mount !== null;
     this.horse.visible = !!riding;
     if (!riding) return;
-    this.horse.position.copy(this.figure.position);
-    this.horse.rotation.y = s.mount + Math.PI;
-    const name =
-      s.speed > 6.5
-        ? "Gallop"
-        : s.speed > 4.2
-          ? "Canter"
-          : s.speed > 2.2
-            ? "Trot"
-            : s.speed > 0.35
-              ? "Walk"
-              : "Ride_Idle";
-    const act = this.mixer.clipAction(this.assets.gaits[name + "_Loop"]);
-    if (act !== this.gait) {
-      act.reset().fadeIn(0.25).play();
-      this.gait?.fadeOut(0.25);
-      this.gait = act;
-    }
-    // Hooves keep to the ground: the clip runs at the horse's own pace.
-    const pace = { Gallop: 8, Canter: 5, Trot: 3.4, Walk: 1.5 }[name];
-    act.timeScale = pace ? T.MathUtils.clamp(s.speed / pace, 0.6, 1.5) : 1;
-    this.mixer.update(dt);
     // The rider rises and falls with the saddle.
-    this.horse.updateMatrixWorld(true);
-    this.seat.getWorldPosition(this.place);
-    this.figure.position.y += this.place.y - this.horse.position.y - 1.6;
+    this.figure.position.y += this.steed.update(
+      this.figure.position.clone(),
+      s.mount,
+      s.speed,
+      dt,
+    );
   }
   dispose() {
     this.group.removeFromParent();
     this.joints.dispose();
-    this.mixer?.stopAllAction();
-    this.horse?.traverse((n) => n.skeleton?.dispose());
+    this.steed?.dispose();
   }
 }
 

@@ -191,7 +191,8 @@ impl Puppet {
         let mut lean = (0.0, 0.05 + 0.07 * run);
         let mut sink = 0.02;
         let mut kick = 0.0;
-        let mut fallen = (0.0, Vec3::X);
+        let mut fallen = false;
+        let mut shift = 0.0;
         let mut draw = if c.ranged == Some(true) && c.loaded {
             1.0
         } else {
@@ -228,7 +229,8 @@ impl Puppet {
                     twist = -side.x * 0.62;
                     lean = (side.x * 0.06, -0.05);
                 }
-                sink = 0.05;
+                sink = 0.08;
+                shift = -0.05;
                 (rate, spin) = (18.0, 16.0);
             }
             Show::Strike {
@@ -258,8 +260,9 @@ impl Puppet {
                     lead = axis(side).cross(b);
                     twist = -b.x * 0.75;
                 }
-                lean = (-b.x * 0.08, 0.2);
-                sink = 0.07;
+                lean = (-b.x * 0.1, 0.26);
+                sink = 0.12;
+                shift = 0.12;
                 (rate, spin) = (60.0, 60.0);
             }
             Show::Recover { u } => {
@@ -267,8 +270,8 @@ impl Puppet {
                 lean.1 = 0.12 * (1.0 - u);
             }
             Show::Guard { side } => {
-                lean = (0.0, 0.1);
-                sink = 0.055;
+                lean = (0.0, 0.14);
+                sink = 0.1;
                 if c.shield {
                     shield = Vec3::new(-0.04 + 0.17 * side.x, 1.24 + 0.24 * side.y, -0.45);
                     facing = Vec3::new(0.25 * side.x, 0.22 * side.y.max(0.0), -1.0);
@@ -302,7 +305,13 @@ impl Puppet {
                 lean = (0.04, 0.24);
                 (rate, spin) = (10.0, 7.0);
             }
-            Show::Dead { t, fall } => fallen = ((t / 0.75).min(1.0), fall),
+            Show::Dead { fall, .. } => {
+                if self.body.dropped().is_none() && !self.body.smarting() {
+                    // The way he was struck, if nothing said so before.
+                    self.body.jolt(fall * 0.8);
+                }
+                fallen = true;
+            }
             Show::Aim { .. } | Show::Reload { .. } => {}
         }
 
@@ -446,56 +455,51 @@ impl Puppet {
                     },
                 ],
             },
+            edge: c.ranged.is_none().then_some(self.edge),
+            slide: (c.hold == Hold::Two && left.is_none()).then_some((0.0, 0.07)),
             twist,
             sink,
             lean,
             kick,
             air: (!c.grounded && !riding).then_some(c.vel.y),
-            fallen: fallen.0,
-            fall: fallen.1,
+            shift,
+            fallen,
+            ground: c.pos.y,
             seat,
         };
         self.body.update(&intent, dt);
         self.cloth
-            .update(if fallen.0 > 0.0 { Vec3::ZERO } else { c.vel }, dt);
+            .update(if fallen { Vec3::ZERO } else { c.vel }, dt);
         self.fresh = false;
+        if let Some(held) = self.body.dropped() {
+            return held;
+        }
 
         let j = &self.body.joints;
-        let f = &self.body.frames;
-        let down = fallen.0 > 0.0;
         let world = |v: Vec3| turn * v;
-        Held {
-            weapon: c.ranged.is_none().then(|| {
-                let point = if down { f.grip[0] } else { world(self.blade) };
-                (j.hand[0], point, world(self.edge))
-            }),
+        let held = Held {
+            dropped: false,
+            weapon: c
+                .ranged
+                .is_none()
+                .then(|| (j.hand[0], world(self.blade), world(self.edge))),
             shield: (c.shield && c.ranged.is_none()).then(|| {
-                if down {
-                    (j.hand[1].with_y(c.pos.y + 0.09), Vec3::Y, f.fingers[1])
-                } else {
-                    (
-                        j.hand[1],
-                        world(self.facing),
-                        Vec3::Y + world(Vec3::X) * 0.12,
-                    )
-                }
+                (
+                    j.hand[1],
+                    world(self.facing),
+                    Vec3::Y + world(Vec3::X) * 0.12,
+                )
             }),
             bow: c.ranged.map(|crossbow| {
-                let aim = if down { f.fingers[1] } else { world(self.aim) };
+                let aim = world(self.aim);
                 let at = match (crossbow, bow_at) {
-                    (true, Some(_)) if !down => {
-                        (j.hand[0] + j.hand[1]) * 0.5 - aim * 0.09 + Vec3::Y * 0.042
-                    }
+                    (true, Some(_)) => (j.hand[0] + j.hand[1]) * 0.5 - aim * 0.09 + Vec3::Y * 0.042,
                     _ => j.hand[1],
                 };
                 HeldBow {
                     at,
                     aim,
-                    up: if down || crossbow {
-                        Vec3::Y
-                    } else {
-                        world(bow_up)
-                    },
+                    up: if crossbow { Vec3::Y } else { world(bow_up) },
                     nock: at
                         + aim * string_rest(crossbow, self.draw)
                         + if crossbow {
@@ -504,11 +508,13 @@ impl Puppet {
                             Vec3::ZERO
                         },
                     draw: self.draw,
-                    arrow: nocked && !down,
+                    arrow: nocked,
                     crossbow,
                 }
             }),
-        }
+        };
+        self.body.held = held;
+        held
     }
 }
 

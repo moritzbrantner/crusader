@@ -2,7 +2,7 @@ import * as T from "three";
 import init, { Greybox, choices } from "wasm";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { audio } from "./noise.js";
-import { Joints, dress, embody, shaftGeometry } from "../fighters.js";
+import { Joints, Steed, dress, embody, shaftGeometry } from "../fighters.js";
 
 const $ = (id) => document.getElementById(id);
 const vec = (a) => new T.Vector3(...a);
@@ -10,9 +10,15 @@ const canvas = $("view"),
   dial = $("dial").getContext("2d");
 const renderer = new T.WebGLRenderer({ canvas, antialias: true });
 renderer.shadowMap.enabled = true;
-const scene = new T.Scene();
-scene.background = new T.Color(0xcfd3d4);
-scene.fog = new T.Fog(0xcfd3d4, 12, 34);
+renderer.shadowMap.type = T.PCFShadowMap;
+/** The bare yard, and what is on screen: the yard or a battlefield from the game. */
+const blank = new T.Scene();
+let scene = blank;
+blank.background = new T.Color(0xcfd3d4);
+blank.fog = new T.Fog(0xcfd3d4, 12, 34);
+/** The fighters and all that flies about them, wherever they fight. */
+const stage = new T.Group();
+blank.add(stage);
 const camera = new T.PerspectiveCamera(62, 1, 0.05, 160);
 const US = 0x2f6fb3,
   THEM = 0xc4552d;
@@ -47,6 +53,12 @@ let game,
   lens = 62,
   roll = 0,
   wardrobe,
+  grounds,
+  place = null,
+  clad = false,
+  heading = null,
+  clock = 0,
+  director = null,
   spin = 0.6;
 const ahead = new T.Vector3(),
   watched = new T.Vector3();
@@ -56,7 +68,7 @@ const mouse = new T.Vector2(),
 
 // --- The ring --------------------------------------------------------------------------------
 const fill = new T.HemisphereLight(0xffffff, 0x9a9f9f, 1.9);
-scene.add(fill);
+blank.add(fill);
 const sun = new T.DirectionalLight(0xffffff, 2.2);
 sun.position.set(4, 9, 3);
 sun.castShadow = true;
@@ -68,18 +80,18 @@ Object.assign(sun.shadow.camera, {
   bottom: -16,
   far: 60,
 });
-scene.add(sun, sun.target);
+blank.add(sun, sun.target);
 const floor = new T.Mesh(
   new T.PlaneGeometry(200, 200).rotateX(-Math.PI / 2),
   new T.MeshStandardMaterial({ color: 0xb9bdbd, roughness: 1 }),
 );
 floor.receiveShadow = true;
-scene.add(floor);
+blank.add(floor);
 const lines = new T.GridHelper(18, 18, 0x7c8385, 0xa3a9aa);
 lines.position.y = 0.004;
 const yard = new T.Group();
 yard.add(lines);
-scene.add(yard);
+blank.add(yard);
 for (const [x, z] of [
   [-9, -9],
   [9, -9],
@@ -131,7 +143,7 @@ class Many {
     this.mesh.castShadow = shadow;
     this.mesh.frustumCulled = false;
     this.mesh.setColorAt(0, new T.Color());
-    scene.add(this.mesh);
+    stage.add(this.mesh);
     this.count = 0;
     this.most = most;
   }
@@ -150,7 +162,7 @@ class Many {
 }
 const plain = (roughness, more) =>
   new T.MeshStandardMaterial({ roughness, ...more });
-const sticks = new Many(stick, plain(0.7), 4000),
+const sticks = new Many(stick, plain(0.7), 6000),
   knobs = new Many(knob, plain(0.75), 600),
   boards = new Many(
     new T.CylinderGeometry(1, 1, 0.035, 28),
@@ -162,6 +174,7 @@ const STEEL = new T.Color(0x30363a),
   GOLD = new T.Color(0xf0ac00),
   READY = new T.Color(0x7d868c),
   BOARD = new T.Color(0x5c6469),
+  HIDE = new T.Color(0x6d5847),
   LINEN = new T.Color(0xf2efe6),
   WHITE = new T.Color(0xffffff);
 const at_ = new T.Object3D();
@@ -173,7 +186,7 @@ function bone(a, b, r, colour, r2 = r) {
 class Figure {
   constructor(f) {
     this.group = new T.Group();
-    scene.add(this.group);
+    stage.add(this.group);
     this.colour = colourOf(f.team);
     this.skin = this.colour.clone();
     // The blade's recent path.
@@ -242,6 +255,7 @@ class Figure {
   /** The body and what it holds, as sticks. */
   draw(f, hidden) {
     const j = f.joints.map(vec);
+    if (f.horse) this.drawHorse(f.horse);
     this.skin.copy(this.colour).lerp(WHITE, this.flash * 0.8);
     BONES.forEach(([a, b, r], i) => {
       if (i !== 2 || !hidden) bone(j[a], j[b], r, this.skin);
@@ -300,6 +314,54 @@ class Figure {
       boards.put(at_, f.parry ? GOLD : BOARD);
     }
   }
+  /** Hoofbeats and their dust. */
+  hooves(f, dt) {
+    const h = f.horse;
+    if (!h || h.down !== null || h.speed < 0.6) return;
+    this.stride =
+      (this.stride ?? 0) + (dt * h.speed) / (h.speed > 6 ? 0.95 : 0.62);
+    if (this.stride < 1) return;
+    this.stride %= 1;
+    audio.play("hoof", { at: h.pos, gain: 0.8 });
+    if (h.speed > 3) place?.effects.emit("dust", h.pos, null, 0.5);
+  }
+  /** A horse of sticks, its legs going with its gait. */
+  drawHorse(h) {
+    const turn = new T.Quaternion().setFromAxisAngle(Y, h.heading);
+    if (h.down !== null)
+      turn.multiply(
+        new T.Quaternion().setFromAxisAngle(
+          new T.Vector3(0, 0, -1),
+          h.side * 1.5 * Math.min(1, h.down / 0.6),
+        ),
+      );
+    const lie = h.down === null ? 0 : 0.35 * Math.min(1, h.down / 0.6);
+    const p = (x, y, z) =>
+      new T.Vector3(x, y, z)
+        .applyQuaternion(turn)
+        .add(vec(h.pos))
+        .setComponent(1, new T.Vector3(x, y, z).applyQuaternion(turn).y + lie);
+    const c = HIDE;
+    bone(p(0, 1.15, 0.75), p(0, 1.2, -0.62), 0.27, c, 0.31);
+    bone(p(0, 1.32, -0.6), p(0, 1.85, -1.1), 0.12, c);
+    bone(p(0, 1.9, -1.02), p(0, 1.66, -1.5), 0.085, c);
+    bone(p(0, 1.25, 0.95), p(0, 0.75, 1.12), 0.035, c);
+    const run = Math.min(1, Math.abs(h.speed) / 7);
+    [
+      [0.17, -0.55, 0],
+      [-0.17, -0.55, 0.12 + 0.38 * (1 - run)],
+      [0.17, 0.68, 0.5 + 0.1 * run],
+      [-0.17, 0.68, 0.62 + 0.38 * (1 - run)],
+    ].forEach(([x, z, o]) => {
+      const a = (h.gait / (1.4 + run * 1.9) + o) * Math.PI * 2,
+        far = Math.min(0.5, Math.abs(h.speed) * 0.12),
+        up = Math.max(0, Math.cos(a)) * far * 0.6;
+      const foot = p(x, 0.04 + up, z - Math.sin(a) * far),
+        knee = p(x, 0.56 + up * 0.4, z - Math.sin(a) * far * 0.45 - 0.06);
+      bone(p(x, 1.05, z), knee, 0.07, c);
+      bone(knee, foot, 0.045, c);
+    });
+  }
   drawBow(b) {
     const at = vec(b.at),
       aim = vec(b.aim),
@@ -332,7 +394,8 @@ class Figure {
   }
   update(f, dt, hidden) {
     this.flash = Math.max(0, this.flash - dt * 5);
-    this.draw(f, hidden);
+    this.draw(f, hidden, dt);
+    this.hooves(f, dt);
     const cutting = f.act === "cut" || f.act === "thrust" ? 1 : 0;
     if (dt > 0) {
       const [hilt, tip] = f.arms.map(vec);
@@ -349,7 +412,7 @@ class Figure {
       const a =
         s[2] *
         Math.max(0, 1 - i / 22) *
-        (view === 1 && !watching ? 0.16 : f.team ? 0.4 : 0.55);
+        (place || (view === 1 && !watching) ? 0.16 : f.team ? 0.4 : 0.55);
       const c = [colour.r, colour.g, colour.b];
       this.tints.set([...c, a * 0.15, ...c, a], i * 8);
     }
@@ -415,8 +478,12 @@ const LOOKS = [
     Quarterstaff: "staff",
     Bow: "dagger",
     Crossbow: "falchion",
+    Lance: "lance",
   };
 function lookOf(f, i) {
+  if (f.horse && f.team % 2 === 0 && f.kit === "Lance") return "Templar";
+  if (f.horse && f.team % 2 && !f.shield) return "Horse archer";
+  if (f.horse && f.kit === "Bow" && f.team % 2) return "Horse archer";
   if (f.kit === "Bow") return "Archer";
   if (f.kit === "Crossbow") return "Crossbowman";
   const side = LOOKS[f.team % 2];
@@ -428,13 +495,45 @@ class Soldier extends Figure {
     super(f);
     this.index = i;
     this.joints = new Joints(84);
+    // The body and its arms rise and fall with the saddle.
+    this.body = new T.Group();
+    this.group.add(this.body);
+    this.kit = f.kit;
     this.worn = [
       wardrobe.outfits[lookOf(f, i)],
       wardrobe.weapons[ARMS[f.kit]],
-    ].map((o) => embody(this.group, o, this.joints, wardrobe.shade, 60));
-    this.worn.forEach((w) => (w.shades[1].visible = true));
+    ].map((o) => this.wear(o));
+    if (f.horse) {
+      this.steed = new Steed(wardrobe, i, lookOf(f, i) === "Templar");
+      this.group.add(this.steed.model);
+    }
   }
-  draw(f, hidden) {
+  wear(o) {
+    const w = embody(this.body, o, this.joints, wardrobe.shade, 60);
+    w.shades[1].visible = true;
+    return w;
+  }
+  draw(f, hidden, dt) {
+    if (f.kit !== this.kit) {
+      // The lance is gone, the sword is out.
+      this.kit = f.kit;
+      const old = this.worn.pop();
+      [...old.levels.flat(), ...old.shades].forEach((m) =>
+        m.removeFromParent(),
+      );
+      this.worn.push(this.wear(wardrobe.weapons[ARMS[f.kit]]));
+      this.level = -1;
+    }
+    const h = f.horse;
+    this.body.position.y = 0;
+    if (h) {
+      const at = vec(h.pos);
+      if (h.down === null) {
+        const rears = h.since < 0.05 && h.speed < 3.2 && dt > 0;
+        const lift = this.steed.update(at, h.heading, h.speed, dt, rears);
+        if (h.ridden) this.body.position.y = lift;
+      } else this.steed.lie(at, h.heading, h.down, h.side, dt);
+    }
     const far = camera.position.distanceTo(vec(f.pos)),
       level = far < (figures.length > 20 ? 5 : 7) ? 0 : far < 16 ? 1 : 2;
     if (level !== this.level) {
@@ -459,6 +558,7 @@ class Soldier extends Figure {
   }
   dispose() {
     super.dispose();
+    this.steed?.dispose();
     this.joints.dispose();
   }
 }
@@ -491,7 +591,7 @@ line.renderOrder = 5;
   );
   line.geometry.setIndex(index);
 }
-scene.add(line);
+stage.add(line);
 const glint = new T.Sprite(
   new T.SpriteMaterial({
     map: star(),
@@ -502,7 +602,7 @@ const glint = new T.Sprite(
 );
 glint.renderOrder = 6;
 glint.age = 1;
-scene.add(glint);
+stage.add(glint);
 function star() {
   const c = document.createElement("canvas");
   c.width = c.height = 128;
@@ -588,8 +688,17 @@ const sparkMesh = new T.InstancedMesh(
   400,
 );
 sparkMesh.frustumCulled = false;
-scene.add(sparkMesh);
+stage.add(sparkMesh);
+/** What flies off a blow: the game's own blood and splinters where there is a battlefield. */
+const SPRAY = { 0xb02a1e: "blood", 0x8a6b4a: "splinters", 0x9a9f9f: "dust" };
 function burst(at, color, count, way) {
+  if (place)
+    return place.effects.emit(
+      SPRAY[color] ?? "sparks",
+      at,
+      way ?? null,
+      Math.min(1.4, 0.4 + count / 20),
+    );
   for (let i = 0; i < count; i++) {
     const v = new T.Vector3()
       .randomDirection()
@@ -724,6 +833,35 @@ function happen(e) {
       else if (state.fighters[0].target === e.who)
         say("Guard broken. Strike!", "#a87500");
       break;
+    case "lance":
+      audio.play("shield-break", { at: e.at, gain: 0.9 });
+      audio.play("hit-heavy", { at: e.at });
+      burst(e.at, 0x8a6b4a, 24);
+      hold(90);
+      jolt(0.09);
+      if (mine) drama = 0.35;
+      if (e.by === 0 && !watching)
+        say("Lance home at " + e.speed.toFixed(0) + " m/s", "#a87500");
+      break;
+    case "braced":
+      audio.play("horse", { at: e.at });
+      audio.play("hit-heavy", { at: e.at });
+      hold(60);
+      jolt(0.08);
+      if (e.who === 0 && !watching) say("Onto a spear!", "#b02a1e");
+      else if (e.by === 0 && !watching) say("The spear holds", "#a87500");
+      break;
+    case "trampled":
+      audio.play("kick", { at: e.at });
+      burst(e.at, 0x9a9f9f, 14);
+      jolt(0.06);
+      if (e.who === 0 && !watching) say("Ridden down", "#b02a1e");
+      break;
+    case "horsedown":
+      audio.play("horse", { at: state.fighters[e.who].pos });
+      burst(state.fighters[e.who].horse.pos, 0x9a9f9f, 24);
+      if (e.who === 0 && !watching) say("Your horse is down", "#b02a1e");
+      break;
     case "kick":
       audio.play("kick", { at: e.at });
       burst(e.at, 0x9a9f9f, 8);
@@ -731,6 +869,7 @@ function happen(e) {
       break;
     case "death":
       audio.play("death", { at: state.fighters[e.who].pos });
+      place?.effects.emit("dust", state.fighters[e.who].pos, null, 1.6);
       if (e.who === 0 && !watching) say("You fall", "#b02a1e");
       if (mine) drama = 0.5;
   }
@@ -789,6 +928,29 @@ function tally() {
       : "\nRounds " + (score[0] ?? 0) + " : " + (score[1] ?? 0))
   );
 }
+/** Puts the fight on the game's own ground, in lists wide enough for it, or back in the yard. */
+function pitchCamp() {
+  const wanted = grounds && $("look").value === "2";
+  if (wanted) {
+    const half = Math.max(19, Math.ceil(state.half + 0.4)),
+      map = +(new URLSearchParams(location.search).get("map") ?? 3);
+    if (place?.lists !== half) {
+      place?.dispose();
+      place = grounds.raise(map, half);
+      place.lists = half;
+    }
+  } else {
+    place?.dispose();
+    place = null;
+  }
+  scene = place?.scene ?? blank;
+  document.body.classList.toggle("field", !!place);
+  scene.add(stage);
+  renderer.toneMapping = place ? T.ACESFilmicToneMapping : T.NoToneMapping;
+  renderer.toneMappingExposure = 1.12;
+  if (place)
+    audio.scene({ arena: 1, battle: Math.min(1, state.fighters.length / 40) });
+}
 function start(watch) {
   watching = watch;
   game?.free();
@@ -803,6 +965,9 @@ function start(watch) {
       skill: +$("skill").value,
       army: format === "army",
       archers: +$("archers").value,
+      riders: +$("riders").value,
+      horse: $("horse").checked,
+      foe_horse: $("foeHorse").checked,
       allies: format === "army" ? +$("allies").value : 0,
       foes: +$("foes").value,
       all: format === "all",
@@ -815,19 +980,23 @@ function start(watch) {
   for (const [k, v] of Object.entries(changed))
     if (!(k in page)) game.tune(k, v);
   figures.forEach((f) => f.dispose());
-  state = JSON.parse(game.frame(!(wardrobe && $("look").value === "1")));
+  clad = !!wardrobe && $("look").value !== "0";
+  state = JSON.parse(game.frame(!clad));
   yard.scale.set(state.half / 9, 1, state.half / 9);
-  scene.fog.near = 8 + state.half;
-  scene.fog.far = 20 + state.half * 2.6;
+  if (blank.fog) {
+    blank.fog.near = 8 + state.half;
+    blank.fog.far = 20 + state.half * 2.6;
+  }
+  pitchCamp();
   spent.length = 0;
-  const real = wardrobe && $("look").value === "1";
-  const Kind = real ? Soldier : Figure;
-  scene.environment = real ? wardrobe.sky : null;
-  fill.intensity = real ? 0.7 : 1.9;
-  sun.intensity = real ? 1.8 : 2.2;
+  const Kind = clad ? Soldier : Figure;
+  blank.environment = clad ? wardrobe.sky : null;
+  fill.intensity = clad ? 0.7 : 1.9;
+  sun.intensity = clad ? 1.8 : 2.2;
   learnt.clear();
   figures = state.fighters.map((f, i) => new Kind(f, i));
   yaw = pitch = freeze = shake = 0;
+  heading = null;
   flags = tap = 0;
   running = true;
   $("panel").hidden = true;
@@ -944,10 +1113,19 @@ function advance(dt) {
     mouse.set(0, 0);
     tap = 0;
   } else game.step(dt, yaw, pitch, 0, 0, flags, 0, 0);
-  state = JSON.parse(game.frame(!(wardrobe && $("look").value === "1")));
+  state = JSON.parse(game.frame(!clad));
   yaw += state.help[0];
   pitch += state.help[1];
   if (watching || state.fighters[0].act === "dead") yaw = state.fighters[0].yaw;
+  // In the saddle the view goes round with the horse.
+  const h = state.fighters[0].horse;
+  if (h?.ridden && !watching) {
+    if (heading !== null) {
+      const d = h.heading - heading;
+      yaw += Math.atan2(Math.sin(d), Math.cos(d));
+    }
+    heading = h.heading;
+  } else heading = null;
   settle(dt);
   state.events.forEach((e) => {
     happen(e);
@@ -957,6 +1135,11 @@ function advance(dt) {
 }
 
 function look(dt) {
+  if (director) {
+    director(camera, state, dt);
+    audio.listen(camera.position, camera.getWorldDirection(ahead));
+    return;
+  }
   const me = state.fighters[0],
     p = vec(me.pos),
     head = vec(me.joints[3]);
@@ -1013,27 +1196,29 @@ function look(dt) {
         .add(new T.Vector3(0, 0.06, -0.09).applyQuaternion(q));
     else {
       // The crosshair sits where a blow lands: on the line of the strike, at the foe's distance.
-      const far = me.shoots
-        ? 20
-        : foe
-          ? T.MathUtils.clamp(p.distanceTo(vec(foe.pos)), 1.3, 7)
-          : 5;
+      const riding = me.horse?.ridden;
+      const far =
+        me.shoots || me.act === "couch"
+          ? 20
+          : foe
+            ? T.MathUtils.clamp(p.distanceTo(vec(foe.pos)), 1.3, 7)
+            : 5;
       focus += (far - focus) * (1 - Math.exp(-dt * 7));
       const aim = new T.Vector3(0, 0, -1).applyEuler(
         new T.Euler(pitch, yaw, 0, "YXZ"),
       );
       const at = p
         .clone()
-        .setY(p.y + 1.38)
+        .setY(me.base + 1.38)
         .addScaledVector(aim, focus);
       const offset = new T.Vector3(
         view === 0 ? 0.95 : 0,
         view === 0 ? 0.42 : 1.1,
-        view === 0 ? 1.9 : 3.3,
+        (view === 0 ? 1.9 : 3.3) + (riding ? 1.9 : 0),
       );
       camera.position
         .copy(p)
-        .setY(p.y + 1.45)
+        .setY(me.base + 1.45)
         .add(offset.applyQuaternion(q));
       camera.position.y = Math.max(0.3, camera.position.y);
       camera.lookAt(at);
@@ -1086,6 +1271,7 @@ const ACTS = {
   draw: "Drawing",
   load: "Loading",
   swap: "Changing arms",
+  couch: "Lance couched",
 };
 function bars(id, f) {
   $(id).hidden = !f;
@@ -1234,6 +1420,16 @@ function draw(dt) {
   look(Math.max(dt, 0.001));
   drawLine(dt);
   for (const m of [sticks, knobs, boards, shafts]) m.show();
+  if (place) {
+    clock += dt;
+    const light = +(new URLSearchParams(location.search).get("light") ?? 0);
+    place.update(
+      { time: clock, actors: [], arrows: [], points: [], events: [] },
+      dt,
+      camera,
+      light,
+    );
+  }
   // The sun's shadows go where the eye is.
   sun.target.position.copy(watcher ? watched : vec(state.fighters[0].pos));
   sun.position
@@ -1288,6 +1484,7 @@ function draw(dt) {
     f.showLife(
       state.fighters[i],
       crowd &&
+        !director &&
         (i > 0 || watching) &&
         camera.position.distanceTo(vec(state.fighters[i].pos)) < 16,
     ),
@@ -1344,6 +1541,36 @@ function save() {
   } catch {}
 }
 
+/** Loads the game's battlefields. Stays with the yard if they cannot be had. */
+async function survey() {
+  if (grounds) return;
+  $("say").textContent = "Pitching camp…";
+  sayUntil = Infinity;
+  try {
+    const at = new URL("wasm/crusader_web.js", location.href).href;
+    const [world, wasm] = await Promise.all([
+      import("../world.js"),
+      import(at),
+    ]);
+    await Promise.all([wasm.default(), world.ready]);
+    // Its haze has taken the place of the yard's fog in every shader.
+    blank.fog = null;
+    grounds = {
+      raise(map, half) {
+        const lists = new wasm.Lists(map, half),
+          field = new world.Field(lists, { team: 0, points: [] }, {});
+        lists.free();
+        field.game = { pose: () => new Float32Array() };
+        return field;
+      },
+    };
+  } catch (e) {
+    console.warn("No battlefield:", e);
+    $("look").value = "1";
+  }
+  sayUntil = 0;
+}
+
 async function open() {
   const bytes = Uint8Array.from(atob(WASM), (c) => c.charCodeAt(0));
   await init({ module_or_path: bytes });
@@ -1364,7 +1591,7 @@ async function open() {
       slider(...t.map((x) => (typeof x === "number" ? +x.toFixed(3) : x))),
     ),
   );
-  for (const id of ["skill", "archers", "allies", "foes"]) {
+  for (const id of ["skill", "archers", "riders", "allies", "foes"]) {
     const o = $(id).parentElement.querySelector("output");
     ($(id).oninput = () => (o.textContent = $(id).value))();
   }
@@ -1386,10 +1613,10 @@ async function open() {
   resize();
   if (location.protocol.startsWith("http"))
     dress(
-      [...LOOKS.flat(), "Archer", "Crossbowman"],
+      [...LOOKS.flat(), "Archer", "Crossbowman", "Templar", "Horse archer"],
       [...new Set(Object.values(ARMS))],
     ).then(
-      (w) => {
+      async (w) => {
         wardrobe = w;
         const light = () => {
           const old = wardrobe.sky;
@@ -1397,19 +1624,24 @@ async function open() {
             new RoomEnvironment(),
             0.03,
           ).texture;
-          if (scene.environment === old && old)
-            scene.environment = wardrobe.sky;
+          if (blank.environment === old && old)
+            blank.environment = wardrobe.sky;
         };
         light();
         canvas.addEventListener("webglcontextrestored", () =>
           setTimeout(light),
         );
-        scene.environmentIntensity = 0.45;
+        blank.environmentIntensity = 0.45;
         $("lookRow").hidden = false;
-        $("look").onchange = () => start(true) ?? ($("panel").hidden = false);
-        if (new URLSearchParams(location.search).get("look") === "1")
-          $("look").value = "1";
-        if ($("look").value === "1") {
+        $("look").onchange = async () => {
+          if ($("look").value === "2") await survey();
+          start(true);
+          $("panel").hidden = false;
+        };
+        const asked = new URLSearchParams(location.search).get("look");
+        if (asked) $("look").value = asked;
+        if ($("look").value !== "0") {
+          if ($("look").value === "2") await survey();
           start(watching);
           $("panel").hidden = new URLSearchParams(location.search).has("watch");
         }
@@ -1427,31 +1659,43 @@ async function open() {
     "foes",
     "allies",
     "archers",
+    "riders",
     "format",
+    "horse",
+    "foeHorse",
   ];
+  const put = (id, v) => {
+      if ($(id).type === "checkbox") $(id).checked = v === "1" || v === true;
+      else $(id).value = v;
+    },
+    get = (id) => ($(id).type === "checkbox" ? $(id).checked : $(id).value);
   $("friendKit").value = "";
+  // Beside the game's assets the soldiers stand in the lists unless asked otherwise.
+  if (location.protocol.startsWith("http")) $("look").value = "2";
   try {
     const old = JSON.parse(localStorage.getItem(store + "-setup") ?? "{}");
-    for (const id of form) if (id in old) $(id).value = old[id];
+    for (const id of form) if (id in old) put(id, old[id]);
   } catch {}
   $("panel").addEventListener("change", () => {
     try {
       localStorage.setItem(
         store + "-setup",
-        JSON.stringify(Object.fromEntries(form.map((id) => [id, $(id).value]))),
+        JSON.stringify(Object.fromEntries(form.map((id) => [id, get(id)]))),
       );
     } catch {}
   });
   const q = new URLSearchParams(location.search);
   const fitForm = () => {
     const f = $("format").value;
-    for (const id of ["alliesRow", "friendsRow", "archersRow"])
+    for (const id of ["alliesRow", "friendsRow", "archersRow", "ridersRow"])
       $(id).hidden = f !== "army";
     const most = f === "army" ? 60 : 10;
     if (+$("foes").value > most) $("foes").value = f === "duel" ? 1 : most;
     $("foes").max = most;
     $("mode").parentElement.hidden = f !== "duel";
-    for (const id of ["skill", "archers", "allies", "foes"]) $(id).oninput();
+    $("foeHorse").parentElement.hidden = f === "army";
+    for (const id of ["skill", "archers", "riders", "allies", "foes"])
+      $(id).oninput();
   };
   $("format").onchange = () => {
     const army = $("format").value === "army";
@@ -1460,7 +1704,7 @@ async function open() {
     $("foeKit").value = army || $("format").value === "all" ? "" : 0;
     fitForm();
   };
-  for (const id of form) if (q.has(id)) $(id).value = q.get(id);
+  for (const id of form) if (q.has(id)) put(id, q.get(id));
   fitForm();
   start(true);
   $("panel").hidden = q.has("watch");
@@ -1472,7 +1716,12 @@ async function open() {
     press: (f) => (flags = f),
     mouse,
     set: (k, v) => (k === "slow" ? (slow = v) : (view = v)),
+    // For filming: one frame at a time, seen by a camera of its own.
+    audio,
+    direct: (f) => (director = f),
+    frame: (dt) => draw(dt && advance(dt)),
+    place: () => place,
   };
-  requestAnimationFrame(loop);
+  if (!q.has("film")) requestAnimationFrame(loop);
 }
 open();

@@ -20,7 +20,7 @@ run("wasm-bindgen", ["--target", "web", "--out-dir", out, wasm]);
 const heard = "../crates/crusader-client/assets/sounds/",
   manifest = JSON.parse(readFileSync(heard + "manifest.json")),
   cues =
-    "swing swing-heavy effort hit-mail hit-head hit-heavy pain block-shield block-steel parry shield-break kick death";
+    "swing swing-heavy effort hit-mail hit-head hit-heavy pain block-shield block-steel parry shield-break kick death bow-loose crossbow-loose arrow-flesh arrow-shield arrow-ground draw-weapon hoof horse";
 manifest.cues = Object.fromEntries(
   cues.split(" ").map((k) => [k, manifest.cues[k]]),
 );

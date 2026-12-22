@@ -336,7 +336,7 @@ impl Battle {
         let mut terrain = Terrain::generate(&spec);
         let mut layout = layout::build(&spec, &terrain);
         if round.is_some() {
-            crate::sandbox::prepare_ring(&mut terrain, &mut layout);
+            crate::sandbox::prepare_ring(&mut terrain, &mut layout, crate::sandbox::HALF);
         }
         let physics = Physics::new(&terrain, &layout);
         let mut destinations: Vec<Vec2> = spec.points.iter().map(|p| p.at).collect();

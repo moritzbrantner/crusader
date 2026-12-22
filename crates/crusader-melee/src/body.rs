@@ -2,6 +2,9 @@
 //! Joints are world positions with the figure's own proportions; the rules strike at these, the
 //! greybox draws them as sticks and [`crate::rig`] dresses them.
 
+use crate::arm::{Arm, Ease, Reach, Stand, Strain, Trunk};
+use crate::ragdoll::{Blow, Ragdoll};
+use crate::rig::Held;
 use glam::{Quat, Vec3};
 use std::f32::consts::PI;
 
@@ -15,6 +18,9 @@ pub const SHIN: f32 = 0.441;
 pub const FIST: f32 = 0.085;
 /// How far off the hand's middle, on the palm's side, a held grip lies.
 pub const PALM: f32 = 0.03;
+/// Seconds between two looks for an easier pose.
+const SEEK: f32 = 1.0 / 60.0;
+const REST: f32 = 1.0 / 12.0;
 const PELVIS: f32 = 0.944;
 const ANKLE: f32 = 0.073;
 /// The saddle lies a little behind the middle of the horse.
@@ -67,29 +73,6 @@ impl Joints {
             self.toe[1],
         ]
     }
-
-    fn each(&mut self, f: impl Fn(Vec3) -> Vec3) {
-        for p in [
-            &mut self.pelvis,
-            &mut self.chest,
-            &mut self.neck,
-            &mut self.head,
-        ] {
-            *p = f(*p);
-        }
-        for pair in [
-            &mut self.shoulder,
-            &mut self.elbow,
-            &mut self.wrist,
-            &mut self.hand,
-            &mut self.hip,
-            &mut self.knee,
-            &mut self.foot,
-            &mut self.toe,
-        ] {
-            *pair = pair.map(&f);
-        }
-    }
 }
 
 /// Which way the big parts of the body are turned.
@@ -136,6 +119,10 @@ pub struct Intent {
     pub hands: [Vec3; 2],
     /// The axis of what each hand holds, toward the thumb; none lets it hang open.
     pub holds: [Option<Vec3>; 2],
+    /// The way the weapon's leading edge looks.
+    pub edge: Option<Vec3>,
+    /// How far the left hand may slide down and up the haft both hold.
+    pub slide: Option<(f32, f32)>,
     /// Turn of the trunk, radians, positive to the left.
     pub twist: f32,
     /// How far the hips sink into the stance, metres.
@@ -146,9 +133,12 @@ pub struct Intent {
     pub kick: f32,
     /// Off the ground, metres a second upward.
     pub air: Option<f32>,
-    /// 0 standing to 1 on the ground.
-    pub fallen: f32,
-    pub fall: Vec3,
+    /// How far the hips go ahead of the feet, metres.
+    pub shift: f32,
+    /// No longer holding himself up.
+    pub fallen: bool,
+    /// The height of the ground.
+    pub ground: f32,
     pub seat: Option<Seat>,
 }
 
@@ -161,13 +151,16 @@ impl Default for Intent {
             pitch: 0.0,
             hands: [Vec3::new(0.25, 0.95, -0.1), Vec3::new(-0.25, 0.95, -0.1)],
             holds: [None; 2],
+            edge: None,
+            slide: None,
             twist: 0.0,
             sink: 0.0,
             lean: (0.0, 0.0),
             kick: 0.0,
             air: None,
-            fallen: 0.0,
-            fall: Vec3::X,
+            shift: 0.0,
+            fallen: false,
+            ground: 0.0,
             seat: None,
         }
     }
@@ -191,6 +184,26 @@ pub struct Body {
     /// A jolt from a blow, springing back.
     jolt: Vec3,
     jolt_v: Vec3,
+    /// The trunk's turn from a blow, as axis times angle, and the knees giving under it.
+    whip: Vec3,
+    whip_v: Vec3,
+    sag: f32,
+    sag_v: f32,
+    shift: f32,
+    /// Where the arms are at ease, sought a few dozen times a second, and how they stand now.
+    sought: Ease,
+    ease: Ease,
+    seek_in: f32,
+    eased: bool,
+    /// Hands, grips and twist at the last look.
+    seen: ([Vec3; 2], [Vec3; 2], f32),
+    /// The last blow, and the joints a moment before the present ones: how he falls.
+    blow: Blow,
+    blow_age: f32,
+    before: (Joints, f32),
+    fall: Option<Box<Ragdoll>>,
+    /// What is in his hands, for when they let go.
+    pub held: Held,
     pub joints: Joints,
     pub frames: Frames,
     /// Counts footfalls, for their sound and dust.
@@ -214,23 +227,50 @@ fn toward(current: f32, target: f32, rate: f32, dt: f32) -> f32 {
     current + (target - current) * (1.0 - (-rate * dt).exp())
 }
 
-/// The way the fingers point when a fist on `forearm` holds something along `grip`: across it,
-/// as far as a wrist and a slanting handle allow.
-fn fist(forearm: Vec3, grip: Vec3) -> Vec3 {
-    let angle = forearm.angle_between(grip);
-    let to = angle.clamp(0.95, 2.1);
-    if (to - angle).abs() < 1e-3 {
-        return forearm;
-    }
-    let axis = grip
-        .cross(forearm)
-        .normalize_or(grip.any_orthonormal_vector());
-    Quat::from_axis_angle(axis, to) * grip
-}
-
 impl Body {
+    /// A push to the whole trunk.
     pub fn jolt(&mut self, push: Vec3) {
-        self.jolt_v += push;
+        self.struck(self.joints.chest + Vec3::Y * 0.12, push);
+    }
+
+    /// A push at one place: it turns him about his middle as well, and shakes the knees.
+    pub fn struck(&mut self, at: Vec3, push: Vec3) {
+        self.jolt_v += push * 0.8;
+        let arm = at - self.joints.pelvis - Vec3::Y * 0.2;
+        self.whip_v += (arm.cross(push) * 7.0).clamp_length_max(6.0);
+        self.sag_v += push.length().min(2.5) * 0.35;
+        self.blow = Blow { at, push };
+        self.blow_age = 0.0;
+    }
+
+    /// How his arms stand, right and left; `held` says which of them hold something.
+    pub fn strain(&self, held: [bool; 2]) -> [Strain; 2] {
+        let j = &self.joints;
+        let trunk = Trunk {
+            turn: self.frames.trunk,
+            pelvis: j.pelvis,
+            neck: j.neck,
+        };
+        [0, 1].map(|k| {
+            let arm = Arm {
+                shoulder: j.shoulder[k],
+                elbow: j.elbow[k],
+                wrist: j.wrist[k],
+                finger: self.frames.fingers[k],
+            };
+            let grip = held[k].then_some(self.frames.grip[k]);
+            arm.strain(grip, &trunk, [1.0, -1.0][k])
+        })
+    }
+
+    /// Whether something struck him just now.
+    pub fn smarting(&self) -> bool {
+        self.blow_age < 0.2 && self.blow.push != Vec3::ZERO
+    }
+
+    /// The things that fell from his hands, once he has fallen himself.
+    pub fn dropped(&self) -> Option<Held> {
+        self.fall.as_ref().map(|f| f.held())
     }
 
     /// Forgets where the feet stood: the body was put somewhere else.
@@ -239,6 +279,7 @@ impl Body {
     }
 
     pub fn update(&mut self, i: &Intent, dt: f32) {
+        let (last, shown) = (self.joints, self.frames);
         let turn = Quat::from_rotation_y(i.yaw);
         let fwd = turn * Vec3::NEG_Z;
         let right = turn * Vec3::X;
@@ -251,8 +292,16 @@ impl Body {
         for _ in 0..n as usize {
             self.jolt_v += (-self.jolt * 190.0 - self.jolt_v * 15.0) * dt / n;
             self.jolt += self.jolt_v * dt / n;
+            self.whip_v += (-self.whip * 130.0 - self.whip_v * 13.0) * dt / n;
+            self.whip += self.whip_v * dt / n;
+            self.sag_v += (-self.sag * 110.0 - self.sag_v * 14.0) * dt / n;
+            self.sag += self.sag_v * dt / n;
         }
         self.jolt = self.jolt.clamp_length_max(0.3);
+        self.whip = self.whip.clamp_length_max(0.65);
+        self.shift = toward(self.shift, i.shift, 9.0, dt);
+        self.blow_age += dt;
+        let whip = Quat::from_scaled_axis(self.whip);
 
         let flat = Vec3::new(i.vel.x, 0.0, i.vel.z);
         let speed = flat.length();
@@ -273,9 +322,12 @@ impl Body {
                 .into_iter()
                 .fold(0.0, f32::max);
             // Long strides lower the hips.
-            pelvis.y = i.pos.y + PELVIS - 0.025 - self.sink - 0.018 * speed.min(5.0) + 0.03 * lift;
+            let low = self.sink + self.sag.clamp(0.0, 0.16);
+            pelvis.y = i.pos.y + PELVIS - 0.025 - low - 0.018 * speed.min(5.0) + 0.03 * lift;
+            pelvis += fwd * self.shift;
         }
         pelvis += self.jolt * 0.35;
+        hips = whip.slerp(Quat::IDENTITY, 0.65) * hips;
 
         let sway = if i.seat.is_some() {
             Vec3::ZERO
@@ -284,7 +336,52 @@ impl Body {
         };
         let tilt = Quat::from_axis_angle(right, -(self.lean.1 + sway.dot(fwd)))
             * Quat::from_axis_angle(fwd, self.lean.0 + sway.dot(right));
-        let trunk = tilt * Quat::from_rotation_y(i.yaw + self.twist);
+        // Hands first: elbows and trunk find where they are at ease with them.
+        let reach = Reach {
+            at: i.hands.map(|h| i.pos + turn * h + self.jolt * 0.6),
+            grip: i.holds.map(|g| g.map(|g| turn * g)),
+            edge: i.edge.map(|e| turn * e),
+            slide: i.slide,
+        };
+        let stand = Stand {
+            pelvis,
+            yaw: i.yaw + self.twist,
+            tilt: whip * tilt,
+            fwd,
+            right,
+            chest: CHEST,
+            neck: NECK,
+            shoulder: SHOULDER,
+            push: self.jolt * 0.7,
+        };
+        if !i.fallen {
+            self.seek_in -= dt;
+            let since = REST - self.seek_in;
+            // Busy hands are looked after closely, idle ones now and then.
+            let moved = (0..2)
+                .map(|k| {
+                    let axis = |h: Option<Vec3>| h.unwrap_or(Vec3::ZERO);
+                    i.hands[k].distance(self.seen.0[k])
+                        + 0.3 * axis(i.holds[k]).distance(self.seen.1[k])
+                })
+                .fold((i.twist - self.seen.2).abs() * 0.2, f32::max);
+            if self.seek_in <= 0.0 || since >= SEEK && moved > 0.012 {
+                let first = !self.eased;
+                // Not everyone in the same tick.
+                let odd = (i.pos.x * 7.3 + i.pos.z * 3.1).fract().abs();
+                self.seek_in = if first { odd * REST } else { REST };
+                self.seen = (i.hands, i.holds.map(|h| h.unwrap_or(Vec3::ZERO)), i.twist);
+                self.sought
+                    .seek(&stand, &reach, if first { SEEK } else { since.min(REST) });
+                if first {
+                    self.eased = true;
+                    self.ease = self.sought;
+                }
+            }
+            self.ease = self.ease.toward(&self.sought, 1.0 - (-60.0 * dt).exp());
+        }
+        let hung = self.ease.trunk(&stand);
+        let trunk = hung.turn;
         let look = Quat::from_rotation_y(i.yaw) * Quat::from_rotation_x(i.pitch * 0.6);
         let j = &mut self.joints;
         j.pelvis = pelvis;
@@ -295,37 +392,12 @@ impl Body {
         let mut grips = [Vec3::ZERO; 2];
         for (k, side) in [1.0f32, -1.0].into_iter().enumerate() {
             let grip = i.holds[k].map(|g| turn * g);
-            let fist_at = i.pos + turn * i.hands[k] + self.jolt * 0.6;
-            let root = j.chest + trunk * (SHOULDER * Vec3::new(side, 1.0, 1.0));
-            // A shoulder reaches after its hand.
-            let reach = (fist_at - root).length() - (UPPER_ARM + FOREARM + FIST) * 0.9;
-            let root = root + (fist_at - root).normalize_or_zero() * reach.clamp(0.0, 0.1);
-            let pole = trunk * Vec3::new(0.75 * side, -1.0, 0.4);
-            // The wrist depends on the hand's turn, the hand's turn on the forearm: settle both.
-            let mut finger = (fist_at - root).normalize_or(fwd);
-            // The palm's side: the right hand's thumb, fingers and palm turn as the axes do.
-            let palm = |finger: Vec3| {
-                grip.map_or(Vec3::ZERO, |g| {
-                    g.cross(finger).normalize_or_zero() * side * PALM
-                })
-            };
-            let (mut elbow, mut wrist) = (root, fist_at);
-            for _ in 0..3 {
-                (elbow, wrist) = bend(
-                    root,
-                    fist_at - finger * FIST - palm(finger),
-                    UPPER_ARM,
-                    FOREARM,
-                    pole,
-                );
-                let forearm = (wrist - elbow).normalize_or(fwd);
-                finger = grip.map_or(forearm, |g| fist(forearm, g));
-            }
-            j.shoulder[k] = root;
-            j.elbow[k] = elbow;
-            j.wrist[k] = wrist;
-            j.hand[k] = wrist + finger * FIST + palm(finger);
-            fingers[k] = finger;
+            let arm = self.ease.arm(&stand, &hung, &reach, k);
+            j.shoulder[k] = arm.shoulder;
+            j.elbow[k] = arm.elbow;
+            j.wrist[k] = arm.wrist;
+            j.hand[k] = arm.hand(grip, side);
+            fingers[k] = arm.finger;
             // An idle hand hangs with its thumb forward.
             grips[k] = grip.unwrap_or(turn * Vec3::new(-0.3 * side, 0.35, -1.0).normalize());
         }
@@ -381,8 +453,30 @@ impl Body {
             fingers,
             grip: grips,
         };
-        if i.fallen > 0.0 {
-            self.lie_down(i);
+        if !i.fallen {
+            self.fall = None;
+            self.before = (last, dt);
+            return;
+        }
+        let (before, blow, held) = (self.before, self.blow, self.held);
+        let fall = self
+            .fall
+            .get_or_insert_with(|| Box::new(Ragdoll::new(&before.0, &last, before.1, blow, held)));
+        fall.update(&self.joints, i.ground, dt);
+        let ease = (fall.age() / 0.16).min(1.0);
+        fall.show(&mut self.joints, &mut self.frames, i.ground, dt);
+        if ease < 1.0 {
+            // Out of the pose he held into the one he falls in.
+            let f = &mut self.frames;
+            f.hips = shown.hips.slerp(f.hips, ease);
+            f.trunk = shown.trunk.slerp(f.trunk, ease);
+            f.head = shown.head.slerp(f.head, ease);
+            for k in 0..2 {
+                f.fingers[k] = shown.fingers[k]
+                    .lerp(f.fingers[k], ease)
+                    .normalize_or(Vec3::Y);
+                f.grip[k] = shown.grip[k].lerp(f.grip[k], ease).normalize_or(Vec3::X);
+            }
         }
     }
 
@@ -440,58 +534,6 @@ impl Body {
                 f.from = f.at;
                 f.t = 0.0;
             }
-        }
-    }
-
-    /// Knees give, then the body goes over the way it was struck.
-    fn lie_down(&mut self, i: &Intent) {
-        let ease = |t: f32| t * t * (3.0 - 2.0 * t);
-        let give = ease((i.fallen * 2.2).min(1.0));
-        let over = ease(((i.fallen - 0.12) / 0.88).clamp(0.0, 1.0));
-        let axis = Vec3::Y.cross(i.fall).normalize_or(Vec3::X);
-        let q = Quat::from_axis_angle(axis, over * over * 1.5);
-        let base = i.pos + Vec3::Y * 0.02;
-        let ground = i.pos.y;
-        let drop = Vec3::Y * (0.24 * give * (1.0 - over));
-        let lay = |p: Vec3, thick: f32| {
-            let p = base + q * (p - drop - base);
-            p.with_y(p.y.max(ground + thick))
-        };
-        let (pelvis, head) = (self.joints.pelvis, self.joints.head);
-        self.joints.each(|p| {
-            // The trunk is thicker than a limb lying on the ground.
-            let trunk = (p - pelvis).length().min((p - head).length()) < 0.4;
-            lay(p, if trunk { 0.11 } else { 0.055 })
-        });
-        // Arms fall away from the body.
-        let j = &mut self.joints;
-        for (k, side) in [1.0f32, -1.0].into_iter().enumerate() {
-            let out = (self.frames.trunk * Vec3::X * side)
-                .with_y(0.0)
-                .normalize_or(Vec3::X);
-            let to = j.shoulder[k] + out * 0.4 + i.fall.with_y(0.0) * 0.12 * side;
-            let to = to.with_y(ground + 0.05);
-            let wrist = j.wrist[k].lerp(to, over);
-            let (elbow, wrist) = bend(
-                j.shoulder[k],
-                wrist,
-                UPPER_ARM,
-                FOREARM,
-                out + Vec3::Y * 0.4,
-            );
-            j.elbow[k] = elbow.with_y(elbow.y.max(ground + 0.05));
-            j.wrist[k] = wrist;
-            let finger = (wrist - elbow).normalize_or(out);
-            j.hand[k] = wrist + finger * FIST;
-            self.frames.fingers[k] = finger;
-            self.frames.grip[k] = q * self.frames.grip[k];
-        }
-        for f in [
-            &mut self.frames.hips,
-            &mut self.frames.trunk,
-            &mut self.frames.head,
-        ] {
-            *f = q * *f;
         }
     }
 }

@@ -170,7 +170,7 @@ impl Figures {
             out[1..4].copy_from_slice(&s.pos.to_array());
             out[4] = (f.puppet.body.steps % 4096) as f32;
             out[5..8].copy_from_slice(&(f.puppet.body.joints.neck - s.pos).to_array());
-            for (m, o) in m.iter().zip(out[HEAD..].chunks_exact_mut(16)) {
+            for (m, o) in m.iter().zip(out[HEAD..].as_chunks_mut::<16>().0) {
                 o.copy_from_slice(&m.to_cols_array());
             }
         }

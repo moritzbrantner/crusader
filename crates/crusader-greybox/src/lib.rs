@@ -1,9 +1,9 @@
 //! Browser boundary of the combat greybox. The page draws stick figures from the joints the
 //! rules strike at; everything that decides a fight is in `crusader-melee`.
 
-use crusader_melee::army::{self, HOSTS};
+use crusader_melee::army::{self, HOSTS, Man};
 use crusader_melee::{
-    Act, Controls, Event, Fighter, KITS, Mind, Mode, Ring, STAMINA, TICK, Tuning,
+    Act, Controls, Event, Fighter, KITS, Mind, Mode, Ring, STAMINA, TICK, Tuning, horse,
 };
 use glam::{Vec2, Vec3};
 use serde_json::{Value, json};
@@ -37,9 +37,9 @@ pub fn choices() -> String {
 #[wasm_bindgen]
 impl Greybox {
     /// `setup` is JSON: kit, friend_kit and foe_kit (indices, or null for mixed arms), mode, skill, allies,
-    /// foes, all (everyone for himself), watch (a mind in the player's place as well), rounds
+    /// foes, horse (the player rides), foe_horse (so do his foes), all (everyone for himself), watch (a mind in the player's place as well), rounds
     /// (the fallen stay down until one side stands), seed. With `army` the sides are drawn up in
-    /// ranks, `archers` of every hundred men shoot, and mixed arms are each host's own.
+    /// ranks, `archers` of every hundred men shoot and `riders` ride, and mixed arms are each host's own.
     #[wasm_bindgen(constructor)]
     pub fn new(setup: &str) -> Self {
         let s: Value = serde_json::from_str(setup).unwrap_or_default();
@@ -51,19 +51,35 @@ impl Greybox {
         let mode = MODES[count("mode").min(MODES.len() - 1)].1;
         if yes("army") {
             let own = |k: &str| s[k].as_u64().map(|k| k as usize % KITS.len());
-            let archers = s["archers"].as_f64().unwrap_or(25.0) as f32 / 100.0;
+            let share = |k: &str, or: f64| s[k].as_f64().unwrap_or(or) as f32 / 100.0;
+            let (archers, riders) = (share("archers", 25.0), share("riders", 0.0));
+            // Men of one kind, the same share of them on horses.
+            let alike = |kit: usize, n: usize| -> Vec<Man> {
+                let ride = (n as f32 * riders).round() as usize;
+                (0..n)
+                    .map(|k| Man {
+                        kit,
+                        rides: k < ride || KITS[kit].lance,
+                    })
+                    .collect()
+            };
             let size = |k: &str, least: usize| count(k).clamp(least, 60);
             let mut ours = match own("friend_kit") {
-                Some(k) => vec![k; size("allies", 0) + 1],
-                None => HOSTS[0].arms(size("allies", 0) + 1, archers),
+                Some(k) => alike(k, size("allies", 0) + 1),
+                None => HOSTS[0].arms(size("allies", 0) + 1, archers, riders),
             };
             // The player takes the place of a man who would have fought like him.
-            if let Some(k) = own("kit") {
-                ours[0] = k;
+            if let Some(kit) = own("kit") {
+                let rides = yes("horse") || KITS[kit].lance;
+                ours[0] = Man { kit, rides };
+            } else if yes("horse")
+                && let Some(k) = ours.iter().position(|m| m.rides)
+            {
+                ours.swap(0, k);
             }
             let theirs = match own("foe_kit") {
-                Some(k) => vec![k; size("foes", 1)],
-                None => HOSTS[1].arms(size("foes", 1), archers),
+                Some(k) => alike(k, size("foes", 1)),
+                None => HOSTS[1].arms(size("foes", 1), archers, riders),
             };
             let mut ring = army::battle([&ours, &theirs], [skill; 2], seed);
             if !watch {
@@ -84,6 +100,13 @@ impl Greybox {
         let ours = 1 + count("allies").min(9);
         let theirs = count("foes").clamp(1, 10);
         let n = ours + theirs;
+        let mounted = yes("horse")
+            || yes("foe_horse")
+            || ["kit", "friend_kit", "foe_kit"].iter().any(|k| {
+                s[*k]
+                    .as_u64()
+                    .is_some_and(|k| KITS[k as usize % KITS.len()].lance)
+            });
         let fighters = (0..n)
             .map(|i| {
                 let friend = i < ours && !all || i == 0;
@@ -113,10 +136,12 @@ impl Greybox {
                     },
                     i,
                 );
+                let rides = kit.lance || yes(if i == 0 { "horse" } else { "foe_horse" });
+                let seat = |f: Fighter| if rides { f.mounted() } else { f };
                 if all {
                     let a = i as f32 / n as f32 * std::f32::consts::TAU;
                     let at = Vec3::new(a.sin(), 0.0, a.cos()) * (1.2 + 0.55 * n as f32);
-                    return Fighter::new(kit, i, at, a, mind);
+                    return seat(Fighter::new(kit, i, at, a, mind));
                 }
                 // The player in the middle of his line.
                 let place = if k % 2 == 1 {
@@ -125,17 +150,31 @@ impl Greybox {
                     -(k as f32) / 2.0
                 };
                 let x = (place - if of % 2 == 0 { 0.5 } else { 0.0 }) * 1.7;
-                let back = if n > 2 { 2.6 } else { 0.0 } + x.abs() * 0.12;
+                let back = if mounted {
+                    16.0
+                } else if n > 2 {
+                    2.6
+                } else {
+                    0.0
+                } + x.abs() * 0.12;
                 if i < ours {
-                    Fighter::new(kit, 0, Vec3::new(x, 0.0, 1.3 + back), 0.0, mind)
+                    seat(Fighter::new(
+                        kit,
+                        0,
+                        Vec3::new(x, 0.0, 1.3 + back),
+                        0.0,
+                        mind,
+                    ))
                 } else {
                     let at = Vec3::new(x, 0.0, -0.9 - back);
-                    Fighter::new(kit, 1, at, std::f32::consts::PI, mind)
+                    seat(Fighter::new(kit, 1, at, std::f32::consts::PI, mind))
                 }
             })
             .collect();
         let mut ring = Ring::new(fighters, Tuning::default());
-        if n > 4 {
+        if mounted {
+            ring.half = 34.0;
+        } else if n > 4 {
             ring.half = 14.0;
         }
         if rounds {
@@ -238,6 +277,7 @@ impl Greybox {
                     Act::Draw { .. } => ("draw", f.drawn()),
                     Act::Load { t, dur } => ("load", t / dur),
                     Act::Swap { t } => ("swap", t),
+                    Act::Couch { t } => ("couch", t),
                 };
                 let ready = matches!(f.act, Act::Wind { held, .. } if held > 0.0);
                 let parry = matches!(f.act, Act::Guard { t, fresh: true }
@@ -247,6 +287,11 @@ impl Greybox {
                     "kit": f.kit.name,
                     "pos": f.pos.to_array(),
                     "yaw": f.yaw,
+                    "base": f.base().y,
+                    "braced": f.braced(),
+                    // Where the horse is, how it goes, its health, ridden, and how it lies.
+                    "horse": f.horse.map(|h| json!({"pos": h.pos.to_array(), "heading": h.heading, "speed": h.speed, "gait": h.gait, "since": h.since,
+                        "health": h.health / horse::HEALTH, "ridden": h.ridden, "down": h.down, "side": h.side})),
                     "health": f.health,
                     "stamina": f.stamina / STAMINA,
                     "act": act,
@@ -320,6 +365,16 @@ fn tell(e: Event) -> Value {
         Event::Clash { by, who, at } => json!({"kind": "clash", "by": by, "who": who, "at": p(at)}),
         Event::GuardBroken { who } => json!({"kind": "broken", "who": who}),
         Event::Kick { by, who, at } => json!({"kind": "kick", "by": by, "who": who, "at": p(at)}),
+        Event::Lance { by, who, at, speed } => {
+            json!({"kind": "lance", "by": by, "who": who, "at": p(at), "speed": speed})
+        }
+        Event::Braced { by, who, at } => {
+            json!({"kind": "braced", "by": by, "who": who, "at": p(at)})
+        }
+        Event::Trampled { by, who, at } => {
+            json!({"kind": "trampled", "by": by, "who": who, "at": p(at)})
+        }
+        Event::HorseDown { who, by } => json!({"kind": "horsedown", "who": who, "by": by}),
         Event::Death { who, by } => json!({"kind": "death", "who": who, "by": by}),
     }
 }

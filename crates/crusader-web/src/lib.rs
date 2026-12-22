@@ -3,9 +3,11 @@ use crusader_sim::{
     Battle, BattleConfig, Team,
     ai::Order,
     battle::{Event, MATCH_SECONDS, team_index},
-    maps::MapId,
+    layout::{self, Layout},
+    maps::{self, MapId, MapSpec},
     sandbox::Round,
     soldier::*,
+    terrain::Terrain,
 };
 use glam::{Vec2, Vec3};
 use serde_json::{Value, json};
@@ -39,6 +41,82 @@ pub fn options() -> String {
         .collect::<Vec<_>>();
     json!({"fighters":fighters,"maps":MapId::ALL.map(|id|crusader_sim::maps::spec(id).name)})
         .to_string()
+}
+
+fn kinds(t: &Terrain) -> Vec<u8> {
+    t.ground.iter().map(|g| *g as u8).collect()
+}
+/// What stands where, for the page to build a scene from.
+fn place(spec: &MapSpec, t: &Terrain, layout: &Layout) -> Value {
+    let blocks = layout
+        .blocks
+        .iter()
+        .map(|v| {
+            json!([
+                v.center.to_array(),
+                v.half.to_array(),
+                v.yaw,
+                format!("{:?}", v.kind),
+                format!("{:?}", v.stone)
+            ])
+        })
+        .collect::<Vec<_>>();
+    let props = layout
+        .props
+        .iter()
+        .map(|p| json!([p.pos.to_array(), p.scale, format!("{:?}", p.kind), p.yaw]))
+        .collect::<Vec<_>>();
+    let roads = spec
+        .roads
+        .iter()
+        .map(|r| r.iter().map(|p| p.to_array()).collect::<Vec<_>>())
+        .collect::<Vec<_>>();
+    let light = &spec.lighting;
+    json!({"biome":format!("{:?}", t.biome),"azimuth":light.sun_azimuth,"roads":roads,"playHalf":spec.play_half,"n":t.n,"cell":t.cell,"origin":t.origin.to_array(),"sea":t.has_sea,"blocks":blocks,"props":props,"arena":true,"name":spec.name,"date":spec.date})
+}
+
+/// Lists of any size on one of the battlefields, for the combat greybox to fight in. The level
+/// ground is at height nought.
+#[wasm_bindgen]
+pub struct Lists {
+    spec: MapSpec,
+    terrain: Terrain,
+    layout: Layout,
+    half: f32,
+}
+#[wasm_bindgen]
+impl Lists {
+    #[wasm_bindgen(constructor)]
+    pub fn new(map: usize, half: f32) -> Result<Lists, String> {
+        let spec = maps::spec(*MapId::ALL.get(map).ok_or("Unknown map")?);
+        let mut terrain = Terrain::generate(&spec);
+        let mut layout = layout::build(&spec, &terrain);
+        crusader_sim::sandbox::prepare_ring(&mut terrain, &mut layout, half);
+        let level = terrain.height(0., 0.);
+        terrain.heights.iter_mut().for_each(|h| *h -= level);
+        layout.blocks.iter_mut().for_each(|b| b.center.y -= level);
+        layout.props.iter_mut().for_each(|p| p.pos.y -= level);
+        Ok(Self {
+            spec,
+            terrain,
+            layout,
+            half,
+        })
+    }
+    pub fn joints(&self) -> usize {
+        crusader_melee::rig::rig().names.len()
+    }
+    pub fn heights(&self) -> Vec<f32> {
+        self.terrain.heights.clone()
+    }
+    pub fn ground(&self) -> Vec<u8> {
+        kinds(&self.terrain)
+    }
+    pub fn field(&self) -> String {
+        let mut place = place(&self.spec, &self.terrain, &self.layout);
+        place["lists"] = json!(self.half);
+        place.to_string()
+    }
 }
 
 #[wasm_bindgen]
@@ -103,44 +181,13 @@ impl Game {
     /// The kind of ground at each height sample (`Ground` as its discriminant): 0 sand, 1 dry
     /// grass, 2 grass, 3 dirt, 4 rock, 5 beach, 6 scree, 7 field.
     pub fn ground(&self) -> Vec<u8> {
-        self.battle
-            .terrain
-            .ground
-            .iter()
-            .map(|g| *g as u8)
-            .collect()
+        kinds(&self.battle.terrain)
     }
     pub fn field(&self) -> String {
         let b = &self.battle;
-        let t = &b.terrain;
-        let blocks = b
-            .layout
-            .blocks
-            .iter()
-            .map(|v| {
-                json!([
-                    v.center.to_array(),
-                    v.half.to_array(),
-                    v.yaw,
-                    format!("{:?}", v.kind),
-                    format!("{:?}", v.stone)
-                ])
-            })
-            .collect::<Vec<_>>();
-        let props = b
-            .layout
-            .props
-            .iter()
-            .map(|p| json!([p.pos.to_array(), p.scale, format!("{:?}", p.kind), p.yaw]))
-            .collect::<Vec<_>>();
-        let roads = b
-            .spec
-            .roads
-            .iter()
-            .map(|r| r.iter().map(|p| p.to_array()).collect::<Vec<_>>())
-            .collect::<Vec<_>>();
-        let light = &b.spec.lighting;
-        json!({"biome":format!("{:?}", t.biome),"azimuth":light.sun_azimuth,"roads":roads,"playHalf":b.spec.play_half,"n":t.n,"cell":t.cell,"origin":t.origin.to_array(),"sea":t.has_sea,"blocks":blocks,"props":props,"arena":self.arena,"name":b.spec.name,"date":b.spec.date}).to_string()
+        let mut place = place(&b.spec, &b.terrain, &b.layout);
+        place["arena"] = json!(self.arena);
+        place.to_string()
     }
     pub fn camera(&self, x: f32, y: f32, z: f32, dx: f32, dy: f32, dz: f32) -> f32 {
         self.battle

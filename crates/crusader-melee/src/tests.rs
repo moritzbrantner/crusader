@@ -375,11 +375,15 @@ fn a_long_weapon_reaches_further_and_a_shield_covers_a_stab() {
     assert!(reach("Spear") > reach("Sword") && reach("Sword") > reach("Dagger"));
     for (k, kit) in KITS.iter().enumerate() {
         assert!(
-            kit.edge_from < 0.85 && kit.cut + kit.thrust > 30.0,
+            kit.edge_from < 0.9 && kit.cut + kit.thrust > 30.0,
             "{}",
             kit.name
         );
-        assert_eq!(kit.shield.is_some(), kit.name.contains("shield"), "{k}");
+        assert_eq!(
+            kit.shield.is_some(),
+            kit.name.contains("shield") || kit.lance,
+            "{k}"
+        );
         assert!(kit.shield.is_none() || !kit.two_handed());
     }
 }
@@ -459,7 +463,7 @@ fn a_shield_held_up_stops_arrows_and_bare_steel_does_not() {
     let at = Vec3::new(0.0, 0.0, -14.0);
     let stopped = |kit: &str| {
         let mut ring = range(&[(kit, 1, at)]);
-        let events = volley(&mut ring, 6, -0.03, true);
+        let events = volley(&mut ring, 6, -0.037, true);
         let in_shield = events
             .iter()
             .filter(|e| matches!(e, Event::Stuck { on: Some(1), .. }));
@@ -511,8 +515,8 @@ fn an_arrow_does_not_know_friend_from_foe() {
 #[test]
 fn armies_with_archers_shoot_close_and_settle_it() {
     let [cross, moon] = &army::HOSTS;
-    let (a, b) = (cross.arms(24, 0.25), moon.arms(24, 0.25));
-    assert_eq!(a.iter().filter(|&&k| KITS[k].shoots.is_some()).count(), 6);
+    let (a, b) = (cross.arms(24, 0.25, 0.0), moon.arms(24, 0.25, 0.0));
+    assert_eq!(a.iter().filter(|m| KITS[m.kit].shoots.is_some()).count(), 6);
     let mut ring = army::battle([&a, &b], [0.6; 2], 9);
     let (mut shots, mut friends, mut blades) = (0, 0, 0);
     while ring.winner().is_none() && ring.time < 240.0 {
@@ -558,4 +562,128 @@ fn blows_land_on_the_last_man_of_a_great_host() {
         .iter()
         .filter(|e| matches!(e, Event::Hit { who, .. } if *who == last));
     assert_eq!(hits.count(), 1, "{events:?}");
+}
+
+/// A rider gallops at a man `kit` afoot, who holds `guard` or not; what happens in `seconds`.
+fn charge(rider: &str, kit: &str, guard: bool, seconds: f32) -> (Ring, Vec<Event>) {
+    let kit_of = |k: &str| KITS[army::kit_named(k)];
+    let mind = || Mind::new(Mode::Player, 0.5, 1);
+    let start = Vec3::new(-0.2, 0.0, 22.0);
+    let knight = Fighter::new(kit_of(rider), 0, start, 0.0, mind()).mounted();
+    let man = Fighter::new(kit_of(kit), 1, Vec3::ZERO, std::f32::consts::PI, mind());
+    let mut ring = Ring::new(vec![knight, man], Tuning::default());
+    ring.revive = None;
+    ring.half = 40.0;
+    ring.fighters[0].controls = Controls {
+        movement: Vec2::Y,
+        sprint: true,
+        strike: rider == "Lance",
+        pitch: -0.12,
+        ..Controls::default()
+    };
+    ring.fighters[1].controls = Controls {
+        yaw: std::f32::consts::PI,
+        guard,
+        ..Controls::default()
+    };
+    let mut events = vec![];
+    for _ in 0..(seconds / TICK) as usize {
+        ring.tick();
+        events.append(&mut ring.events);
+    }
+    (ring, events)
+}
+
+#[test]
+fn a_couched_lance_strikes_with_the_speed_of_the_charge() {
+    let (ring, events) = charge("Lance", "Sword", false, 5.0);
+    let home = events.iter().find_map(|e| match e {
+        Event::Lance { by: 0, speed, .. } => Some(*speed),
+        _ => None,
+    });
+    assert!(home.is_some_and(|v| v > 7.0), "{home:?} {events:?}");
+    assert!(
+        ring.fighters[1].health < 35.0,
+        "{}",
+        ring.fighters[1].health
+    );
+}
+
+#[test]
+fn a_spear_held_against_a_horse_stops_it_and_a_sword_does_not() {
+    let (ring, events) = charge("Sabre", "Spear", true, 4.2);
+    let braced = events.iter().any(|e| matches!(e, Event::Braced { .. }));
+    let horse = ring.fighters[0].horse.unwrap();
+    assert!(braced && horse.health < 110.0, "{horse:?} {events:?}");
+    let (ring, events) = charge("Sabre", "Sword", true, 4.2);
+    let down = events.iter().any(|e| matches!(e, Event::Trampled { .. }));
+    assert!(down && ring.fighters[1].health < 80.0, "{events:?}");
+    assert!(ring.fighters[0].horse.unwrap().health > 150.0);
+}
+
+#[test]
+fn a_man_whose_horse_dies_fights_on_with_a_sword() {
+    let (mut ring, _) = charge("Lance", "Sword", false, 1.0);
+    let at = ring.fighters[0].pos + Vec3::Y;
+    ring.wound(1, 0, at, Vec3::X * 5.0, 500.0, Zone::Horse, true, false);
+    for _ in 0..(3.0 / TICK) as usize {
+        ring.tick();
+    }
+    let f = &ring.fighters[0];
+    assert!(f.alive() && !f.rides() && f.pos.y == 0.0, "{f:?}");
+    assert_eq!(f.kit.name, "Sword and shield");
+    assert!(f.horse.is_some_and(|h| h.down.is_some_and(|t| t > 2.0)));
+}
+
+#[test]
+fn hosts_with_horsemen_fight_to_an_end() {
+    let [cross, moon] = &army::HOSTS;
+    let (a, b) = (cross.arms(16, 0.2, 0.3), moon.arms(16, 0.2, 0.3));
+    let mut ring = army::battle([&a, &b], [0.6; 2], 4);
+    assert_eq!(ring.fighters.iter().filter(|f| f.rides()).count(), 10);
+    while ring.winner().is_none() && ring.time < 300.0 {
+        ring.tick();
+        for f in &ring.fighters {
+            assert!(f.pos.is_finite() && f.pos.abs().max_element() <= ring.half + 0.01);
+        }
+    }
+    assert!(ring.winner().is_some());
+}
+
+/// The weapon goes where the rules send it, and the arms with it as arms can.
+#[test]
+fn arms_stay_within_what_arms_can_do() {
+    for (k, name) in ["Sword", "Great sword", "Spear", "Mace and shield"]
+        .into_iter()
+        .enumerate()
+    {
+        let man = |team: usize, z: f32, yaw: f32| {
+            let mind = Mind::new(Mode::Spars, 0.6, (k * 7 + team) as u32 + 1);
+            let kit = KITS[army::kit_named(name)];
+            Fighter::new(kit, team, Vec3::new(0.0, 0.0, z), yaw, mind)
+        };
+        let men = vec![man(0, 1.4, 0.0), man(1, -1.4, std::f32::consts::PI)];
+        let mut ring = Ring::new(men, Tuning::default());
+        ring.revive = Some(0.1);
+        let (mut wrung, mut off, mut all) = (0.0, 0.0, 0.0);
+        for _ in 0..(20.0 / TICK) as usize {
+            ring.tick();
+            let f = &ring.fighters[0];
+            if !f.alive() {
+                continue;
+            }
+            let [s, _] = f.body.strain([true, true]);
+            let bad = s.stretch > 0.985
+                || s.flex > 142.0
+                || s.twist.abs() > 100.0
+                || s.wrist > 60.0
+                || s.behind > 50.0
+                || s.across > 50.0;
+            wrung += f32::from(bad);
+            off += f32::from(f.arms[0].distance(f.body.joints.hand[0]) > 0.03);
+            all += 1.0;
+        }
+        assert!(wrung / all < 0.12, "{name}: wrung {:.2}", wrung / all);
+        assert!(off / all < 0.06, "{name}: off the grip {:.2}", off / all);
+    }
 }
