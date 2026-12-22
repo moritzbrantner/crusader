@@ -1,0 +1,329 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Crusader · Combat greybox</title>
+    <link rel="icon" href="data:," />
+    <style>
+      :root {
+        --ink: #1f2428;
+        --soft: #5d666d;
+        --panel: rgba(250, 249, 246, 0.94);
+        --us: #2f6fb3;
+        --them: #c4552d;
+        --gold: #e0a100;
+        font:
+          14px/1.4 system-ui,
+          sans-serif;
+        color: var(--ink);
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        overflow: hidden;
+        background: #cfd3d4;
+        user-select: none;
+      }
+      canvas {
+        position: fixed;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        display: block;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      #panel {
+        position: fixed;
+        inset: 12px auto 12px 12px;
+        width: 320px;
+        overflow: auto;
+        padding: 16px;
+        background: var(--panel);
+        border-radius: 8px;
+        user-select: text;
+      }
+      h1 {
+        font-size: 17px;
+        margin: 0 0 2px;
+      }
+      h2 {
+        font-size: 13px;
+        margin: 18px 0 6px;
+      }
+      p {
+        margin: 0 0 8px;
+        color: var(--soft);
+      }
+      label {
+        display: grid;
+        grid-template-columns: 1fr auto;
+        gap: 2px 8px;
+        margin: 7px 0;
+        font-size: 13px;
+      }
+      label > select,
+      label > input[type="range"] {
+        grid-column: 1 / -1;
+        width: 100%;
+      }
+      label.row {
+        grid-template-columns: 1fr 150px;
+        align-items: center;
+      }
+      label.row > select {
+        grid-column: auto;
+      }
+      output {
+        color: var(--soft);
+        font-variant-numeric: tabular-nums;
+      }
+      select,
+      button {
+        font: inherit;
+        padding: 5px 8px;
+        border: 1px solid #b9bfc3;
+        border-radius: 5px;
+        background: #fff;
+        color: inherit;
+      }
+      button {
+        cursor: pointer;
+      }
+      button.main {
+        width: 100%;
+        padding: 10px;
+        background: var(--ink);
+        color: #fff;
+        border-color: var(--ink);
+        font-weight: 600;
+      }
+      .buttons {
+        display: flex;
+        gap: 6px;
+        margin-top: 8px;
+      }
+      .buttons button {
+        flex: 1;
+      }
+      dl {
+        display: grid;
+        grid-template-columns: auto 1fr;
+        gap: 4px 12px;
+        margin: 0;
+        font-size: 13px;
+      }
+      dt {
+        font-weight: 600;
+      }
+      dd {
+        margin: 0;
+        color: var(--soft);
+      }
+      #dial {
+        position: fixed;
+        left: 50%;
+        top: 50%;
+        width: 170px;
+        height: 170px;
+        margin: -85px;
+        pointer-events: none;
+      }
+      .bars {
+        position: fixed;
+        bottom: 22px;
+        width: 260px;
+        pointer-events: none;
+      }
+      #me {
+        left: 50%;
+        margin-left: -130px;
+      }
+      #foe {
+        bottom: auto;
+        top: 18px;
+        left: 50%;
+        margin-left: -130px;
+      }
+      .bar {
+        height: 9px;
+        margin-top: 4px;
+        background: rgba(31, 36, 40, 0.2);
+        border-radius: 5px;
+        overflow: hidden;
+      }
+      .bar i {
+        display: block;
+        height: 100%;
+        background: var(--us);
+      }
+      #foe .bar i {
+        background: var(--them);
+      }
+      .bar.breath {
+        height: 5px;
+      }
+      .bar.breath i,
+      #foe .bar.breath i {
+        background: #fff;
+      }
+      .names {
+        display: flex;
+        justify-content: space-between;
+        font-weight: 600;
+      }
+      #say {
+        position: fixed;
+        left: 50%;
+        top: calc(50% + 104px);
+        transform: translateX(-50%);
+        font-size: 18px;
+        font-weight: 700;
+        pointer-events: none;
+        text-align: center;
+        text-shadow:
+          0 0 3px #fff,
+          0 0 6px #fff,
+          0 0 10px #fff;
+      }
+      #coach {
+        position: fixed;
+        left: 50%;
+        bottom: 84px;
+        transform: translateX(-50%);
+        font-size: 16px;
+        padding: 6px 14px;
+        background: rgba(250, 249, 246, 0.85);
+        border-radius: 6px;
+        pointer-events: none;
+      }
+      #coach:empty {
+        display: none;
+      }
+      .pop {
+        position: fixed;
+        font-weight: 700;
+        font-size: 17px;
+        pointer-events: none;
+        transform: translate(-50%, -50%);
+        text-shadow: 0 0 4px #fff;
+      }
+      #hint {
+        position: fixed;
+        right: 16px;
+        bottom: 14px;
+        color: var(--soft);
+        font-size: 13px;
+        text-align: right;
+        pointer-events: none;
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="view"></canvas>
+    <canvas id="dial" width="340" height="340"></canvas>
+    <div id="foe" class="bars">
+      <div class="names">
+        <span id="foeName"></span><span id="foeAct"></span>
+      </div>
+      <div class="bar"><i id="foeHealth"></i></div>
+      <div class="bar breath"><i id="foeBreath"></i></div>
+    </div>
+    <div id="me" class="bars">
+      <div class="names"><span id="meName"></span><span id="meAct"></span></div>
+      <div class="bar"><i id="meHealth"></i></div>
+      <div class="bar breath"><i id="meBreath"></i></div>
+    </div>
+    <div id="say"></div>
+    <div id="coach"></div>
+    <div id="hint"></div>
+    <section id="panel">
+      <h1>Combat greybox</h1>
+      <p>Stick figures, real rules. Change anything, then fight.</p>
+      <label class="row" id="lookRow" hidden
+        >Look
+        <select id="look">
+          <option value="0">Stick figures</option>
+          <option value="1">Soldiers</option>
+        </select></label
+      >
+      <label class="row"
+        >You
+        <select id="kit"></select
+      ></label>
+      <label class="row"
+        >Opponent
+        <select id="foeKit"></select
+      ></label>
+      <label class="row"
+        >Opponent
+        <select id="mode"></select
+      ></label>
+      <label
+        >Skill <output></output
+        ><input
+          id="skill"
+          type="range"
+          min="0"
+          max="1"
+          step="0.05"
+          value="0.45"
+      /></label>
+      <label
+        >Opponents <output></output
+        ><input id="foes" type="range" min="1" max="4" step="1" value="1"
+      /></label>
+      <div class="buttons"><button class="main" id="fight">Fight</button></div>
+      <div class="buttons"><button id="watch">Watch two AIs</button></div>
+      <h2>How to fight</h2>
+      <dl>
+        <dt>Stab</dt>
+        <dd>
+          Click. Quick and long, but narrow: a guard in the middle stops it.
+        </dd>
+        <dt>Slash</dt>
+        <dd>
+          Hold, and pull the blade to any side with the mouse. The longer you
+          hold, the harder it lands. Let go to strike through the crosshair.
+        </dd>
+        <dt>Guide it</dt>
+        <dd>
+          While the blade flies, the mouse bends its path a little. The line in
+          the air shows where it goes.
+        </dd>
+        <dt>Guard</dt>
+        <dd>
+          Hold right. In the middle it stops stabs; pull it to the red mark to
+          stop a slash from that side.
+        </dd>
+        <dt>Parry</dt>
+        <dd>
+          Raise the guard as the mark turns gold, or sweep the guard into the
+          blow. Then strike back at once.
+        </dd>
+        <dt>Feint</dt>
+        <dd>Press right during a wind-up.</dd>
+        <dt>Also</dt>
+        <dd>
+          WASD move, Shift run, Space dodge, F kick, C camera, T slow motion, R
+          again, M mute, Esc this panel.
+        </dd>
+      </dl>
+      <h2>Feel</h2>
+      <div id="tuning"></div>
+      <div class="buttons">
+        <button id="reset">Reset</button
+        ><button id="copy">Copy settings</button>
+      </div>
+    </section>
+    <script type="module">
+      /*GAME*/
+    </script>
+  </body>
+</html>

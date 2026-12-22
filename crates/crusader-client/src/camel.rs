@@ -33,6 +33,18 @@ fn rod(b: &mut Builder, a: Vec3, z: Vec3, r: f32, end: f32, color: Vec4) {
     b.append(&limb(r, end, a.distance(z), 8, color), along(a, z));
 }
 
+/// How far a camel steps out at `speed`, 0..1, and where in its stride it is.
+fn step(travel: f32, speed: f32) -> (f32, f32) {
+    let stride = (speed.abs() * 0.13).min(1.);
+    (stride, travel * std::f32::consts::TAU / 3.6)
+}
+
+/// How far its back lifts with the stride.
+pub fn bob(travel: f32, speed: f32) -> f32 {
+    let (stride, phase) = step(travel, speed);
+    0.035 * stride * (phase * 2.).cos()
+}
+
 impl Camel {
     pub fn new(world: &mut World) -> Self {
         let v = Vec3::new;
@@ -147,9 +159,8 @@ impl Camel {
         speed: f32,
         shadow: bool,
     ) {
-        let stride = (speed.abs() * 0.13).min(1.);
-        let phase = travel * std::f32::consts::TAU / 3.6;
-        let body = root * Mat4::from_translation(Vec3::Y * (0.035 * stride * (phase * 2.).cos()));
+        let (stride, phase) = step(travel, speed);
+        let body = root * Mat4::from_translation(Vec3::Y * bob(travel, speed));
         out.push(crate::game::inst(self.body, mat, body, Vec3::ONE, shadow));
         for x in [-1., 1.] {
             for z in [-1., 1.] {

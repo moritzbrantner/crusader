@@ -1,0 +1,31 @@
+{
+  "ground": [
+    { "name": "sand", "from": "gravelly_sand", "metres": 3.0, "tint": [0.80, 0.655, 0.47], "mix": 0.55, "contrast": 0.95 },
+    { "name": "trail", "from": "dry_ground_rocks", "metres": 2.6, "tint": [0.655, 0.52, 0.375], "mix": 0.55, "contrast": 1.0 },
+    { "name": "scree", "from": "rocky_trail", "metres": 3.0, "tint": [0.62, 0.535, 0.43], "mix": 0.45, "contrast": 1.05 },
+    { "name": "rock", "from": "rock_face_03", "metres": 3.6, "tint": [0.60, 0.51, 0.405], "mix": 0.45, "contrast": 1.05 },
+    { "name": "drygrass", "from": "withered_grass", "metres": 2.6, "tint": [0.69, 0.58, 0.385], "mix": 0.5, "contrast": 1.15 },
+    { "name": "grass", "from": "grass_path_3", "metres": 2.8, "tint": [0.44, 0.40, 0.25], "mix": 0.7, "contrast": 0.9 },
+    { "name": "field", "from": "dirt", "metres": 2.4, "tint": [0.47, 0.36, 0.255], "mix": 0.5, "contrast": 1.0 },
+    { "name": "beach", "from": "coast_sand_01", "metres": 2.6, "tint": [0.80, 0.70, 0.545], "mix": 0.6, "contrast": 0.85 }
+  ],
+  "surfaces": [
+    { "name": "ashlar", "from": "sandstone_blocks_05", "metres": 2.4, "size": 1024, "tint": [0.775, 0.675, 0.52], "mix": 0.55, "contrast": 1.0 },
+    { "name": "smallstone", "from": "white_sandstone_bricks_03", "metres": 2.4, "size": 1024, "tint": [0.79, 0.695, 0.545], "mix": 0.5, "contrast": 1.0 },
+    { "name": "basalt", "from": "rock_wall_08", "metres": 2.4, "size": 1024, "tint": [0.40, 0.355, 0.315], "mix": 0.55, "contrast": 1.0 },
+    { "name": "rubble", "from": "rustic_stone_wall_02", "metres": 2.2, "size": 1024, "tint": [0.69, 0.60, 0.465], "mix": 0.55, "contrast": 1.05 },
+    { "name": "plaster", "from": "rough_plaster_broken", "metres": 3.2, "size": 1024, "tint": [0.835, 0.755, 0.625], "mix": 0.6, "contrast": 0.8 },
+    { "name": "mudbrick", "from": "clay_plaster", "metres": 2.4, "size": 512, "tint": [0.67, 0.555, 0.42], "mix": 0.55, "contrast": 1.2 },
+    { "name": "planks", "from": "weathered_planks", "metres": 1.5, "size": 512, "tint": [0.47, 0.365, 0.26], "mix": 0.55, "contrast": 1.1 },
+    { "name": "timber", "from": null, "metres": 1.2, "size": 1024 },
+    { "name": "canvas", "from": "rough_linen", "metres": 0.5, "size": 512, "tint": [0.80, 0.745, 0.635], "mix": 0.95, "contrast": 0.6 },
+    { "name": "straw", "from": null, "metres": 1.1, "size": 512 },
+    { "name": "iron", "from": "rusty_metal_02", "metres": 1.0, "size": 512, "tint": [0.29, 0.255, 0.225], "mix": 0.75, "contrast": 0.6 },
+    { "name": "rock", "from": "rock_face_03", "metres": 2.2, "size": 0, "tint": [0.66, 0.575, 0.465], "mix": 0.5, "contrast": 1.0 },
+    { "name": "clay", "from": "clay_floor_001", "metres": 1.0, "size": 512, "tint": [0.64, 0.455, 0.33], "mix": 0.7, "contrast": 0.9 },
+    { "name": "roof", "from": "brown_mud_dry", "metres": 2.4, "size": 512, "tint": [0.71, 0.61, 0.47], "mix": 0.7, "contrast": 0.6 },
+    { "name": "bark", "from": "bark_willow", "metres": 1.2, "size": 512, "tint": [0.40, 0.335, 0.265], "mix": 0.6, "contrast": 1.0 },
+    { "name": "palmbark", "from": "palm_tree_bark", "metres": 1.4, "size": 512, "tint": [0.50, 0.41, 0.31], "mix": 0.55, "contrast": 1.2 }
+  ],
+  "models": ["namaqualand_boulder_03", "namaqualand_boulder_04", "namaqualand_boulder_05", "namaqualand_boulder_06", "stone_01"]
+}

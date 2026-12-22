@@ -1,6 +1,6 @@
 # Crusader — Battles of Outremer
 
-[**Play Crusader in your browser**](https://moritzbrantner.github.io/crusader/) · [Browser controls and build](web/README.md)
+[**Play Crusader in your browser**](https://moritzbrantner.github.io/crusader/) · [Try the new sword fighting](https://moritzbrantner.github.io/crusader/greybox.html) · [Browser controls and build](web/README.md)
 
 A first-person battle game of the crusades. You fight as one soldier in a battle of a hundred
 or more: Battlefront's conquest (banners to take and hold, reinforcement tickets to bleed) with
@@ -8,15 +8,14 @@ Mount & Blade's directional melee (choose the side of every blow with the mouse,
 the right side, kick through a shield wall), crossbows and composite bows, on eight generated
 battlefields of the Levant.
 
-![Mounted combat on the approach to Acre](docs/screenshots/acre-battle.jpg)
+![Crusader foot advancing at Acre](docs/screenshots/acre-battle.jpg)
 
 | | |
 | --- | --- |
-| ![Advancing on foot at Arsuf](docs/screenshots/arsuf.jpg) | ![Melee at Acre](docs/screenshots/melee.jpg) |
-| ![A Templar couches his lance](docs/screenshots/cav.jpg) | ![A Turkoman horse archer draws at the canter](docs/screenshots/ha.jpg) |
-| ![Every class with its arms raised to block: painted kite and round shields](docs/screenshots/lineup.jpg) | ![The main menu over a live battle](docs/screenshots/menu.jpg) |
-| ![The walled harbour city of Acre at sunset](docs/screenshots/city.jpg) | ![Camel and horse archers at Jaffa](docs/screenshots/camel.jpg) |
-| ![Jaffa loading briefing](docs/screenshots/loading.jpg) | ![Choosing a camel archer in the deployment lobby](docs/screenshots/lobby.jpg) |
+| ![Sergeants and spearmen meet shield to shield, in the browser](docs/screenshots/melee.jpg) | ![Templars charge horse archers, in the browser](docs/screenshots/browser-cavalry.jpg) |
+| ![A horse archer and a Templar before the line](docs/screenshots/cav.jpg) | ![Every class in line](docs/screenshots/lineup.jpg) |
+| ![The walled harbour city of Acre at sunset](docs/screenshots/city.jpg) | ![The main menu over a live battle](docs/screenshots/menu.jpg) |
+| ![Jaffa loading briefing](docs/screenshots/loading.jpg) | |
 
 Built on the owner's stack:
 
@@ -25,7 +24,9 @@ Built on the owner's stack:
 | Physics | [physics-engine](https://github.com/moritzbrantner/physics-engine) | the terrain heightfield, walls and trunks; every soldier a character capsule moved in one `move_characters` batch per tick; scenery rays for missiles and glancing blows |
 | Rendering | [render-engine](https://github.com/moritzbrantner/render-engine) | PBR with cascaded sun shadows, the physical sky, distance fog, drifting cloud shadows, softly blended ground textures, GPU-generated grass with irregular patches, the sea's water material, foliage wind and translucency, GPU skinning, GPU particles (blood, sparks, dust, smoke), the HUD overlay |
 | Kits | render-engine-kits | asset-tooling kits read into the engine: KTX2 (Basis) textures, LOD chains, foliage presets |
-| Assets | [asset-tooling](https://github.com/moritzbrantner/asset-tooling) | the humanoid figure (rig, knight/soldier/monk outfits, 200 clips incl. riding), humanoid-equipment arms and shields, the greyhaven warhorse with its gaits and tack, greyhaven oaks, woodland bushes and limestone rocks (through render-engine-kits, with LOD chains and the foliage treatment), the sandstone kit's wall, window, door and corner modules for the houses, Poly Haven ground and masonry surfaces, Kenney/OpenGameArt combat sounds |
+| Assets | [asset-tooling](https://github.com/moritzbrantner/asset-tooling) | the warhorse's rig, gaits and tack (greyhaven-mounts), greyhaven oaks, woodland bushes and limestone rocks (through render-engine-kits, with LOD chains and the foliage treatment), the sandstone kit's wall, window, door and corner modules for the houses, Poly Haven ground and masonry surfaces |
+| Made here | `art/` | soldiers, armour, arms and horse in Blender (`art/figures`, on MakeHuman's CC0 body), the browser's scenery (`art/scenery`) and the sounds, mixed from CC0 recordings (`art/audio`) |
+| Figures | [art/figures](art/figures) | the game's own soldiers, arms, armour and skeleton, one model a class at three levels of detail, and the warhorse's body; posed by `crusader-melee` around the blade the simulation strikes with |
 | Procedural | [rust-kernels](https://github.com/moritzbrantner/rust-kernels) | `noise-kernels` simplex fields and `hash-kernels` keys shaping each battlefield |
 | Audio | [game-audio](https://github.com/moritzbrantner/game-audio) | the spatial sound director on kira, its volume buses for the options |
 | Settings | [settings](https://github.com/moritzbrantner/settings) | `settings-core`: the options, your name, your servers and the campaign declared, validated, versioned and saved atomically |
@@ -39,12 +40,12 @@ Earlier clients and servers cannot join these battles. See the [changelog](CHANG
 ## Play
 
 ```sh
-scripts/fetch-humanoid.sh      # once: soldiers, arms, horse, trees and rocks (about 45 MB of asset-tooling releases)
+scripts/fetch-kits.sh      # once: trees, bushes, rocks and houses (about 30 MB of asset-tooling releases)
 cargo run --release
 ```
 
-Without them the game still runs, with simpler procedural soldiers and plants and riders afoot;
-the main menu says so.
+Without them the game still runs, with simpler procedural plants, rocks and houses; the main menu
+says so. Soldiers and horses are part of the program.
 
 The main menu offers:
 
@@ -258,10 +259,12 @@ crates/crusader-server  the battle hosted on game-server (people take soldiers f
                         rotation), serving it (dedicated or from the game), the server query
                         (LAN discovery, server list), and the client's connection
 crates/crusader-client  the game: window and input, menus and HUD, the campaign, the tutorial,
-                        the LAN and online pages and networked sessions, options (settings-core), scenery and props, the humanoid troops
-                        (glTF loader, clips, sockets), procedural fallback figures, effects and
-                        sound
-scripts/                fetch-humanoid.sh (asset-tooling releases), import-textures.py (Poly Haven
+                        the LAN and online pages and networked sessions, options (settings-core), scenery and props, the soldiers and
+                        horses (glTF reader, materials, levels of detail), effects and sound
+crates/crusader-melee   the skeleton and the puppets: where every joint of a soldier is for what
+                        he is doing, in the browser and on the desktop
+art/figures             builds the soldiers' and horse's models, textures and skeleton
+scripts/                fetch-kits.sh (asset-tooling releases), import-textures.py (Poly Haven
                         sets from asset-tooling's canonical sources)
 ```
 
@@ -274,7 +277,7 @@ cargo run --release -p crusader-sim --example full_battle -- acre 48   # a whole
 cargo build --release --locked --workspace
 heavy --gpu target/release/crusader --demo --map acre      # watch: your soldier fights by its own brain
 heavy --gpu target/release/crusader --screenshot out.png --map hattin --seconds 30 --view shoulder
-heavy --gpu target/release/crusader --screenshot out.png --view lineup --pose ready   # every class, posed (idle, ready, swing, block, aim, ride)
+heavy --gpu target/release/crusader --screenshot out.png --view lineup --pose ready   # every class, posed (idle, ready, swing, block, aim, ride, dead); one close up with --class
 heavy --gpu target/release/crusader --screenshot out.png --class templar --view first  # from the saddle
 heavy --gpu target/release/crusader --screenshot /dev/null --map acre --size 48 --seconds 32 --bench 90
 heavy --gpu target/release/crusader --screenshot out.png --view scripted --seconds 60   # play through the real input path
@@ -289,8 +292,8 @@ main|battle|campaign|options|controls|lan|online`, `--campaign N` for a campaign
 `CRUSADER_SERVERS=a,b` for the online list); `--map` is `hattin`, `arsuf`, `acre`, `montgisard`, `kerak`, `jerusalem`, `jaffa` or `beirut`; `--team
 saracens`; `--class templar` (any class); `--hour own|dawn|noon|dusk|night|cycle`; `--size` soldiers per
 army. Captures start with default options and step GPU particles every simulated frame.
-Use `--quality low|medium|high` for screenshots and benchmarks. Medium is the default. `CRUSADER_FPS=1` prints the frame rate; `CRUSADER_ASSETS` points at another humanoid
-folder.
+Use `--quality low|medium|high` for screenshots and benchmarks. Medium is the default. `CRUSADER_FPS=1` prints the frame rate; `CRUSADER_ASSETS` names another
+folder with the `kits` in it.
 
 For pacing checks, run the `full_battle` example with a field and soldiers per side.
 With seed 21, `acre 24`, `hattin 48`, `arsuf 80` and `jerusalem 24` lasted 25.2, 27.6,
@@ -313,25 +316,16 @@ In third person, allies fade when they pass between the camera and your soldier.
 Distant ridges grow from the terrain boundary in `atmosphere.rs`. New maps use the same
 boundary samples and coastline without extending the collision mesh. The daylight cloud
 layer is a textured cap above the camera. The engine's physical sky lights the scene.
-For a new untextured garment, register its material in `humanoid::material` to generate
-fabric coordinates in the bind pose before mesh simplification.
 
-The client attaches selected pieces from the knight and soldier armour files fetched
-by `scripts/fetch-humanoid.sh`. In `troops.rs`, map each new rigid piece to the matching
-Ranger socket in `armour_socket`. Set the detail flag for small pieces that can drop out
-at distance. Check both skin variants with `--view lineup --pose block` and `--pose aim`.
-Grip layers change only keyed channels. Stationary attacks can use authored footwork,
-while moving fighters and riders retain their locomotion or saddle pose.
-The couched lance reaches the simulation target from the animated palm. Dedicated seated
-combat clips and period armour are tracked in asset-tooling
-[#1210](https://github.com/moritzbrantner/asset-tooling/issues/1210) and
-[#1213](https://github.com/moritzbrantner/asset-tooling/issues/1213).
-
-Outfits, mounts and equipment share the glTF detail path in `humanoid.rs`. Add new models
-through the existing skinned or rigid loader. Large parts get a compact mesh at load time,
-using the original skin and surface streams. Small or hard-to-simplify parts retain the
-original mesh. The camera selects detail by projected soldier height. Check new gear with
-`--view lineup` and in a moving battle at both close and long range.
+Every class is one model from `art/figures` with its arms and shield, on one skeleton; unused arms
+are scaled away. `figures.rs` in the client turns each soldier into a `puppet::Cue`,
+`crusader-melee` answers with one matrix a joint, and all parts of the figure share them. The
+models and their textures are compiled into the program. Parts are named by material, and
+`figures::wardrobe` says what each material is. Detail falls at 9 and 26 m (further on larger
+screens); beyond that, poses are refreshed every second to fifth frame. In first person the head
+is left out and the arms are carried higher (`Puppet::raised`); the blows stay where they strike.
+Bodies keep the pose they come to rest in. Check new gear with `--view lineup`, close up with
+`--class`, and in a moving battle.
 
 A window that is hidden, minimised or on a locked or blanked screen is throttled by the
 compositor (GNOME gives it about one frame a second); the game pauses with it. Measure frame
@@ -341,7 +335,8 @@ cost with `--bench`, or turn on the frame counter in the options while playing.
 
 Ground, masonry and rock surfaces: Poly Haven (CC0). Combat sounds: Kenney's Impact Sounds,
 OpenGameArt's RPG Sound Pack and Battle Sound Effects, StumpyStrust's horn (all CC0). Fonts:
-Noto Serif (OFL). Figures, outfits, clips and arms: asset-tooling's humanoid releases.
+Noto Serif (OFL). Figures: made in this repository on MakeHuman's base mesh and skin texture (CC0);
+the horse's rig, gaits and tack: asset-tooling's greyhaven-mounts (CC0).
 
 ### Extending battle controls
 

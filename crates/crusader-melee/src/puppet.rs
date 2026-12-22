@@ -1,0 +1,573 @@
+//! Poses a soldier of the battle: from what he is doing to where every joint is. The weapon
+//! follows the blade the battle strikes with, so what is seen is what hits.
+
+use crate::body::{Body, Intent};
+use crate::rig::{Cloth, Held, HeldBow, palette, seat, string_rest};
+use crate::{rotate_toward, smooth};
+use glam::{Mat4, Quat, Vec2, Vec3};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hold {
+    /// A sword, sabre or knife in the right hand.
+    One,
+    /// A great sword or axe.
+    Two,
+    /// A spear with the shield, or a lance in the saddle.
+    Pole,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Show {
+    Idle,
+    /// The blade's direction and point in the soldier's own frame, `u` through the movement.
+    Wind {
+        side: Vec2,
+        thrust: bool,
+        blade: Vec3,
+        tip: Vec3,
+    },
+    Strike {
+        side: Vec2,
+        thrust: bool,
+        blade: Vec3,
+        tip: Vec3,
+        u: f32,
+    },
+    Recover {
+        u: f32,
+    },
+    Guard {
+        side: Vec2,
+    },
+    Kick {
+        u: f32,
+    },
+    Stagger {
+        u: f32,
+    },
+    /// Drawing a bow or levelling a crossbow, 0..1.
+    Aim {
+        draw: f32,
+    },
+    Reload {
+        u: f32,
+    },
+    /// Lance under the arm, its point in the soldier's own frame.
+    Couched {
+        tip: Vec3,
+    },
+    /// Fallen `t` seconds ago the way of `fall` (world).
+    Dead {
+        t: f32,
+        fall: Vec3,
+    },
+}
+
+/// One soldier as the battle knows him.
+#[derive(Clone, Copy, Debug)]
+pub struct Cue {
+    pub pos: Vec3,
+    pub vel: Vec3,
+    pub yaw: f32,
+    pub pitch: f32,
+    pub grounded: bool,
+    pub hold: Hold,
+    /// From the fist to the point, metres.
+    pub length: f32,
+    pub shield: bool,
+    /// A missile weapon in hand: true for a crossbow.
+    pub ranged: Option<bool>,
+    pub loaded: bool,
+    /// The horse's heading, speed and distance gone.
+    pub mount: Option<(f32, f32, f32)>,
+    pub show: Show,
+}
+
+/// The saddle's height, and how far it lifts a rider over a man afoot.
+pub const SADDLE: f32 = 1.6;
+const RISE: f32 = SADDLE - 0.944;
+
+#[derive(Clone, Debug)]
+pub struct Puppet {
+    pub body: Body,
+    cloth: Cloth,
+    hands: [Vec3; 2],
+    blade: Vec3,
+    edge: Vec3,
+    shield: Vec3,
+    facing: Vec3,
+    aim: Vec3,
+    draw: f32,
+    fresh: bool,
+    /// How high he carries his arms before his own eyes, 0..1: for a view from inside the head,
+    /// which the common stance leaves empty. The blows stay where they are.
+    pub raised: f32,
+}
+
+impl Default for Puppet {
+    fn default() -> Self {
+        Self {
+            body: Body::default(),
+            cloth: Cloth::default(),
+            hands: [Vec3::new(0.24, 1.05, -0.3), Vec3::new(-0.24, 1.05, -0.3)],
+            blade: Vec3::new(-0.2, 0.72, -0.62).normalize(),
+            edge: Vec3::NEG_Z,
+            shield: Vec3::new(-0.27, 1.14, -0.26),
+            facing: Vec3::NEG_Z,
+            aim: Vec3::NEG_Z,
+            draw: 0.0,
+            fresh: true,
+            raised: 0.0,
+        }
+    }
+}
+
+fn near(a: Vec3, b: Vec3, rate: f32, dt: f32) -> Vec3 {
+    a + (b - a) * (1.0 - (-rate * dt).exp())
+}
+
+impl Puppet {
+    pub fn jolt(&mut self, push: Vec3) {
+        self.body.jolt(push);
+    }
+
+    /// Every joint's matrix relative to the soldier's feet.
+    pub fn update(&mut self, c: &Cue, dt: f32) -> Vec<Mat4> {
+        let turn = Quat::from_rotation_y(c.yaw);
+        let fwd = turn * Vec3::NEG_Z;
+        let look = Quat::from_rotation_x(c.pitch) * Vec3::NEG_Z;
+        let flat = c.vel.with_y(0.0);
+        let speed = flat.length();
+        let riding = c.mount.is_some();
+        // The leading foot carries the opposite arm forward.
+        let stride = if riding || self.fresh {
+            0.0
+        } else {
+            let j = &self.body.joints;
+            ((j.foot[1] - j.foot[0]).dot(fwd) * 0.55).clamp(-0.35, 0.35) * (speed / 3.0).min(1.0)
+        };
+        let run = ((speed - 2.6) / 2.0).clamp(0.0, 1.0) * if riding { 0.0 } else { 1.0 };
+
+        let (rest_hand, rest_blade) = match c.hold {
+            Hold::Pole if riding => (Vec3::new(0.36, 1.1, -0.26), Vec3::new(0.05, 1.0, -0.14)),
+            Hold::Pole => (
+                Vec3::new(0.3, 1.02 + 0.06 * run, -0.24),
+                Vec3::new(-0.04, 0.86 - 0.5 * run, -0.5),
+            ),
+            Hold::Two => (
+                Vec3::new(0.16, 1.03 + 0.08 * run, -0.32),
+                Vec3::new(-0.1 - 0.35 * run, 0.8, -0.6 + 0.5 * run),
+            ),
+            Hold::One => (
+                Vec3::new(0.27 + 0.03 * run, 1.03, -0.32 + 0.12 * run),
+                Vec3::new(-0.16 + 0.1 * run, 0.66 - 0.3 * run, -0.68),
+            ),
+        };
+        let rest_hand = rest_hand
+            + Vec3::new(
+                0.0,
+                0.25 * stride.abs(),
+                -stride * if c.hold == Hold::Two { 0.3 } else { 0.8 },
+            );
+        let rest_hand = rest_hand + Vec3::new(0.0, 0.33, -0.18) * self.raised;
+        let mut hand = rest_hand;
+        let mut blade = rest_blade.normalize();
+        let mut lead = Vec3::new(0.0, -0.35, -1.0);
+        let (mut rate, mut spin) = (11.0, 8.0);
+        let mut left = None;
+        let mut shield = Vec3::new(-0.27, 1.12, -0.24 + stride * 0.35)
+            + Vec3::new(-0.06, 0.06, -0.09) * self.raised;
+        let mut facing = Vec3::new(-0.42, 0.0, -0.9);
+        let mut twist = 0.0;
+        let mut lean = (0.0, 0.05 + 0.07 * run);
+        let mut sink = 0.02;
+        let mut kick = 0.0;
+        let mut fallen = (0.0, Vec3::X);
+        let mut draw = if c.ranged == Some(true) && c.loaded {
+            1.0
+        } else {
+            0.0
+        };
+        let mut aim = look;
+        let mut bow_at = None;
+        let mut nocked = c.loaded;
+        let socket = if c.hold == Hold::Two {
+            Vec3::new(0.07, 1.34, -0.03)
+        } else {
+            Vec3::new(0.17, 1.38, 0.0)
+        };
+        let axis = |side: Vec2| side.extend(0.0).cross(look).normalize_or(Vec3::Y);
+
+        match c.show {
+            Show::Idle => {}
+            Show::Wind {
+                side,
+                thrust,
+                blade: b,
+                tip,
+            } => {
+                if thrust {
+                    hand = tip - b * c.length;
+                    hand.z = hand.z.clamp(-0.2, 0.2);
+                    blade = b;
+                    twist = -0.45;
+                } else {
+                    let arm = Quat::from_axis_angle(axis(side), 0.62) * b;
+                    hand = socket + arm * 0.37;
+                    blade = b;
+                    lead = axis(side).cross(b);
+                    twist = -side.x * 0.62;
+                    lean = (side.x * 0.06, -0.05);
+                }
+                sink = 0.05;
+                (rate, spin) = (18.0, 16.0);
+            }
+            Show::Strike {
+                side,
+                thrust,
+                blade: b,
+                tip,
+                u,
+            } => {
+                if thrust {
+                    hand = tip - b * c.length;
+                    blade = b;
+                    twist = 0.45;
+                } else {
+                    // As the greybox swings: the hand leads the blade in and trails it out.
+                    let front = 0.6;
+                    let (ahead, reach) = if u < front {
+                        let v = u / front;
+                        (0.62 * (1.0 - v), 0.37 + 0.2 * smooth(v))
+                    } else {
+                        let v = (u - front) / (1.0 - front);
+                        (-0.45 * smooth(v), 0.57 - 0.15 * smooth(v))
+                    };
+                    let arm = Quat::from_axis_angle(axis(side), ahead) * b;
+                    hand = socket + arm * reach;
+                    blade = (tip - hand).normalize_or(b);
+                    lead = axis(side).cross(b);
+                    twist = -b.x * 0.75;
+                }
+                lean = (-b.x * 0.08, 0.2);
+                sink = 0.07;
+                (rate, spin) = (60.0, 60.0);
+            }
+            Show::Recover { u } => {
+                (rate, spin) = (4.0 + 6.0 * u, 4.0 + 5.0 * u);
+                lean.1 = 0.12 * (1.0 - u);
+            }
+            Show::Guard { side } => {
+                lean = (0.0, 0.1);
+                sink = 0.055;
+                if c.shield {
+                    shield = Vec3::new(-0.04 + 0.17 * side.x, 1.24 + 0.24 * side.y, -0.45);
+                    facing = Vec3::new(0.25 * side.x, 0.22 * side.y.max(0.0), -1.0);
+                    hand = Vec3::new(0.3, 1.12, -0.12);
+                    twist = -0.3;
+                } else {
+                    let mut along = Vec2::new(-side.y, side.x);
+                    if along.y - 0.6 * along.x < 0.0 {
+                        along = -along;
+                    }
+                    blade = Vec3::new(along.x, along.y, -0.18).normalize();
+                    let centre = Vec3::new(0.03 + 0.27 * side.x, 1.27 + 0.33 * side.y, -0.5);
+                    hand = centre - blade * (c.length * 0.45).min(0.5);
+                    lead = Vec3::NEG_Z;
+                    (rate, spin) = (24.0, 20.0);
+                }
+            }
+            Show::Kick { u } => {
+                kick = u.clamp(0.01, 1.0);
+                lean = (0.0, -0.2);
+            }
+            Show::Stagger { u } => {
+                lean = (0.0, -0.3 * (1.0 - u));
+                sink = 0.08;
+                hand += Vec3::new(0.12, 0.05, 0.12) * (1.0 - u);
+                shield += Vec3::new(-0.1, 0.05, 0.1) * (1.0 - u);
+            }
+            Show::Couched { tip } => {
+                hand = Vec3::new(0.27, 1.06, 0.02);
+                blade = (tip - hand).normalize_or(Vec3::NEG_Z);
+                lean = (0.04, 0.24);
+                (rate, spin) = (10.0, 7.0);
+            }
+            Show::Dead { t, fall } => fallen = ((t / 0.75).min(1.0), fall),
+            Show::Aim { .. } | Show::Reload { .. } => {}
+        }
+
+        if let Some(crossbow) = c.ranged {
+            let (at, right_at, left_at);
+            (rate, spin) = (13.0, 9.0);
+            match (c.show, crossbow) {
+                (Show::Aim { draw: d }, false) => {
+                    draw = smooth(d);
+                    nocked = true;
+                    twist = -0.85;
+                    sink = 0.03;
+                    at = Vec3::new(-0.06, 1.44, -0.05) + look * 0.62;
+                    right_at = at + look * string_rest(false, draw) + Vec3::new(0.02, -0.01, 0.0);
+                    left_at = at;
+                    rate = 20.0;
+                }
+                (Show::Reload { u }, false) => {
+                    // Back to the quiver over the shoulder, and on to the string.
+                    aim = Vec3::new(-0.35, -0.25, -0.9).normalize();
+                    at = Vec3::new(-0.24, 1.16, -0.42);
+                    let quiver = Vec3::new(0.2, 1.56, 0.12);
+                    let string = at + aim * string_rest(false, 0.0);
+                    right_at = if u < 0.45 {
+                        quiver
+                    } else {
+                        quiver.lerp(string, smooth((u - 0.45) / 0.45))
+                    };
+                    left_at = at;
+                    twist = -0.35;
+                    nocked = u > 0.5;
+                    draw = 0.0;
+                }
+                (_, false) => {
+                    aim = Vec3::new(-0.3, -0.5 + 0.2 * run, -0.8).normalize();
+                    let up = Vec3::new(0.05, 0.32, -0.24) * self.raised;
+                    at = Vec3::new(-0.29, 1.0, -0.26 + stride * 0.6) + up;
+                    left_at = at;
+                    right_at = Vec3::new(0.24, 1.0, -0.2 - stride * 0.8) + up;
+                    draw = 0.0;
+                    twist = -0.15;
+                }
+                (Show::Aim { .. }, true) => {
+                    twist = -0.45;
+                    sink = 0.03;
+                    at = Vec3::new(0.12, 1.45, -0.06) + look * 0.32;
+                    right_at = at - look * 0.06 - Vec3::Y * 0.045;
+                    left_at = at + look * 0.24 - Vec3::Y * 0.045;
+                    rate = 20.0;
+                }
+                (Show::Reload { u }, true) => {
+                    // Foot in the stirrup, both hands on the string, then the bolt.
+                    aim = Vec3::new(0.0, -0.95, -0.3).normalize();
+                    draw = smooth((u - 0.2) / 0.4);
+                    nocked = u > 0.88;
+                    let up = smooth((u - 0.68) / 0.2);
+                    aim = aim.lerp(Vec3::new(-0.2, -0.1, -1.0), up).normalize();
+                    at = Vec3::new(0.05, 0.72, -0.34).lerp(Vec3::new(0.1, 1.12, -0.26), up);
+                    let string = at + aim * string_rest(true, draw);
+                    let apart = Vec3::X * 0.07 * (1.0 - up);
+                    right_at = (string + apart).lerp(at + aim * 0.02 + Vec3::Y * 0.04, up);
+                    left_at = (string - apart).lerp(at + aim * 0.24 - Vec3::Y * 0.04, up);
+                    lean = (0.0, 0.5 * (1.0 - up));
+                    sink = 0.12 * (1.0 - up);
+                    rate = 16.0;
+                }
+                (_, true) => {
+                    aim = Vec3::new(-0.5, 0.12, -0.85).normalize();
+                    at = Vec3::new(0.1, 1.08, -0.27) + Vec3::new(0.04, 0.2, -0.12) * self.raised;
+                    right_at = at - aim * 0.05 - Vec3::Y * 0.04;
+                    left_at = at + aim * 0.24 - Vec3::Y * 0.04;
+                    twist = -0.12;
+                }
+            }
+            hand = right_at;
+            left = Some(left_at);
+            bow_at = Some(at);
+        }
+
+        // Ease everything toward the pose.
+        let rate = if self.fresh { 1e3 } else { rate };
+        let spin = if self.fresh { 1e3 } else { spin };
+        self.hands[0] = near(self.hands[0], hand, rate, dt);
+        let gap = self.blade.angle_between(blade);
+        self.blade = rotate_toward(self.blade, blade, spin * dt * (gap * 3.0).clamp(0.15, 1.0));
+        let lead = (lead - self.blade * lead.dot(self.blade)).normalize_or(self.edge);
+        self.edge = rotate_toward(self.edge, lead, 20.0 * dt);
+        self.shield = near(self.shield, shield, 17.0, dt);
+        self.facing = near(self.facing, facing, 14.0, dt);
+        self.aim = rotate_toward(self.aim, aim, 12.0 * dt);
+        self.draw = if matches!(c.show, Show::Aim { .. } | Show::Reload { .. }) {
+            draw
+        } else {
+            near(Vec3::splat(self.draw), Vec3::splat(draw), 40.0, dt).x
+        };
+        let off_hand = left.unwrap_or(if c.shield {
+            self.shield + Vec3::new(0.0, 0.0, 0.03)
+        } else if c.hold == Hold::Two {
+            self.hands[0] - self.blade * 0.21
+        } else if riding {
+            // The reins.
+            Vec3::new(-0.06, 1.12, -0.3)
+        } else {
+            Vec3::new(-0.27, 1.0, -0.16 + stride * 0.9) + Vec3::Y * 0.3 * stride.abs()
+        });
+        let off_rate = if c.hold == Hold::Two && left.is_none() {
+            1e3
+        } else if left.is_some() {
+            rate
+        } else {
+            14.0
+        };
+        self.hands[1] = near(self.hands[1], off_hand, off_rate, dt);
+        let up_in_saddle = Vec3::Y * if riding { RISE } else { 0.0 };
+        let grip = |on: bool, a: Vec3| on.then_some(a);
+        let bow_up = Vec3::new(0.12, 1.0, 0.0);
+        let seat = c
+            .mount
+            .map(|(heading, speed, gait)| seat(SADDLE, heading, speed, gait));
+        let intent = Intent {
+            pos: c.pos,
+            vel: c.vel,
+            yaw: c.yaw,
+            pitch: c.pitch,
+            hands: self.hands.map(|h| h + up_in_saddle),
+            holds: match c.ranged {
+                // Fingers on the string point along it.
+                Some(false) => [
+                    grip(matches!(c.show, Show::Aim { .. }), Vec3::Y),
+                    Some(bow_up.normalize()),
+                ],
+                Some(true) => [Some(Vec3::new(0.0, 0.8, -0.5).normalize()), Some(self.aim)],
+                None => [
+                    Some(self.blade),
+                    if c.shield {
+                        Some(Vec3::new(0.25, 1.0, 0.0).normalize())
+                    } else if c.hold == Hold::Two {
+                        Some(self.blade)
+                    } else {
+                        grip(riding, Vec3::new(0.5, 0.6, -0.3).normalize())
+                    },
+                ],
+            },
+            twist,
+            sink,
+            lean,
+            kick,
+            air: (!c.grounded && !riding).then_some(c.vel.y),
+            fallen: fallen.0,
+            fall: fallen.1,
+            seat,
+        };
+        self.body.update(&intent, dt);
+        self.cloth
+            .update(if fallen.0 > 0.0 { Vec3::ZERO } else { c.vel }, dt);
+        self.fresh = false;
+
+        let j = &self.body.joints;
+        let f = &self.body.frames;
+        let down = fallen.0 > 0.0;
+        let world = |v: Vec3| turn * v;
+        let held = Held {
+            weapon: c.ranged.is_none().then(|| {
+                let point = if down { f.grip[0] } else { world(self.blade) };
+                (j.hand[0], point, world(self.edge))
+            }),
+            shield: (c.shield && c.ranged.is_none()).then(|| {
+                if down {
+                    (j.hand[1].with_y(c.pos.y + 0.09), Vec3::Y, f.fingers[1])
+                } else {
+                    (
+                        j.hand[1],
+                        world(self.facing),
+                        Vec3::Y + world(Vec3::X) * 0.12,
+                    )
+                }
+            }),
+            bow: c.ranged.map(|crossbow| {
+                let aim = if down { f.fingers[1] } else { world(self.aim) };
+                let at = match (crossbow, bow_at) {
+                    (true, Some(_)) if !down => {
+                        (j.hand[0] + j.hand[1]) * 0.5 - aim * 0.09 + Vec3::Y * 0.042
+                    }
+                    _ => j.hand[1],
+                };
+                HeldBow {
+                    at,
+                    aim,
+                    up: if down || crossbow {
+                        Vec3::Y
+                    } else {
+                        world(bow_up)
+                    },
+                    nock: at
+                        + aim * string_rest(crossbow, self.draw)
+                        + if crossbow {
+                            Vec3::Y * 0.012
+                        } else {
+                            Vec3::ZERO
+                        },
+                    draw: self.draw,
+                    arrow: nocked && !down,
+                    crossbow,
+                }
+            }),
+        };
+        palette(&self.body, &held, &self.cloth, seat, c.pos)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn soldiers_stay_whole_whatever_they_do() {
+        let base = Cue {
+            pos: Vec3::new(5.0, 2.0, 5.0),
+            vel: Vec3::ZERO,
+            yaw: 1.0,
+            pitch: 0.2,
+            grounded: true,
+            hold: Hold::One,
+            length: 0.86,
+            shield: true,
+            ranged: None,
+            loaded: true,
+            mount: None,
+            show: Show::Idle,
+        };
+        let shows = [
+            Show::Idle,
+            Show::Guard { side: Vec2::X },
+            Show::Aim { draw: 1.0 },
+            Show::Reload { u: 0.5 },
+            Show::Couched {
+                tip: Vec3::new(0.0, 1.0, -3.0),
+            },
+            Show::Stagger { u: 0.2 },
+            Show::Kick { u: 0.4 },
+            Show::Dead {
+                t: 2.0,
+                fall: Vec3::X,
+            },
+        ];
+        for ranged in [None, Some(false), Some(true)] {
+            for mount in [None, Some((0.5, 6.0, 12.0))] {
+                for hold in [Hold::One, Hold::Two, Hold::Pole] {
+                    let mut p = Puppet::default();
+                    for show in shows {
+                        for _ in 0..40 {
+                            let m = p.update(
+                                &Cue {
+                                    ranged,
+                                    mount,
+                                    hold,
+                                    show,
+                                    ..base
+                                },
+                                1.0 / 60.0,
+                            );
+                            assert!(m.iter().all(Mat4::is_finite), "{show:?} {ranged:?}");
+                            let far = p
+                                .body
+                                .joints
+                                .all()
+                                .iter()
+                                .map(|j| j.distance(base.pos))
+                                .fold(0.0, f32::max);
+                            assert!(far < 3.3, "{show:?} {ranged:?} {mount:?}: {far}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

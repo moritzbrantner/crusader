@@ -19,20 +19,19 @@ mod game;
 mod heraldry;
 mod houses;
 mod hud;
-mod humanoid;
 mod lobby;
 mod menu;
 mod mesh;
 mod net;
 mod packed;
 mod props;
+mod rigged;
 mod scenery;
 mod settings;
 mod sound;
 mod textile;
 mod textures;
 mod training;
-mod troops;
 mod ui;
 mod vegetation;
 
@@ -471,9 +470,9 @@ fn headless(args: &Args, path: &str) {
             }
         }
         if args.view == "lineup" {
-            lineup(s, &args.pose);
+            lineup(s, &args.pose, args.class);
             let mut frame = game.frame(&mut world, &Input::default(), 1.0 / 60.0, size);
-            for _ in 0..30 {
+            for _ in 0..90 {
                 frame = game.frame(&mut world, &Input::default(), 1.0 / 60.0, size);
             }
             viewport.set_cloud_shadows(frame.clouds);
@@ -826,8 +825,9 @@ fn bench(
 }
 
 /// Stands one soldier of every class in a row before a still camera, frozen in `pose`
-/// (idle, ready, swing, block, aim), for inspecting the figures.
-fn lineup(s: &mut game::Session, pose: &str) {
+/// (idle, ready, swing, block, aim, ride, dead), for inspecting the figures; `close` before one of
+/// them.
+fn lineup(s: &mut game::Session, pose: &str, close: Option<crusader_sim::soldier::Class>) {
     use crusader_sim::soldier::{Action, AttackDir, Class, Wield, class_info};
     let b = &mut s.battle;
     let at = b.points[1].pos;
@@ -903,6 +903,31 @@ fn lineup(s: &mut game::Session, pose: &str) {
             _ => Action::Idle,
         };
     }
+    if pose == "dead" {
+        for i in 0..b.soldiers.len() {
+            let sol = &mut b.soldiers[i];
+            if !std::mem::take(&mut sol.alive) {
+                continue;
+            }
+            let body = crusader_sim::battle::Corpse {
+                team: sol.team,
+                class: sol.class,
+                look: sol.look,
+                pos: sol.pos,
+                yaw: sol.yaw,
+                fall: glam::Vec3::new(0.4, 0.0, -0.9),
+                died_at: b.time - 9.0,
+                horse: false,
+            };
+            b.corpses.push(body);
+            if sol.mount.is_some() {
+                b.corpses.push(crusader_sim::battle::Corpse {
+                    horse: true,
+                    ..body
+                });
+            }
+        }
+    }
     b.player = b.config.army_size + 7;
     s.paused = true;
     s.hide_hud = true;
@@ -910,6 +935,16 @@ fn lineup(s: &mut game::Session, pose: &str) {
         at + glam::Vec3::new(0.0, 1.9, -9.5),
         at + glam::Vec3::new(0.0, 1.1, 0.0),
     ));
+    if let Some(k) = close.and_then(|c| classes.iter().position(|x| *x == c)) {
+        let x = at.x + (k as f32 - 5.0) * 2.0;
+        let feet = glam::Vec3::new(x, b.terrain.height(x, at.z), at.z);
+        let (from, up) = if classes[k].mounted() {
+            (glam::Vec3::new(1.6, 1.9, -3.4), 1.35)
+        } else {
+            (glam::Vec3::new(0.7, 1.5, -1.9), 1.0)
+        };
+        s.fixed_camera = Some((feet + from, feet + glam::Vec3::Y * up));
+    }
 }
 
 /// Plays a battle through the real input path: deploy with Space, turn with mouse motion toward

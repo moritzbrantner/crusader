@@ -48,7 +48,7 @@ pub enum Action {
 pub struct Context {
     pub campaign: crate::settings::Campaign,
     pub trained: bool,
-    /// Whether asset-tooling's soldiers, horses and houses were found.
+    /// Whether asset-tooling's trees, rocks and houses were found.
     pub full_assets: bool,
     /// The player's name in networked battles.
     pub name: String,
@@ -629,7 +629,7 @@ fn main_page(
             14.0 * k,
             Font::Regular,
             rgba(240, 190, 130, 1.0),
-            "The soldiers, horses, trees and houses from asset-tooling were not found, so simple stand-ins are drawn and everyone fights on foot. Run scripts/fetch-humanoid.sh once (about 45 MB) and start again.",
+            "The trees, rocks and houses from asset-tooling were not found, so simple stand-ins are drawn. Run scripts/fetch-kits.sh once and start again.",
         );
     }
     controls_help(ui, world, fonts);

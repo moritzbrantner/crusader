@@ -99,7 +99,7 @@ pub fn melee_stats(w: MeleeWeapon) -> MeleeStats {
     match w {
         MeleeWeapon::ArmingSword => MeleeStats {
             name: "Arming sword",
-            reach: 1.15,
+            reach: 1.4,
             windup: 0.30,
             swing: 0.34,
             recover: 0.28,
@@ -109,7 +109,7 @@ pub fn melee_stats(w: MeleeWeapon) -> MeleeStats {
         },
         MeleeWeapon::Falchion => MeleeStats {
             name: "Falchion",
-            reach: 1.0,
+            reach: 1.27,
             windup: 0.28,
             swing: 0.30,
             recover: 0.26,
@@ -119,7 +119,7 @@ pub fn melee_stats(w: MeleeWeapon) -> MeleeStats {
         },
         MeleeWeapon::Sabre => MeleeStats {
             name: "Sabre",
-            reach: 1.12,
+            reach: 1.38,
             windup: 0.26,
             swing: 0.30,
             recover: 0.24,
@@ -149,7 +149,7 @@ pub fn melee_stats(w: MeleeWeapon) -> MeleeStats {
         },
         MeleeWeapon::GreatSword => MeleeStats {
             name: "Great sword",
-            reach: 1.45,
+            reach: 1.66,
             windup: 0.42,
             swing: 0.42,
             recover: 0.38,
@@ -159,7 +159,7 @@ pub fn melee_stats(w: MeleeWeapon) -> MeleeStats {
         },
         MeleeWeapon::BeardedAxe => MeleeStats {
             name: "Bearded axe",
-            reach: 1.25,
+            reach: 1.46,
             windup: 0.40,
             swing: 0.40,
             recover: 0.36,
@@ -169,7 +169,7 @@ pub fn melee_stats(w: MeleeWeapon) -> MeleeStats {
         },
         MeleeWeapon::Dagger => MeleeStats {
             name: "Dagger",
-            reach: 0.7,
+            reach: 0.95,
             windup: 0.2,
             swing: 0.24,
             recover: 0.18,

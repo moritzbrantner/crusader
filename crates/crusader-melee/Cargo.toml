@@ -1,0 +1,15 @@
+[package]
+name = "crusader-melee"
+description = "Hand-to-hand combat: blades steered by hand, guards that are where they are seen, bodies posed around both"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+glam.workspace = true
+serde_json = "1"
+
+[lints]
+workspace = true

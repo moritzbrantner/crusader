@@ -1,7 +1,8 @@
 import * as T from "three";
 import init, { Game, options } from "./wasm/crusader_web.js";
+import { Soundscape } from "./audio.js";
 import { arsenal } from "./fighters.js";
-import { Field } from "./world.js";
+import { Field, ready as sceneryReady } from "./world.js";
 
 const $ = (id) => document.getElementById(id);
 const canvas = $("field"),
@@ -25,34 +26,104 @@ let yaw = 0,
   elapsed = 0,
   last = 0,
   shake = 0,
-  hitstop = 0;
+  hitstop = 0,
+  reach = 5;
 let ready = false,
   drag,
   stick,
   cameraMode = 0,
-  lastLife = true,
-  muted = false;
-const soundFiles = {
-  swing: "swing1.wav",
-  hit: "impact-punch-heavy-000.ogg",
-  block: "impact-metal-medium-001.ogg",
-  parry: "impact-metal-heavy-001.ogg",
-  shot: "bow.wav",
-  death: "impact-soft-heavy-000.ogg",
-  start: "horn.ogg",
-  win: "victory.ogg",
-  impact: "impact-mining-000.ogg",
+  lastLife = true;
+const audio = new Soundscape("sounds/");
+const HEAVY = ["GreatSword", "BeardedAxe", "Lance"],
+  MAILED = ["Knight", "Templar", "Hospitaller", "Sergeant", "Mamluk", "Ghulam"];
+const sound = (cue, how) => {
+  if (!menu) audio.play(cue, how);
 };
-const sounds = {};
-function sound(kind, volume = 0.55) {
-  if (menu || muted) return;
-  const clip = sounds[kind];
-  if (!clip) return;
-  clip.volume = volume;
-  clip.currentTime = 0;
-  clip.playbackRate = speed === 1 ? 1 : 0.72;
-  clip.play().catch(() => {});
+/** What a simulation event sounds like: a few layers, louder when it is the player's own. */
+function hear([kind, at, by, on, a, b, c]) {
+  const mine = by === state.me || on === state.me,
+    gain = mine ? 1 : 0.7;
+  const say = (cue, more = 1, delay = 0) =>
+    sound(cue, { at: at ?? undefined, gain: gain * more, delay });
+  switch (kind) {
+    case "swing":
+      say(a ? "swing-heavy" : "swing");
+      if (Math.random() < (mine ? 0.55 : 0.3)) say("effort", 0.8);
+      break;
+    case "hit": {
+      if (c) say("arrow-flesh");
+      else {
+        const from = state.actors[by],
+          mailed = MAILED.includes(classes[on]);
+        if (from && HEAVY.includes(from.weapon)) say("hit-heavy");
+        say(
+          b === "Head"
+            ? "hit-head"
+            : b === "Horse" || !mailed
+              ? "hit-flesh"
+              : "hit-mail",
+        );
+      }
+      if (b === "Horse") say("horse", 0.8);
+      else if (a > 12) say("pain", 0.85, 0.05);
+      break;
+    }
+    case "block":
+      say(a ? "block-shield" : "block-steel");
+      break;
+    case "stuck":
+      say(a ? "arrow-shield" : "arrow-ground");
+      break;
+    case "shot":
+      say(a ? "crossbow-loose" : "bow-loose");
+      break;
+    case "death":
+      say("death");
+      break;
+    case "captured":
+      if (by !== null) sound(by === state.team ? "captured" : "lost");
+      break;
+    case "wave":
+      if (by === state.team) sound("horn", { gain: 0.5 });
+      break;
+    default: {
+      const cue = {
+        parry: "parry",
+        kick: "kick",
+        clang: "clang",
+        shieldbreak: "shield-break",
+        impact: "stone-impact",
+        thrown: "horse",
+      }[kind];
+      if (cue) say(cue);
+    }
+  }
 }
+/** Boots and hooves near the listener. */
+let hoofs = 0;
+function footfalls(dt) {
+  world.fighters.forEach((f, i) => {
+    const s = state.actors[i];
+    if (!f || !s || f.steps === undefined) return;
+    if (s.mount === null && f.heard !== undefined && f.heard !== f.steps) {
+      sound(MAILED.includes(s.class) ? "step-heavy" : "step", {
+        at: s.p,
+        gain: i === state.me ? 0.55 : 0.45,
+      });
+      if (s.speed > 3) world.effects.emit("dust", s.p, null, 0.25);
+    }
+    f.heard = f.steps;
+    if (s.mount !== null && s.speed > 0.5) {
+      f.stride = (f.stride ?? 0) + (dt * s.speed) / (s.speed > 6 ? 0.95 : 0.62);
+      if (f.stride > 1) {
+        f.stride %= 1;
+        sound("hoof", { at: s.p, gain: 0.8 });
+        if (s.speed > 3) world.effects.emit("dust", s.p, null, 0.5);
+      }
+    }
+  });
+}
+let classes = [];
 function resize() {
   camera.aspect = innerWidth / innerHeight;
   camera.updateProjectionMatrix();
@@ -227,6 +298,7 @@ function enter(asAI, retry = false) {
   if (!ready) return;
   if (!retry) config = settings();
   menu = paused = hidden = false;
+  audio.pause(false);
   for (const id of ["menu", "shade", "panel", "caption"]) show(id, false);
   show("hud", false);
   show("loading", true);
@@ -242,7 +314,15 @@ function enter(asAI, retry = false) {
         show("hud", true);
         hud();
         show("loading", false);
-        sound("start", 0.26);
+        audio.unlock();
+        audio.scene({
+          arena: arena ? 1 : 0,
+          sea: world.field.sea ? 1 : 0,
+          night: +($("light").selectedIndex === 2),
+          battle: arena ? 0 : 1,
+        });
+        sound("horn", { gain: 0.5 });
+        if (!arena) sound("warcry", { gain: 0.6, delay: 1.2 });
         ready = true;
       } catch (e) {
         failure(e);
@@ -272,6 +352,7 @@ function preview() {
 }
 function dialog(end = false, tips = false) {
   paused = true;
+  audio.pause(true);
   release();
   document.exitPointerLock?.();
   show("panel", true);
@@ -313,6 +394,7 @@ function resume() {
   show("panel", false);
   paused = false;
   last = performance.now();
+  audio.pause(false);
   if (!watch && matchMedia("(pointer:fine)").matches) lock();
 }
 function lock() {
@@ -407,8 +489,8 @@ function bind() {
         show("hud", !hidden);
         break;
       case "KeyM":
-        muted = !muted;
-        message(muted ? "Muted" : "Sound on");
+        audio.muted = !audio.muted;
+        message(audio.muted ? "Muted" : "Sound on");
         break;
       case "Digit1":
       case "Digit2":
@@ -477,6 +559,7 @@ function bind() {
     motion.set(0, 0);
   };
 }
+const ahead = new T.Vector3();
 const clock = (t) =>
   Math.floor(t / 60) + ":" + String(Math.floor(t % 60)).padStart(2, "0");
 const key = (k) => Number(keys.has(k));
@@ -512,11 +595,11 @@ function step(dt) {
   }
   lastLife = !!me;
   if (menu) return;
-  for (const [kind, pos, attacker, victim, damage, part] of state.events) {
+  state.actors.forEach((s, i) => s && (classes[i] = s.class));
+  for (const event of state.events) {
+    const [kind, , attacker, victim, damage, part] = event;
     const involved = attacker === state.me || victim === state.me;
-    if (!involved && camera.position.distanceTo(new T.Vector3(...pos)) > 16)
-      continue;
-    sound(kind, involved ? 0.62 : 0.18);
+    hear(event);
     if (involved && ["hit", "parry", "block"].includes(kind)) {
       const taken = victim === state.me;
       message(
@@ -577,12 +660,20 @@ function compose(dt) {
     else camera.position.lerp(desired, 1 - Math.exp(-dt * 3.6));
     camera.lookAt(target);
     if (menu && innerWidth > 900) camera.rotateY(0.25);
+  } else if (cameraMode === 1) {
+    // Through his own eyes.
+    const eye = p.add(new T.Vector3(0, focus.mount === null ? 1.66 : 2.32, 0));
+    camera.rotation.set(pitch, yaw, 0, "YXZ");
+    camera.position
+      .set(0, 0.02, -0.1)
+      .applyQuaternion(camera.quaternion)
+      .add(eye);
   } else {
-    camera.rotation.set(pitch - (cameraMode === 1 ? 0 : 0.13), yaw, 0, "YXZ");
+    camera.rotation.set(pitch - 0.1, yaw, 0, "YXZ");
     const offset = new T.Vector3(
-      cameraMode === 1 ? 0 : Math.min(0.65, camera.aspect * 0.8),
-      cameraMode === 1 ? 0.12 : 0.46,
-      cameraMode === 1 ? -0.22 : cameraMode === 2 ? 5 : 2.85,
+      Math.min(0.82, camera.aspect * 0.8),
+      0.5,
+      cameraMode === 2 ? 5 : 2.5,
     ).applyQuaternion(camera.quaternion);
     camera.position
       .copy(pivot)
@@ -590,17 +681,18 @@ function compose(dt) {
         offset,
         game.camera(...pivot.toArray(), ...offset.toArray()),
       );
-    if (cameraMode !== 1 && s.ranged)
-      camera.lookAt(
-        pivot
-          .clone()
-          .addScaledVector(
-            new T.Vector3(0, 0, -1).applyEuler(
-              new T.Euler(pitch, yaw, 0, "YXZ"),
-            ),
-            28,
-          ),
-      );
+    // The crosshair sits where a blow or an arrow goes: on the line of aim, at the foe's distance.
+    const foe = living
+      .filter((o) => o.team !== s.team)
+      .reduce((d, o) => Math.min(d, Math.hypot(o.p[0] - p.x, o.p[2] - p.z)), 7);
+    const far = s.ranged ? 28 : T.MathUtils.clamp(foe, 1.4, 7);
+    reach += (far - reach) * (1 - Math.exp(-dt * 7));
+    camera.lookAt(
+      new T.Vector3(0, 0, -1)
+        .applyEuler(new T.Euler(pitch, yaw, 0, "YXZ"))
+        .multiplyScalar(reach)
+        .add(pivot),
+    );
   }
   camera.position.y += shake * Math.sin(elapsed * 196);
   shake *= Math.exp(-dt * 20);
@@ -744,9 +836,13 @@ function loop(t) {
     elapsed += dt;
     step(dt);
     compose(dt);
+    world.eyes = !menu && !watch && cameraMode === 1 ? state.me : -1;
     world.update(state, dt * speed, camera, $("light").selectedIndex);
-    const hero = world.fighters[state.me];
-    if (hero && !menu && !watch && cameraMode === 1) hero.group.visible = false;
+    if (!menu) {
+      footfalls(dt * speed);
+      audio.listen(camera.position, camera.getWorldDirection(ahead));
+      audio.time(speed);
+    }
     renderer.render(world.scene, camera);
     if (!menu && !hidden) hud();
     if (state.winner !== null) {
@@ -754,7 +850,7 @@ function loop(t) {
       if (ended > 1.55) {
         if (menu) preview();
         else {
-          sound("win");
+          sound(state.winner === state.team ? "victory" : "defeat");
           dialog(true);
         }
       }
@@ -787,9 +883,10 @@ async function start() {
   renderer.toneMappingExposure = 1.12;
   resize();
   window.addEventListener("resize", resize);
-  for (const [key, file] of Object.entries(soundFiles))
-    sounds[key] = new Audio("sounds/" + file);
-  assets = await arsenal(renderer);
+  audio.load();
+  addEventListener("pointerdown", () => audio.unlock());
+  addEventListener("keydown", () => audio.unlock());
+  [assets] = await Promise.all([arsenal(renderer), sceneryReady]);
   bind();
   ready = true;
   preview();

@@ -1,0 +1,1450 @@
+//! Hand-to-hand combat where the blade is a thing in the world.
+//!
+//! The mouse holds the weapon through a *dial*, a point in the unit disc of the fighter's view.
+//! Winding up, the dial says from which side the blow will come, at any angle. Released, the
+//! blade turns about the shoulder through the crosshair, and moving the mouse across its path
+//! bends the arc while moving along it drives the blade faster. Guarding, the dial moves the
+//! guard, and a blow is stopped only where the guarding blade or shield actually stands in its
+//! way. A guard raised just in time, or swept into the blow, parries it and opens the striker.
+//!
+//! Frames: x right, y up, -z forward; yaw turns to the left. `local` is a fighter's own frame.
+
+pub mod arms;
+pub mod body;
+pub mod mind;
+pub mod puppet;
+pub mod rig;
+pub mod tuning;
+
+pub use arms::{KITS, Kit};
+pub use body::{Body, Intent, Joints};
+pub use mind::{Mind, Mode};
+pub use tuning::Tuning;
+
+use glam::{Quat, Vec2, Vec3};
+
+pub const TICK: f32 = 1.0 / 120.0;
+const SUBSTEPS: usize = 4;
+pub const STAMINA: f32 = 100.0;
+pub const HEALTH: f32 = 100.0;
+/// How far past the crosshair a cut carries, radians.
+const FOLLOW: f32 = 1.35;
+/// Half the ring's width, metres.
+pub const RING: f32 = 9.0;
+
+/// One tick of a fighter's will.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Controls {
+    /// x strafes right, y forward.
+    pub movement: Vec2,
+    pub yaw: f32,
+    pub pitch: f32,
+    /// Held to wind up a cut, let go to strike.
+    pub strike: bool,
+    /// The same for a thrust.
+    pub thrust: bool,
+    pub guard: bool,
+    pub kick: bool,
+    pub dodge: bool,
+    pub sprint: bool,
+    /// The mouse this tick in dial units (1 moves the dial from its centre to its rim), y up.
+    pub mouse: Vec2,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Act {
+    Ready,
+    /// Bringing the weapon back; `held` counts from the moment it is there.
+    /// `held` becomes the charge. A cut let go at once turns into a thrust.
+    Wind {
+        t: f32,
+        held: f32,
+        thrust: bool,
+    },
+    Cut(Cut),
+    Recover {
+        t: f32,
+        dur: f32,
+        chain: bool,
+    },
+    Guard {
+        t: f32,
+        fresh: bool,
+    },
+    Stagger {
+        t: f32,
+        dur: f32,
+    },
+    Kick {
+        t: f32,
+        done: bool,
+    },
+    Dodge {
+        t: f32,
+        way: Vec3,
+    },
+    Dead {
+        t: f32,
+        fall: Vec3,
+    },
+}
+
+/// A blow under way.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Cut {
+    pub t: f32,
+    pub thrust: bool,
+    /// The axis the blade turns about, local.
+    pub axis: Vec3,
+    pub swept: f32,
+    /// Angle from the start of the arc to the crosshair.
+    pub front: f32,
+    pub bent: f32,
+    pub drive: f32,
+    pub charge: f32,
+    /// Slowed after biting into someone.
+    pub bite: f32,
+    /// Fighters already struck by this blow, as bits.
+    pub struck: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Zone {
+    Head,
+    Trunk,
+    Arm,
+    Leg,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum Event {
+    Swing {
+        who: usize,
+        heavy: bool,
+    },
+    /// A slash is wound up as far as it goes.
+    Charged {
+        who: usize,
+    },
+    Hit {
+        by: usize,
+        who: usize,
+        at: Vec3,
+        way: Vec3,
+        damage: f32,
+        zone: Zone,
+        speed: f32,
+        edge: bool,
+    },
+    Block {
+        by: usize,
+        who: usize,
+        at: Vec3,
+        shield: bool,
+        cost: f32,
+    },
+    Parry {
+        by: usize,
+        who: usize,
+        at: Vec3,
+        swept: bool,
+    },
+    Clash {
+        by: usize,
+        who: usize,
+        at: Vec3,
+    },
+    GuardBroken {
+        who: usize,
+    },
+    Kick {
+        by: usize,
+        who: usize,
+        at: Vec3,
+    },
+    Death {
+        who: usize,
+        by: usize,
+    },
+}
+
+#[derive(Clone, Debug)]
+pub struct Fighter {
+    pub kit: Kit,
+    pub team: usize,
+    pub home: Vec3,
+    pub pos: Vec3,
+    pub vel: Vec3,
+    pub yaw: f32,
+    pub pitch: f32,
+    pub health: f32,
+    pub stamina: f32,
+    winded: f32,
+    pub act: Act,
+    /// Where the mouse holds the weapon, in the unit disc.
+    pub dial: Vec2,
+    /// The dial's last clear direction.
+    pub side: Vec2,
+    flick: Vec2,
+    /// The weapon hand and the blade's direction, local.
+    pub hand: Vec3,
+    pub blade: Vec3,
+    /// The way the leading edge looks, local.
+    pub edge: Vec3,
+    pub shield: Vec3,
+    /// Seconds left to answer a parry with a quick blow.
+    pub riposte: f32,
+    guard_rest: f32,
+    /// Seconds in which a further blow staggers less.
+    steady: f32,
+    /// Strike pressed while the hands were busy.
+    pressed: f32,
+    pressed_thrust: bool,
+    was: Controls,
+    pub body: Body,
+    pub cloth: rig::Cloth,
+    /// Hilt, point and shield centre in the world, now and a tick ago.
+    pub arms: [Vec3; 3],
+    pub arms_before: [Vec3; 3],
+    pub mind: Mind,
+    pub controls: Controls,
+}
+
+fn rotate_toward(from: Vec3, to: Vec3, most: f32) -> Vec3 {
+    let angle = from.angle_between(to);
+    if angle <= most || angle < 1e-4 {
+        return to;
+    }
+    // Half a turn has no way of its own: bring the blade round overhead.
+    let axis = if angle > 2.4 {
+        from.cross(Vec3::Y + to * 0.3)
+    } else {
+        from.cross(to)
+    };
+    (Quat::from_axis_angle(axis.normalize_or(Vec3::X), most) * from).normalize()
+}
+
+/// How far the hand leads the blade and how long the arm is, `past` radians beyond the crosshair.
+fn arm_at(past: f32, front: f32) -> (f32, f32) {
+    if past < 0.0 {
+        let u = 1.0 + past / front;
+        (0.62 * (1.0 - u), 0.36 + 0.21 * smooth(u))
+    } else {
+        let u = past / FOLLOW;
+        (-0.45 * smooth(u), 0.57 - 0.15 * smooth(u))
+    }
+}
+
+fn smooth(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+pub(crate) fn wrap(a: f32) -> f32 {
+    let t = std::f32::consts::TAU;
+    (a + t * 0.5).rem_euclid(t) - t * 0.5
+}
+
+impl Fighter {
+    pub fn new(kit: Kit, team: usize, home: Vec3, yaw: f32, mind: Mind) -> Self {
+        let mut f = Self {
+            kit,
+            team,
+            home,
+            pos: home,
+            vel: Vec3::ZERO,
+            yaw,
+            pitch: 0.0,
+            health: HEALTH,
+            stamina: STAMINA,
+            winded: 0.0,
+            act: Act::Ready,
+            dial: Vec2::ZERO,
+            side: Vec2::new(0.8, 0.6),
+            flick: Vec2::ZERO,
+            hand: Vec3::ZERO,
+            blade: Vec3::Y,
+            edge: Vec3::NEG_Z,
+            shield: Vec3::ZERO,
+            riposte: 0.0,
+            guard_rest: 1.0,
+            steady: 0.0,
+            pressed: 0.0,
+            pressed_thrust: false,
+            was: Controls::default(),
+            body: Body::default(),
+            cloth: rig::Cloth::default(),
+            arms: [Vec3::ZERO; 3],
+            arms_before: [Vec3::ZERO; 3],
+            mind,
+            controls: Controls {
+                yaw,
+                ..Controls::default()
+            },
+        };
+        (f.hand, f.blade) = f.rest_pose();
+        f.shield = f.shield_pose();
+        f.place();
+        f.arms_before = f.arms;
+        f
+    }
+
+    pub fn alive(&self) -> bool {
+        !matches!(self.act, Act::Dead { .. })
+    }
+    pub fn turn(&self) -> Quat {
+        Quat::from_rotation_y(self.yaw)
+    }
+    pub fn forward(&self) -> Vec3 {
+        self.turn() * Vec3::NEG_Z
+    }
+    fn tilt(&self) -> Quat {
+        Quat::from_rotation_x(self.pitch)
+    }
+    pub fn busy(&self) -> bool {
+        matches!(self.act, Act::Wind { .. } | Act::Cut(_) | Act::Guard { .. })
+    }
+    /// From the middle of the body to the point at full stretch.
+    pub fn reach(&self) -> f32 {
+        self.kit.blade + 0.62
+    }
+    fn socket(&self) -> Vec3 {
+        if self.kit.two_handed {
+            Vec3::new(0.07, 1.34, -0.03)
+        } else {
+            Vec3::new(0.17, 1.38, 0.0)
+        }
+    }
+
+    fn rest_pose(&self) -> (Vec3, Vec3) {
+        if self.kit.name == "Spear" {
+            (
+                Vec3::new(0.2, 1.08, -0.2),
+                Vec3::new(-0.12, 0.12, -1.0).normalize(),
+            )
+        } else if self.kit.two_handed {
+            (
+                Vec3::new(0.12, 1.02, -0.34),
+                Vec3::new(-0.12, 0.8, -0.62).normalize(),
+            )
+        } else {
+            (
+                Vec3::new(0.24, 1.08, -0.34),
+                Vec3::new(-0.2, 0.72, -0.62).normalize(),
+            )
+        }
+    }
+
+    /// Hand and blade drawn back to strike from the dial's side.
+    fn chamber(&self, thrust: bool) -> (Vec3, Vec3) {
+        let f = self.tilt() * Vec3::NEG_Z;
+        if thrust {
+            let back = if self.kit.name == "Spear" { 0.16 } else { 0.04 };
+            return (Vec3::new(0.23, 1.2, back), f);
+        }
+        let s = self.tilt() * self.side.extend(0.0);
+        let back = (105.0 - 38.0 * (-self.side.y).max(0.0)).to_radians();
+        let blade = f * back.cos() + s * back.sin();
+        let axis = s.cross(f).normalize();
+        let arm = Quat::from_axis_angle(axis, 0.62) * blade;
+        (self.socket() + arm * 0.36, blade)
+    }
+
+    /// Hand and blade covering the dial's side: the blade stands across the line from the
+    /// chest to that side.
+    fn guard_pose(&self) -> (Vec3, Vec3) {
+        let u = self.side;
+        let mut along = Vec2::new(-u.y, u.x);
+        if along.y - 0.6 * along.x < 0.0 {
+            along = -along;
+        }
+        let out = self.dial.length().clamp(0.0, 1.0);
+        let centre = Vec3::new(-0.04 + 0.3 * u.x * out, 1.27 + 0.33 * u.y * out, -0.5);
+        let blade = Vec3::new(along.x, along.y, -0.18).normalize();
+        let grip = (self.kit.blade * 0.45).min(0.5);
+        (centre - blade * grip, blade)
+    }
+
+    fn shield_pose(&self) -> Vec3 {
+        match self.act {
+            Act::Guard { .. } => {
+                let d = self.dial;
+                Vec3::new(-0.03 + 0.2 * d.x, 1.24 + 0.27 * d.y, -0.46)
+            }
+            _ => Vec3::new(-0.27, 1.14, -0.26),
+        }
+    }
+
+    /// The way the shield faces, local.
+    pub fn shield_facing(&self) -> Vec3 {
+        Vec3::new(self.shield.x * 1.5, (self.shield.y - 1.2) * 0.6, -1.0).normalize()
+    }
+
+    fn place(&mut self) {
+        self.arms_before = self.arms;
+        let t = self.turn();
+        self.arms = [
+            self.pos + t * self.hand,
+            self.pos + t * (self.hand + self.blade * self.kit.blade),
+            self.pos + t * self.shield,
+        ];
+    }
+
+    fn spend(&mut self, amount: f32) {
+        self.stamina = (self.stamina - amount).max(0.0);
+        self.winded = 0.55;
+    }
+
+    fn hold_dial(&mut self, mouse: Vec2) {
+        self.dial = (self.dial + mouse).clamp_length_max(1.0);
+        if self.dial.length() > 0.2 {
+            self.side = self.dial.normalize();
+        }
+    }
+
+    fn begin_wind(&mut self, thrust: bool) {
+        let chained = matches!(self.act, Act::Recover { chain: true, .. });
+        if self.flick.length() > 0.12 {
+            self.side = self.flick.normalize();
+        } else if chained {
+            // The blade already lies on this side: go again from here.
+            let b = Vec2::new(self.blade.x, self.blade.y);
+            self.side = b.normalize_or(self.side);
+        }
+        self.dial = self.side;
+        self.pressed = 0.0;
+        self.act = Act::Wind {
+            t: 0.0,
+            held: 0.0,
+            thrust,
+        };
+    }
+
+    /// Hands, weapon and stamina for one tick.
+    fn wield(&mut self, i: usize, tune: &Tuning, dt: f32, events: &mut Vec<Event>) {
+        let c = self.controls;
+        let mouse = c.mouse * tune.dial_speed;
+        self.flick = self.flick * (-dt * 8.0).exp() + mouse;
+        self.riposte -= dt;
+        self.pressed -= dt;
+        self.winded -= dt;
+        self.guard_rest += dt;
+        self.steady -= dt;
+        if (c.strike && !self.was.strike) || (c.thrust && !self.was.thrust) {
+            self.pressed = 0.28;
+            self.pressed_thrust = c.thrust;
+        }
+        if self.winded <= 0.0 {
+            let rate = if matches!(self.act, Act::Guard { .. }) {
+                9.0
+            } else {
+                26.0
+            };
+            self.stamina = (self.stamina + rate * dt).min(STAMINA);
+        }
+        let tired = if self.stamina < 15.0 { 0.78 } else { 1.0 };
+        let kit = self.kit;
+        let kick = c.kick && !self.was.kick;
+        let dodge = c.dodge && !self.was.dodge && self.stamina > 12.0;
+
+        // Free hands take up whatever is asked.
+        let free = match self.act {
+            Act::Ready => true,
+            Act::Recover { chain, .. } => chain,
+            // Reeling, the guard comes up before anything else does.
+            Act::Stagger { t, dur } => t > dur * 0.55 && c.guard && t > 0.12,
+            _ => false,
+        };
+        if free || matches!(self.act, Act::Guard { .. }) {
+            if dodge {
+                self.spend(16.0);
+                let way = if c.movement.length() > 0.2 {
+                    self.turn() * Vec3::new(c.movement.x, 0.0, -c.movement.y).normalize()
+                } else {
+                    -self.forward()
+                };
+                self.act = Act::Dodge { t: 0.0, way };
+            } else if kick {
+                self.spend(10.0);
+                self.act = Act::Kick {
+                    t: 0.0,
+                    done: false,
+                };
+            } else if self.pressed > 0.0 {
+                let thrust = self.pressed_thrust;
+                self.begin_wind(thrust);
+            } else if free && c.guard {
+                let fresh = self.guard_rest > 0.3;
+                self.dial = self.flick.clamp_length_max(1.0);
+                if self.flick.length() > 0.12 {
+                    self.side = self.flick.normalize();
+                    self.dial = self.side;
+                }
+                self.act = Act::Guard { t: 0.0, fresh };
+            }
+        }
+
+        let (rest_hand, rest_blade) = self.rest_pose();
+        let bring = kit.ready * tune.windup_speed * tired;
+        match self.act {
+            Act::Ready | Act::Dodge { .. } | Act::Stagger { .. } | Act::Kick { .. } => {
+                self.settle(rest_hand, rest_blade, bring * 0.7, 11.0, dt);
+            }
+            Act::Dead { .. } => self.settle(
+                rest_hand,
+                Vec3::new(0.3, -0.8, -0.5).normalize(),
+                5.0,
+                5.0,
+                dt,
+            ),
+            Act::Recover { ref mut t, dur, .. } => {
+                *t += dt;
+                let over = *t >= dur;
+                self.settle(rest_hand, rest_blade, bring * 0.45, 6.0, dt);
+                if over {
+                    self.act = Act::Ready;
+                }
+            }
+            Act::Wind { t, held, thrust } => {
+                self.hold_dial(mouse);
+                // One button: a tap stabs, a hold winds up a slash.
+                let tapping = !thrust && t < tune.tap_time;
+                let thrust = thrust || tapping && !c.strike;
+                let quick = if self.riposte > 0.0 { 2.0 } else { 1.0 };
+                // The time a foe has to read the blow.
+                let read = if thrust { 0.85 } else { 1.0 };
+                let least = tune.windup_time * kit.weight.sqrt() * read / quick;
+                let (hand, blade) = self.chamber(thrust);
+                // Until it is clear which, the weapon only starts back.
+                let keen = if tapping && !thrust { 0.45 } else { 1.0 } * quick;
+                self.settle(hand, blade, bring * keen, 15.0 * keen, dt);
+                let there = self.blade.angle_between(blade) < 0.25 && t > least;
+                let full = tune.charge_time;
+                if there && held < full && held + dt >= full && !thrust {
+                    events.push(Event::Charged { who: i });
+                }
+                let held = if there { held + dt } else { held };
+                if held > full + 0.5 {
+                    self.spend(14.0 * dt);
+                }
+                self.act = Act::Wind {
+                    t: t + dt,
+                    held,
+                    thrust,
+                };
+                let holding = if thrust { c.thrust } else { c.strike };
+                if c.guard && !self.was.guard {
+                    // A feint.
+                    self.spend(4.0);
+                    self.act = Act::Guard {
+                        t: 0.0,
+                        fresh: self.guard_rest > 0.3,
+                    };
+                } else if there && !holding {
+                    let aim = self.tilt() * Vec3::NEG_Z;
+                    self.spend(if thrust { 8.0 } else { 9.0 } * kit.weight.sqrt());
+                    self.act = Act::Cut(Cut {
+                        t: 0.0,
+                        thrust,
+                        axis: self.blade.cross(aim).normalize_or(Vec3::Y),
+                        swept: 0.0,
+                        front: self.blade.angle_between(aim).max(0.3),
+                        bent: 0.0,
+                        drive: 0.0,
+                        charge: if thrust { 0.0 } else { (held / full).min(1.0) },
+                        bite: 1.0,
+                        struck: 0,
+                    });
+                    events.push(Event::Swing {
+                        who: i,
+                        heavy: kit.weight > 1.3 || held > 0.4,
+                    });
+                }
+            }
+            Act::Cut(mut cut) => {
+                cut.t += dt;
+                let over = if cut.thrust {
+                    self.push_point(&mut cut, mouse, tune, tired, dt)
+                } else {
+                    self.turn_blade(&mut cut, mouse, tune, tired, dt)
+                };
+                self.act = if over {
+                    // A thrust into the air leaves the arm out longer.
+                    let late = if cut.thrust && cut.struck == 0 {
+                        0.16
+                    } else {
+                        0.0
+                    };
+                    Act::Recover {
+                        t: 0.0,
+                        dur: 0.24 + 0.1 * kit.weight + late,
+                        chain: true,
+                    }
+                } else {
+                    Act::Cut(cut)
+                };
+            }
+            Act::Guard { t, fresh } => {
+                self.hold_dial(mouse);
+                if kit.shield.is_none() {
+                    let (hand, blade) = self.guard_pose();
+                    self.settle(hand, blade, bring * 1.9, 24.0, dt);
+                } else {
+                    self.settle(rest_hand, rest_blade, bring * 0.7, 11.0, dt);
+                }
+                self.act = Act::Guard { t: t + dt, fresh };
+                if !c.guard {
+                    self.guard_rest = 0.0;
+                    self.act = Act::Ready;
+                }
+            }
+        }
+        let to = self.shield_pose();
+        self.shield += (to - self.shield) * (1.0 - (-18.0 * dt).exp());
+
+        // Clocks of what the hands do not decide.
+        match &mut self.act {
+            Act::Stagger { t, dur } => {
+                *t += dt;
+                if *t >= *dur {
+                    self.act = Act::Ready;
+                }
+            }
+            Act::Kick { t, .. } => {
+                *t += dt;
+                if *t >= 0.52 {
+                    self.act = Act::Ready;
+                }
+            }
+            Act::Dodge { t, .. } => {
+                *t += dt;
+                if *t >= 0.26 {
+                    self.act = Act::Ready;
+                }
+            }
+            Act::Dead { t, .. } => *t += dt,
+            _ => {}
+        }
+        self.was = c;
+    }
+
+    fn settle(&mut self, hand: Vec3, blade: Vec3, turn: f32, rate: f32, dt: f32) {
+        self.hand += (hand - self.hand) * (1.0 - (-rate * dt).exp());
+        // Quick at first, easing onto the line.
+        let gap = self.blade.angle_between(blade);
+        self.blade = rotate_toward(self.blade, blade, turn * dt * (gap * 3.0).clamp(0.15, 1.0));
+    }
+
+    /// A cut: the blade turns about the shoulder, the hand leading it early and trailing late.
+    fn turn_blade(
+        &mut self,
+        cut: &mut Cut,
+        mouse: Vec2,
+        tune: &Tuning,
+        tired: f32,
+        dt: f32,
+    ) -> bool {
+        // The mouse along and across the blade's motion, as seen.
+        let going = cut.axis.cross(self.blade);
+        let e = Vec2::new(going.x, going.y).normalize_or_zero();
+        let along = mouse.dot(e) / dt / 7.0;
+        cut.drive += (along.clamp(-0.6, 1.0) - cut.drive) * (1.0 - (-25.0 * dt).exp());
+        let bend = -mouse.dot(e.perp()) * 1.5 * tune.steer;
+        let most = tune.steer_limit.to_radians();
+        let bend = bend
+            .clamp(-8.0 * dt, 8.0 * dt)
+            .clamp(-most - cut.bent, most - cut.bent);
+        cut.bent += bend;
+        cut.axis = (Quat::from_axis_angle(self.blade, bend) * cut.axis).normalize();
+
+        let past = cut.swept - cut.front;
+        let speed = self.kit.swing
+            * tune.swing_speed
+            * tired
+            * (0.92 + 0.12 * cut.charge)
+            * (0.12 + 0.88 * smooth(cut.t / 0.12))
+            * (1.0 + tune.pull * cut.drive)
+            * (1.0 - 0.6 * smooth((past - 0.75) / (FOLLOW - 0.75)))
+            * cut.bite;
+        self.blade = (Quat::from_axis_angle(cut.axis, speed * dt) * self.blade).normalize();
+        cut.swept += speed * dt;
+        let past = cut.swept - cut.front;
+        let (lead, stretch) = arm_at(past, cut.front);
+        let arm = Quat::from_axis_angle(cut.axis, lead) * self.blade;
+        let hand = self.socket() + arm * stretch;
+        self.hand += (hand - self.hand) * (1.0 - (-60.0 * dt).exp());
+        past >= FOLLOW
+    }
+
+    /// A thrust: the hand drives the point out along the blade, the mouse leading it aside.
+    fn push_point(
+        &mut self,
+        cut: &mut Cut,
+        mouse: Vec2,
+        tune: &Tuning,
+        tired: f32,
+        dt: f32,
+    ) -> bool {
+        let limit = 0.2f32;
+        let m = (mouse * 0.8 * tune.steer).clamp_length_max(5.0 * dt);
+        let aim = self.tilt() * Vec3::NEG_Z;
+        let blade = (self.blade + Vec3::new(m.x, m.y, 0.0)).normalize();
+        if blade.angle_between(aim) < limit {
+            self.blade = blade;
+        }
+        let dur = 0.17 / (tune.swing_speed * tired) * (0.7 + 0.3 * self.kit.weight);
+        let u = cut.t / dur;
+        let back = self.chamber(true).0;
+        let fore = self.socket().lerp(Vec3::new(0.0, 1.36, 0.0), 0.5) + self.blade * 0.6;
+        let s = if u < 1.0 {
+            u * u * (1.6 - 0.6 * u)
+        } else {
+            1.0
+        };
+        self.hand = back.lerp(fore, s * cut.bite.max(0.8));
+        cut.swept = u.min(1.0);
+        u > 1.5
+    }
+
+    fn walk(&mut self, tune: &Tuning, dt: f32) {
+        let c = self.controls;
+        let mut wish = c.movement.clamp_length_max(1.0);
+        let mut speed = 3.1 * tune.move_speed;
+        speed *= match self.act {
+            Act::Ready => 1.0,
+            Act::Wind { .. } => 0.8,
+            Act::Cut(_) => 0.75,
+            Act::Guard { .. } => 0.68,
+            Act::Recover { .. } => 0.7,
+            Act::Stagger { .. } | Act::Kick { .. } => 0.15,
+            Act::Dodge { .. } => 0.0,
+            Act::Dead { .. } => 0.0,
+        };
+        if c.sprint && wish.y > 0.3 && self.act == Act::Ready && self.stamina > 5.0 {
+            speed *= 1.7;
+            self.spend(9.0 * dt);
+        }
+        if wish.y < 0.0 {
+            wish.y *= 0.8;
+        }
+        let want = self.turn() * Vec3::new(wish.x, 0.0, -wish.y) * speed;
+        let grip = match self.act {
+            Act::Stagger { .. } => 7.0,
+            Act::Cut(_) => 9.0,
+            _ => 20.0,
+        };
+        let change = want - self.vel;
+        self.vel += change.clamp_length_max(grip * dt);
+        if let Act::Dodge { t, way } = self.act {
+            self.vel = way * 5.6 * (1.0 - 0.6 * smooth(t / 0.26));
+        }
+        self.pos += self.vel * dt;
+        self.pos.x = self.pos.x.clamp(-RING, RING);
+        self.pos.z = self.pos.z.clamp(-RING, RING);
+    }
+
+    fn pose(&mut self, dt: f32) {
+        let hold = self.hand;
+        let left = if self.kit.shield.is_some() {
+            self.shield + Vec3::new(0.0, 0.0, 0.07)
+        } else if self.kit.two_handed {
+            let gap = if self.kit.name == "Spear" {
+                -0.55
+            } else {
+                0.24
+            };
+            hold - self.blade * gap
+        } else {
+            match self.act {
+                Act::Guard { .. } => hold - self.blade * 0.12 + Vec3::new(-0.05, 0.02, 0.05),
+                _ => Vec3::new(-0.26, 1.12, -0.2),
+            }
+        };
+        let mut twist = -self.blade.x * 0.25;
+        let mut lean = (0.0, 0.06);
+        let mut sink = 0.02;
+        let mut kick = 0.0;
+        match self.act {
+            Act::Wind { .. } => {
+                twist = -self.side.x * 0.62;
+                lean = (self.side.x * 0.06, -0.05);
+                sink = 0.05;
+            }
+            Act::Cut(c) => {
+                twist = -self.blade.x * 0.75;
+                lean = (-self.blade.x * 0.08, 0.2);
+                sink = 0.07;
+                if c.thrust {
+                    twist = 0.5;
+                }
+            }
+            Act::Guard { .. } => {
+                lean = (0.0, 0.1);
+                sink = 0.055;
+            }
+            Act::Stagger { t, dur } => {
+                lean = (0.0, -0.28 * (1.0 - t / dur));
+                sink = 0.07;
+            }
+            Act::Kick { t, .. } => {
+                kick = (t / 0.52).min(1.0);
+                lean = (0.0, -0.2);
+            }
+            _ => {}
+        }
+        let (fallen, fall) = match self.act {
+            Act::Dead { t, fall } => ((t / 0.7).min(1.0), fall),
+            _ => (0.0, Vec3::X),
+        };
+        // The edge leads the cut and otherwise looks at the foe.
+        let lead = match self.act {
+            Act::Cut(c) if !c.thrust => c.axis.cross(self.blade),
+            Act::Wind { thrust: false, .. } => self
+                .blade
+                .cross(self.tilt() * Vec3::NEG_Z)
+                .cross(self.blade),
+            _ => Vec3::new(0.0, -0.35, -1.0),
+        };
+        let lead = (lead - self.blade * lead.dot(self.blade)).normalize_or(self.edge);
+        self.edge = rotate_toward(self.edge, lead, 22.0 * dt);
+        let off = if self.kit.shield.is_some() {
+            Some(Vec3::Y)
+        } else if self.kit.two_handed {
+            Some(self.blade)
+        } else {
+            None
+        };
+        let intent = Intent {
+            pos: self.pos,
+            vel: self.vel,
+            yaw: self.yaw,
+            pitch: self.pitch,
+            hands: [hold, left],
+            holds: [Some(self.blade), off],
+            twist,
+            sink,
+            lean,
+            kick,
+            fallen,
+            fall,
+            ..Intent::default()
+        };
+        self.body.update(&intent, dt);
+        self.cloth.update(self.vel, dt);
+    }
+
+    /// The figure's joints, as [`rig::palette`], in the world.
+    pub fn palette(&self) -> Vec<glam::Mat4> {
+        let (j, t) = (&self.body.joints, self.turn());
+        let down = !self.alive();
+        let held = rig::Held {
+            weapon: Some((
+                j.hand[0],
+                if down {
+                    self.body.frames.grip[0]
+                } else {
+                    t * self.blade
+                },
+                t * self.edge,
+            )),
+            shield: self.kit.shield.map(|_| {
+                if down {
+                    (j.hand[1], Vec3::Y, self.body.frames.fingers[1])
+                } else {
+                    (j.hand[1], t * self.shield_facing(), Vec3::Y)
+                }
+            }),
+            bow: None,
+        };
+        rig::palette(&self.body, &held, &self.cloth, None, Vec3::ZERO)
+    }
+
+    /// Where the point will go if the slash is let go now, or what is left of one under way.
+    pub fn path(&self) -> Vec<Vec3> {
+        let aim = self.tilt() * Vec3::NEG_Z;
+        let (blade, axis, front, done) = match self.act {
+            Act::Wind { thrust: false, .. } => {
+                let blade = self.chamber(false).1;
+                let axis = blade.cross(aim).normalize_or(Vec3::Y);
+                (blade, axis, blade.angle_between(aim).max(0.3), 0.0)
+            }
+            Act::Cut(c) if !c.thrust => (self.blade, c.axis, c.front, c.swept),
+            _ => return vec![],
+        };
+        let whole = front + FOLLOW;
+        (0..=20)
+            .map(|k| {
+                let go = (whole - done).max(0.0) * k as f32 / 20.0;
+                let blade = Quat::from_axis_angle(axis, go) * blade;
+                let (lead, stretch) = arm_at(done + go - front, front);
+                let hand = self.socket() + Quat::from_axis_angle(axis, lead) * blade * stretch;
+                self.pos + self.turn() * (hand + blade * self.kit.blade)
+            })
+            .collect()
+    }
+
+    /// (zone, from, to, radius) of everything a blade can bite.
+    pub fn volumes(&self) -> [(Zone, Vec3, Vec3, f32); 9] {
+        let j = &self.body.joints;
+        [
+            (
+                Zone::Head,
+                j.neck + (j.head - j.neck) * 0.6,
+                j.head + Vec3::Y * 0.05,
+                0.115,
+            ),
+            (Zone::Trunk, j.pelvis, j.neck - Vec3::Y * 0.07, 0.165),
+            (Zone::Arm, j.shoulder[0], j.elbow[0], 0.055),
+            (Zone::Arm, j.shoulder[1], j.elbow[1], 0.055),
+            (Zone::Arm, j.elbow[0], j.hand[0], 0.05),
+            (Zone::Arm, j.elbow[1], j.hand[1], 0.05),
+            (Zone::Leg, j.hip[0], j.knee[0], 0.085),
+            (Zone::Leg, j.hip[1], j.knee[1], 0.085),
+            (Zone::Leg, j.knee[0].lerp(j.knee[1], 0.0), j.foot[0], 0.07),
+        ]
+    }
+}
+
+/// Closest approach of segments `a` and `b`: distance and the place along each.
+pub fn nearest(a0: Vec3, a1: Vec3, b0: Vec3, b1: Vec3) -> (f32, f32, f32) {
+    let (d1, d2, r) = (a1 - a0, b1 - b0, a0 - b0);
+    let (a, e, f) = (d1.dot(d1).max(1e-9), d2.dot(d2).max(1e-9), d2.dot(r));
+    let (b, c) = (d1.dot(d2), d1.dot(r));
+    let denom = a * e - b * b;
+    let mut s = if denom > 1e-9 {
+        ((b * f - c * e) / denom).clamp(0.0, 1.0)
+    } else {
+        0.5
+    };
+    let mut t = (b * s + f) / e;
+    if !(0.0..=1.0).contains(&t) {
+        t = t.clamp(0.0, 1.0);
+        s = ((b * t - c) / a).clamp(0.0, 1.0);
+    }
+    ((a0 + d1 * s - b0 - d2 * t).length(), s, t)
+}
+
+enum Contact {
+    Shield {
+        who: usize,
+        at: Vec3,
+        s: f32,
+    },
+    Blade {
+        who: usize,
+        at: Vec3,
+        s: f32,
+    },
+    Flesh {
+        who: usize,
+        at: Vec3,
+        s: f32,
+        zone: Zone,
+    },
+}
+
+pub struct Ring {
+    pub fighters: Vec<Fighter>,
+    pub tuning: Tuning,
+    pub events: Vec<Event>,
+    pub time: f32,
+    /// Seconds after which the fallen stand up again at their place; none leaves them.
+    pub revive: Option<f32>,
+}
+
+impl Ring {
+    pub fn new(fighters: Vec<Fighter>, tuning: Tuning) -> Self {
+        let mut r = Self {
+            fighters,
+            tuning,
+            events: vec![],
+            time: 0.0,
+            revive: Some(2.2),
+        };
+        for f in &mut r.fighters {
+            f.pose(TICK);
+        }
+        r
+    }
+
+    /// The nearest living foe of `i`.
+    pub fn foe(&self, i: usize) -> Option<usize> {
+        let me = &self.fighters[i];
+        (0..self.fighters.len())
+            .filter(|&j| self.fighters[j].team != me.team && self.fighters[j].alive())
+            .min_by(|&a, &b| {
+                let d = |k: usize| self.fighters[k].pos.distance_squared(me.pos);
+                d(a).total_cmp(&d(b))
+            })
+    }
+
+    /// How far a player's view should turn this tick to keep facing the foe while the mouse is
+    /// on the weapon: (yaw, pitch).
+    pub fn facing_help(&self, i: usize, dt: f32) -> (f32, f32) {
+        let me = &self.fighters[i];
+        let Some(foe) = self.foe(i).map(|j| &self.fighters[j]) else {
+            return (0.0, 0.0);
+        };
+        let to = foe.body.joints.chest - (me.pos + Vec3::Y * 1.38);
+        let flat = Vec2::new(to.x, to.z).length();
+        if !me.busy() || flat > 5.0 {
+            return (0.0, 0.0);
+        }
+        let yaw = wrap((-to.x).atan2(-to.z) - me.yaw);
+        if yaw.abs() > 1.7 {
+            return (0.0, 0.0);
+        }
+        let pitch = (to.y / flat.max(0.5)).atan() - me.pitch;
+        let k = (1.0 - (-14.0 * self.tuning.face_assist * dt).exp()) * self.tuning.face_assist;
+        (yaw * k, pitch * k * 0.5)
+    }
+
+    /// Advances by [`TICK`]. Fighters with a mind of their own overwrite their controls.
+    pub fn tick(&mut self) {
+        let dt = TICK;
+        self.time += dt;
+        for i in 0..self.fighters.len() {
+            if let Some(c) = mind::think(self, i, dt) {
+                self.fighters[i].controls = c;
+            }
+        }
+        if self.tuning.guard_assist > 0.0 {
+            for i in 0..self.fighters.len() {
+                self.help_guard(i, dt);
+            }
+        }
+        let tune = self.tuning.clone();
+        for i in 0..self.fighters.len() {
+            let foe = self.foe(i).map(|j| self.fighters[j].pos);
+            let f = &mut self.fighters[i];
+            if !f.alive() {
+                f.controls = Controls {
+                    yaw: f.yaw,
+                    ..Controls::default()
+                };
+            }
+            f.yaw = f.controls.yaw;
+            f.pitch = f.controls.pitch.clamp(-1.2, 1.2);
+            let was_cut = matches!(f.act, Act::Cut(_));
+            f.wield(i, &tune, dt, &mut self.events);
+            if !was_cut
+                && matches!(f.act, Act::Cut(_))
+                && let Some(foe) = foe
+            {
+                // Step into a foe just out of reach.
+                let gap = (foe - f.pos).length() - (f.reach() - 0.25);
+                if gap > -0.3 && gap < 1.3 && f.controls.movement.y > -0.1 {
+                    f.vel += (foe - f.pos).normalize_or_zero()
+                        * (1.2 + gap).clamp(0.0, 2.4)
+                        * tune.lunge;
+                }
+            }
+            f.walk(&tune, dt);
+        }
+        self.part();
+        for f in &mut self.fighters {
+            f.pose(dt);
+            f.place();
+        }
+        for i in 0..self.fighters.len() {
+            self.kick(i);
+            self.strike(i, dt);
+        }
+        if let Some(wait) = self.revive {
+            for f in &mut self.fighters {
+                if matches!(f.act, Act::Dead { t, .. } if t > wait) {
+                    let mind = f.mind.clone();
+                    *f = Fighter::new(f.kit, f.team, f.home, f.yaw, mind);
+                    f.pose(dt);
+                }
+            }
+        }
+    }
+
+    /// Bodies keep out of each other.
+    fn part(&mut self) {
+        for i in 0..self.fighters.len() {
+            for j in 0..i {
+                if !self.fighters[i].alive() || !self.fighters[j].alive() {
+                    continue;
+                }
+                let d = (self.fighters[i].pos - self.fighters[j].pos).with_y(0.0);
+                let gap = 0.62 - d.length();
+                if gap > 0.0 {
+                    let push = d.normalize_or(Vec3::X) * gap * 0.5;
+                    self.fighters[i].pos += push;
+                    self.fighters[j].pos -= push;
+                }
+            }
+        }
+    }
+
+    /// Turns a guard toward the blow coming at it, as much as the tuning helps.
+    fn help_guard(&mut self, i: usize, dt: f32) {
+        if !matches!(self.fighters[i].act, Act::Guard { .. }) {
+            return;
+        }
+        if let Some((side, _)) = self.threat(i) {
+            let f = &mut self.fighters[i];
+            let k = 1.0 - (-14.0 * self.tuning.guard_assist * dt).exp();
+            f.dial = f.dial.lerp(side, k).clamp_length_max(1.0);
+        }
+    }
+
+    /// The blow winding up or coming at `i`: the side it comes from in `i`'s view, and whether
+    /// it is already on its way.
+    pub fn threat(&self, i: usize) -> Option<(Vec2, bool)> {
+        let me = &self.fighters[i];
+        let mut best: Option<(f32, Vec2, bool)> = None;
+        for f in &self.fighters {
+            let loose = match f.act {
+                Act::Cut(c) if c.thrust || c.swept < c.front + 0.35 => true,
+                Act::Wind { .. } => false,
+                _ => continue,
+            };
+            let to = me.pos - f.pos;
+            let d = to.length();
+            if f.team == me.team || d > f.reach() + 1.4 || f.forward().dot(to) < 0.5 * d {
+                continue;
+            }
+            let thrust = matches!(
+                f.act,
+                Act::Wind { thrust: true, .. } | Act::Cut(Cut { thrust: true, .. })
+            );
+            let side = if thrust {
+                Vec2::ZERO
+            } else {
+                // Where the point is now, seen from the defender's chest.
+                let at = f.arms[1].lerp(f.arms[0], 0.35) - (me.pos + Vec3::Y * 1.3);
+                let local = me.turn().inverse() * at;
+                let seen = Vec2::new(local.x, local.y).normalize_or_zero();
+                let mirrored = Vec2::new(-f.side.x, f.side.y);
+                if loose {
+                    seen.lerp(mirrored, 0.35)
+                } else {
+                    mirrored
+                }
+            };
+            if best.is_none_or(|b| d < b.0) {
+                best = Some((d, side, loose));
+            }
+        }
+        best.map(|(_, s, l)| (s, l))
+    }
+
+    fn kick(&mut self, i: usize) {
+        let Act::Kick { t, done: false } = self.fighters[i].act else {
+            return;
+        };
+        if t < 0.2 {
+            return;
+        }
+        self.fighters[i].act = Act::Kick { t, done: true };
+        let (pos, fwd, team) = {
+            let f = &self.fighters[i];
+            (f.pos, f.forward(), f.team)
+        };
+        let hit = (0..self.fighters.len()).find(|&j| {
+            let v = &self.fighters[j];
+            let d = v.pos - pos;
+            v.team != team && v.alive() && d.length() < 1.35 && fwd.dot(d.normalize_or_zero()) > 0.7
+        });
+        if let Some(j) = hit {
+            let v = &mut self.fighters[j];
+            let guarding = matches!(v.act, Act::Guard { .. });
+            v.vel += fwd * 3.2;
+            v.body.jolt(fwd * 1.6);
+            v.spend(if guarding { 28.0 } else { 12.0 });
+            v.act = Act::Stagger {
+                t: 0.0,
+                dur: if guarding { 0.85 } else { 0.45 },
+            };
+            let at = v.pos + Vec3::Y * 0.95;
+            self.events.push(Event::Kick { by: i, who: j, at });
+        }
+    }
+
+    /// Sweeps `i`'s weapon through this tick and settles the first thing it meets.
+    fn strike(&mut self, i: usize, dt: f32) {
+        let me = &self.fighters[i];
+        let Act::Cut(cut) = me.act else { return };
+        if !cut.thrust && cut.swept < 0.35 {
+            return;
+        }
+        if cut.thrust && !(0.15..1.0).contains(&cut.swept) {
+            return;
+        }
+        let [h0, p0, _] = me.arms_before;
+        let [h1, p1, _] = me.arms;
+        let mut found = None;
+        for k in 1..=SUBSTEPS {
+            let u = k as f32 / SUBSTEPS as f32;
+            let (h, p) = (h0.lerp(h1, u), p0.lerp(p1, u));
+            found = self.meet(i, &cut, h, p);
+            if found.is_some() {
+                break;
+            }
+        }
+        let Some(contact) = found else { return };
+        let speed_at = |s: f32| (h1.lerp(p1, s) - h0.lerp(p0, s)) / dt;
+        let kit = me.kit;
+        // Full force is a sword's edge at speed: about 12 m/s near the point.
+        let force = |v: f32| {
+            if cut.thrust {
+                (v / 5.0).clamp(0.0, 1.5)
+            } else {
+                (v / 12.0).clamp(0.0, 1.6)
+            }
+        };
+        match contact {
+            Contact::Shield { who, at, s } | Contact::Blade { who, at, s } => {
+                let shield = matches!(contact, Contact::Shield { .. });
+                let v = speed_at(s);
+                let power = force(v.length()) * kit.weight * (1.0 + 0.6 * cut.charge);
+                self.stopped(i, who, at, shield, v, power);
+            }
+            Contact::Flesh { who, at, s, zone } => {
+                let v = speed_at(s) - self.fighters[who].vel;
+                let edge = s >= kit.edge_from;
+                let base = if cut.thrust { kit.thrust } else { kit.cut };
+                let zone_factor = match zone {
+                    Zone::Head => 1.7,
+                    Zone::Trunk => 1.0,
+                    Zone::Leg => 0.75,
+                    Zone::Arm => 0.65,
+                };
+                let damage = base
+                    * force(v.length()).powf(1.4)
+                    * (0.9 + self.tuning.charge * cut.charge)
+                    * if edge { 1.0 } else { 0.3 }
+                    * zone_factor
+                    * self.tuning.damage;
+                if let Act::Cut(c) = &mut self.fighters[i].act {
+                    c.struck |= 1 << who;
+                    c.bite *= if cut.thrust { 0.8 } else { 0.55 };
+                }
+                self.wound(i, who, at, v, damage, zone, edge);
+            }
+        }
+    }
+
+    fn meet(&self, i: usize, cut: &Cut, h: Vec3, p: Vec3) -> Option<Contact> {
+        let me = &self.fighters[i];
+        let size = self.tuning.guard_size;
+        let foes = || {
+            self.fighters.iter().enumerate().filter(move |(j, v)| {
+                v.team != me.team
+                    && v.alive()
+                    && cut.struck & (1 << j) == 0
+                    && v.pos.distance(me.pos) < me.reach() + 1.5
+            })
+        };
+        for (who, v) in foes() {
+            let facing = v.turn() * v.shield_facing();
+            // Carried low it covers less, and an arm busy striking holds it aside.
+            let cover = match v.act {
+                Act::Guard { .. } => 1.0,
+                Act::Wind { .. } | Act::Cut(_) | Act::Stagger { .. } | Act::Kick { .. } => 0.0,
+                _ => 0.7,
+            };
+            if let Some(r) = v.kit.shield.map(|r| r * cover) {
+                for k in 0..=8 {
+                    let s = 0.2 + 0.8 * k as f32 / 8.0;
+                    let at = h.lerp(p, s);
+                    let off = at - v.arms[2];
+                    let depth = off.dot(facing);
+                    if (-0.1..0.05 + size).contains(&depth) && (off - facing * depth).length() < r {
+                        return Some(Contact::Shield { who, at, s });
+                    }
+                }
+            }
+            let crossing = match v.act {
+                Act::Guard { .. } => v.kit.shield.is_none(),
+                Act::Cut(c) => c.swept > 0.35,
+                _ => false,
+            };
+            if crossing {
+                let (d, s, t) = nearest(h, p, v.arms[0], v.arms[1]);
+                let wide = if cut.thrust { 1.35 } else { 1.0 };
+                if d < 0.02 + size * wide && s > 0.08 {
+                    return Some(Contact::Blade {
+                        who,
+                        at: v.arms[0].lerp(v.arms[1], t),
+                        s,
+                    });
+                }
+            }
+        }
+        for (who, v) in foes() {
+            let from = if cut.thrust {
+                h.lerp(p, 0.7)
+            } else {
+                h.lerp(p, 0.06)
+            };
+            let mut best: Option<(f32, f32, Zone)> = None;
+            for (zone, a, b, r) in v.volumes() {
+                let (d, s, _) = nearest(from, p, a, b);
+                if d < r && best.is_none_or(|x| d - r < x.0) {
+                    best = Some((d - r, s, zone));
+                }
+            }
+            if let Some((_, s, zone)) = best {
+                let at = from.lerp(p, s);
+                let s = (at - h).length() / me.kit.blade;
+                return Some(Contact::Flesh { who, at, s, zone });
+            }
+        }
+        None
+    }
+
+    /// Steel or shield in the way.
+    fn stopped(&mut self, i: usize, j: usize, at: Vec3, shield: bool, v: Vec3, power: f32) {
+        let push = (self.fighters[j].pos - self.fighters[i].pos)
+            .with_y(0.0)
+            .normalize_or_zero();
+        let guard = &self.fighters[j];
+        let Act::Guard { t, fresh } = guard.act else {
+            if shield {
+                // A shield merely carried still stops what runs into it.
+                self.fighters[j].spend(power * 14.0 * self.tuning.block_cost);
+                self.rebound(i, 0.45, false);
+                self.events.push(Event::Block {
+                    by: i,
+                    who: j,
+                    at,
+                    shield,
+                    cost: power * 14.0,
+                });
+            } else {
+                // Two blows meeting: the harder one carries on in the other's opening.
+                self.rebound(i, 0.3, true);
+                self.rebound(j, 0.3, true);
+                self.fighters[i].body.jolt(-push * 0.6);
+                self.fighters[j].body.jolt(push * 0.6);
+                self.events.push(Event::Clash { by: i, who: j, at });
+            }
+            return;
+        };
+        let k = if shield { 2 } else { 1 };
+        let moved = (guard.arms[k] - guard.arms_before[k]) / TICK - guard.vel;
+        let swept = moved.length() > self.tuning.sweep_parry
+            && t > self.tuning.parry_window
+            && moved.dot(v) < 0.4 * moved.length() * v.length();
+        // A shield is slower to turn a blow than a blade.
+        let window = self.tuning.parry_window * if shield { 0.55 } else { 1.0 };
+        if (fresh && t <= window) || swept {
+            let open = self.tuning.parry_opening;
+            self.rebound(i, open, false);
+            self.fighters[i].act = Act::Stagger { t: 0.0, dur: open };
+            self.fighters[i].spend(12.0);
+            self.fighters[i].body.jolt(-push * 1.3);
+            let d = &mut self.fighters[j];
+            d.riposte = open;
+            d.stamina = (d.stamina + 10.0).min(STAMINA);
+            self.events.push(Event::Parry {
+                by: i,
+                who: j,
+                at,
+                swept,
+            });
+            return;
+        }
+        let cost = power
+            * if shield {
+                20.0 * self.fighters[i].kit.splits
+            } else {
+                18.0
+            }
+            * self.tuning.block_cost;
+        self.rebound(i, 0.42, false);
+        let d = &mut self.fighters[j];
+        d.vel += push * 1.1 * power;
+        d.body.jolt(push * 0.9 * power);
+        // The blow drives the guard aside.
+        let local = d.turn().inverse() * v.normalize_or_zero();
+        if shield {
+            d.shield += local * 0.07 * power;
+        } else {
+            d.hand += local * 0.09 * power;
+        }
+        if d.stamina <= cost {
+            d.spend(cost);
+            d.act = Act::Stagger { t: 0.0, dur: 0.9 };
+            self.events.push(Event::GuardBroken { who: j });
+        } else {
+            d.spend(cost);
+        }
+        self.events.push(Event::Block {
+            by: i,
+            who: j,
+            at,
+            shield,
+            cost,
+        });
+    }
+
+    /// The striker's weapon thrown back the way it came.
+    fn rebound(&mut self, i: usize, dur: f32, chain: bool) {
+        let f = &mut self.fighters[i];
+        if let Act::Cut(c) = f.act {
+            if c.thrust {
+                f.hand += Vec3::new(0.05, 0.0, 0.16);
+            } else {
+                f.blade = Quat::from_axis_angle(c.axis, -0.3) * f.blade;
+            }
+        }
+        f.act = Act::Recover { t: 0.0, dur, chain };
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn wound(
+        &mut self,
+        i: usize,
+        j: usize,
+        at: Vec3,
+        v: Vec3,
+        damage: f32,
+        zone: Zone,
+        edge: bool,
+    ) {
+        let way = v.normalize_or(Vec3::X);
+        let d = &mut self.fighters[j];
+        d.health -= damage;
+        let shove = damage / 34.0;
+        d.vel += way.with_y(0.0) * 1.5 * shove.min(1.6);
+        d.body.jolt(way * 1.7 * shove.min(1.8));
+        // A blow already well on its way is not taken back: both land.
+        let committed =
+            matches!(d.act, Act::Cut(c) if c.swept > c.front * 0.55 || c.thrust && c.swept > 0.5);
+        if damage > 7.0 && !committed {
+            let steady = if d.steady > 0.0 { 0.45 } else { 1.0 };
+            let dur = (0.17 + damage / 170.0) * self.tuning.stagger * steady;
+            if dur > 0.02 {
+                d.steady = dur + 0.7;
+                d.act = Act::Stagger { t: 0.0, dur };
+            }
+        }
+        let dead = d.health <= 0.0;
+        if dead {
+            d.health = 0.0;
+            let fall = (way.with_y(0.0) + d.vel * 0.2).normalize_or(Vec3::X);
+            d.act = Act::Dead { t: 0.0, fall };
+        }
+        self.events.push(Event::Hit {
+            by: i,
+            who: j,
+            at,
+            way,
+            damage,
+            zone,
+            speed: v.length(),
+            edge,
+        });
+        if dead {
+            self.events.push(Event::Death { who: j, by: i });
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

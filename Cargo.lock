@@ -538,12 +538,12 @@ name = "crusader-client"
 version = "0.4.0-beta.2"
 dependencies = [
  "bytemuck",
+ "crusader-melee",
  "crusader-server",
  "crusader-sim",
  "fontdue",
  "game-audio",
  "glam",
- "gltf",
  "image",
  "input-bindings-core",
  "kira",
@@ -558,6 +558,24 @@ dependencies = [
  "web-time",
  "wgpu",
  "winit",
+]
+
+[[package]]
+name = "crusader-greybox"
+version = "0.4.0-beta.2"
+dependencies = [
+ "crusader-melee",
+ "glam",
+ "serde_json",
+ "wasm-bindgen",
+]
+
+[[package]]
+name = "crusader-melee"
+version = "0.4.0-beta.2"
+dependencies = [
+ "glam",
+ "serde_json",
 ]
 
 [[package]]
@@ -585,6 +603,7 @@ dependencies = [
 name = "crusader-web"
 version = "0.4.0-beta.2"
 dependencies = [
+ "crusader-melee",
  "crusader-sim",
  "glam",
  "serde_json",
@@ -1267,11 +1286,22 @@ checksum = "85ab80394333c02fe689eaf900ab500fbd0c2213da414687ebf995a65d5a6104"
 dependencies = [
  "bytemuck",
  "byteorder-lite",
+ "image-webp",
  "moxcms",
  "num-traits",
  "png",
  "zune-core",
  "zune-jpeg",
+]
+
+[[package]]
+name = "image-webp"
+version = "0.2.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7c8d2831f3eb9706eeac62164959a288f12c047a3c53b353c6c00d5d60eb5c7f"
+dependencies = [
+ "byteorder-lite",
+ "quick-error",
 ]
 
 [[package]]
@@ -2342,6 +2372,12 @@ name = "pxfm"
 version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9d5207175643fe365c695fd1305b42d6092df342c55a9e9468fed7f65b6ad54f"
+
+[[package]]
+name = "quick-error"
+version = "2.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a993555f31e5a609f617c12db6250dedcac1b0a85076912c436e6fc9b2c8e6a3"
 
 [[package]]
 name = "quick-xml"
