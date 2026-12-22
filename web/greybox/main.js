@@ -41,12 +41,14 @@ let game,
   tap = 0,
   last = 0,
   focus = 4,
+  gaze = 6,
   drama = 0,
   lens = 62,
   roll = 0,
   wardrobe,
   spin = 0.6;
-const ahead = new T.Vector3();
+const ahead = new T.Vector3(),
+  watched = new T.Vector3();
 const mouse = new T.Vector2(),
   keys = new Set(),
   changed = {};
@@ -59,10 +61,10 @@ sun.position.set(4, 9, 3);
 sun.castShadow = true;
 sun.shadow.mapSize.set(2048, 2048);
 Object.assign(sun.shadow.camera, {
-  left: -11,
-  right: 11,
-  top: 11,
-  bottom: -11,
+  left: -16,
+  right: 16,
+  top: 16,
+  bottom: -16,
   far: 30,
 });
 scene.add(sun);
@@ -74,7 +76,9 @@ floor.receiveShadow = true;
 scene.add(floor);
 const lines = new T.GridHelper(18, 18, 0x7c8385, 0xa3a9aa);
 lines.position.y = 0.004;
-scene.add(lines);
+const yard = new T.Group();
+yard.add(lines);
+scene.add(yard);
 for (const [x, z] of [
   [-9, -9],
   [9, -9],
@@ -87,7 +91,7 @@ for (const [x, z] of [
   );
   post.position.set(x, 1, z);
   post.castShadow = true;
-  scene.add(post);
+  yard.add(post);
 }
 
 // --- Stick figures ---------------------------------------------------------------------------
@@ -123,8 +127,9 @@ class Figure {
   constructor(f) {
     this.group = new T.Group();
     scene.add(this.group);
+    this.colour = colourOf(f.team);
     this.skin = new T.MeshStandardMaterial({
-      color: f.team ? THEM : US,
+      color: this.colour,
       roughness: 0.75,
     });
     this.steel = new T.MeshStandardMaterial({
@@ -182,6 +187,40 @@ class Figure {
     geo.setIndex(index);
     this.group.add(this.ribbon);
     this.flash = 0;
+    this.trail = this.colour.clone().lerp(new T.Color(0xffffff), 0.25);
+    // Health over the head, in the side's colour.
+    const bar = (color) => {
+      const s = new T.Sprite(
+        new T.SpriteMaterial({ color, depthTest: false, transparent: true }),
+      );
+      s.center.set(0, 0.5);
+      s.renderOrder = 3;
+      this.group.add(s);
+      return s;
+    };
+    this.life = [bar(0x2a3034), bar(this.colour)];
+    this.life[1].renderOrder = 4;
+  }
+  showLife(f, on) {
+    const right = new T.Vector3().setFromMatrixColumn(camera.matrixWorld, 0);
+    const at = vec(f.joints[3]);
+    at.y += 0.42;
+    // Much the same size on screen, near or far.
+    const size = T.MathUtils.clamp(
+      camera.position.distanceTo(at) / 5,
+      0.25,
+      1.3,
+    );
+    at.addScaledVector(right, -0.26 * size);
+    this.life.forEach((s, k) => {
+      s.visible = on && f.act !== "dead";
+      s.position.copy(at);
+      s.scale.set(
+        size * (k ? Math.max(0.001, (0.52 * f.health) / 100) : 0.52),
+        size * 0.04,
+        1,
+      );
+    });
   }
   update(f, dt, hidden) {
     const j = f.joints.map(vec);
@@ -201,10 +240,22 @@ class Figure {
       .clone()
       .addScaledVector(
         along,
-        f.kit === "Spear" ? -0.42 : f.edge > 0.5 ? -0.3 : -0.17,
+        -Math.max(f.butt / along.length(), f.edge > 0.4 ? 0.2 : 0.17),
       );
     span(this.haft, butt, from, 0.016);
-    span(this.blade, from, tip, f.kit === "Axe" ? 0.09 : 0.026, 0.009);
+    span(
+      this.blade,
+      from,
+      tip,
+      /axe/i.test(f.kit)
+        ? 0.08
+        : /Mace/.test(f.kit)
+          ? 0.05
+          : f.kit === "Quarterstaff"
+            ? 0.017
+            : 0.026,
+      0.009,
+    );
     const cross = f.edge > 0.5 ? 0 : 0.09,
       side = along
         .clone()
@@ -241,7 +292,7 @@ class Figure {
       ]);
       this.path.length = Math.min(this.path.length, 40);
     }
-    const colour = new T.Color(f.team ? 0xff7a45 : 0x3f94ea);
+    const colour = this.trail;
     for (let i = 0; i < 40; i++) {
       const s = this.path[Math.min(i, this.path.length - 1)] ?? [tip, tip, 0];
       this.spots.set([...s[0].toArray(), ...s[1].toArray()], i * 6);
@@ -271,17 +322,40 @@ class Figure {
     this.ribbon.geometry.dispose();
   }
 }
+/** Blue and red for two sides; a colour of his own for every man alone. */
+function colourOf(team) {
+  if (team < 2) return new T.Color(team ? THEM : US);
+  return new T.Color().setHSL((team * 0.618) % 1, 0.55, 0.45);
+}
 let figures = [];
 /** What the player has done often enough not to be told again. */
 const learnt = new Map();
-// The game's own soldiers, when the page is served beside its assets.
-const DRESS = {
-  Sword: ["Knight", "Mamluk"],
-  "Sword and shield": ["Knight", "Mamluk"],
-  "Great sword": ["Hospitaller", "Hospitaller"],
-  Axe: ["Ghulam", "Ghulam"],
-  Spear: ["Sergeant", "Spearman"],
-};
+// The game's own soldiers, when the page is served beside its assets: who stands for each side,
+// and what each weapon looks like.
+const LOOKS = [
+    ["Knight", "Sergeant", "Hospitaller"],
+    ["Mamluk", "Spearman", "Ghulam"],
+  ],
+  ARMS = {
+    Sword: "sword",
+    "Sword and shield": "sword",
+    "Great sword": "great-sword",
+    "Long axe": "long-axe",
+    Spear: "spear",
+    Dagger: "dagger",
+    Sabre: "sabre",
+    Mace: "mace",
+    "Mace and shield": "mace",
+    "Axe and shield": "hand-axe",
+    "Spear and shield": "short-spear",
+    Glaive: "glaive",
+    Quarterstaff: "staff",
+  };
+function lookOf(f, i) {
+  const side = LOOKS[f.team % 2];
+  // Only the first two of a side have a shield to show.
+  return side[Math.floor(i / 2 + f.team) % (f.shield ? 2 : 3)];
+}
 class Soldier extends Figure {
   constructor(f, i) {
     super(f);
@@ -289,15 +363,11 @@ class Soldier extends Figure {
     for (const m of this.group.children)
       if (m !== this.ribbon) m.visible = false;
     this.joints = new Joints(84);
-    this.worn = embody(
-      this.group,
-      wardrobe.outfits[DRESS[f.kit][f.team]],
-      this.joints,
-      wardrobe.shade,
-      60,
-    );
-    this.worn.levels[0].forEach((m) => (m.visible = true));
-    this.worn.shades[0].visible = true;
+    this.worn = [
+      wardrobe.outfits[lookOf(f, i)],
+      wardrobe.weapons[ARMS[f.kit]],
+    ].map((o) => embody(this.group, o, this.joints, wardrobe.shade, 60));
+    this.worn.forEach((w) => (w.shades[1].visible = true));
     this.parryGlow = new T.PointLight(0xffc040, 0, 1.6);
     this.group.add(this.parryGlow);
   }
@@ -305,6 +375,15 @@ class Soldier extends Figure {
     super.update(f, dt, hidden);
     for (const m of [this.head, this.bones[2], this.guard]) m.visible = false;
     if (this.shield) this.shield.visible = false;
+    const far = camera.position.distanceTo(vec(f.pos)),
+      level = far < 7 ? 0 : far < 18 ? 1 : 2;
+    if (level !== this.level) {
+      this.level = level;
+      for (const w of this.worn)
+        w.levels.forEach((ms, k) =>
+          ms.forEach((m) => (m.visible = k === level)),
+        );
+    }
     const pose = game.pose(this.index);
     this.joints.boneMatrices.set(pose);
     if (hidden)
@@ -493,7 +572,15 @@ function happen(e) {
         at: e.at,
         gain: 0.6 + hard * 0.4,
       });
-      if (["Great sword", "Axe"].includes(state.fighters[e.by].kit))
+      if (
+        [
+          "Great sword",
+          "Long axe",
+          "Glaive",
+          "Mace",
+          "Mace and shield",
+        ].includes(state.fighters[e.by].kit)
+      )
         audio.play("hit-heavy", { at: e.at });
       if (e.damage > 9)
         audio.play("pain", { at: e.at, gain: 0.8, delay: 0.05 });
@@ -521,7 +608,7 @@ function happen(e) {
       burst(e.at, e.shield ? 0x8a6b4a : 0xffd98a, 10);
       hold(35);
       jolt(0.03);
-      if (e.who === 0) say("Blocked", "#2f6fb3");
+      if (e.who === 0 && !watching) say("Blocked", "#2f6fb3");
       break;
     case "parry":
       audio.play("parry", { at: e.at });
@@ -529,6 +616,7 @@ function happen(e) {
       hold(70);
       jolt(0.05);
       if (mine) drama = 0.22;
+      if (watching) break;
       if (e.who === 0)
         say(e.swept ? "Beaten aside. Strike!" : "Parried. Strike!", "#a87500");
       else if (e.by === 0) say("Parried by the foe", "#b02a1e");
@@ -542,8 +630,10 @@ function happen(e) {
       break;
     case "broken":
       audio.play("shield-break", { at: state.fighters[e.who].pos, gain: 0.7 });
+      if (watching) break;
       if (e.who === 0) say("Guard broken: out of breath", "#b02a1e");
-      else if (!watching) say("Guard broken. Strike!", "#a87500");
+      else if (state.fighters[0].target === e.who)
+        say("Guard broken. Strike!", "#a87500");
       break;
     case "kick":
       audio.play("kick", { at: e.at });
@@ -558,21 +648,84 @@ function happen(e) {
 }
 
 // --- Play ------------------------------------------------------------------------------------
+let round = 1,
+  ended = 0,
+  score = {};
+function begin(watch) {
+  round = 1;
+  score = {};
+  start(watch);
+}
+/** The next round of a battle once one side stands alone. */
+function settle(dt) {
+  if ($("format").value === "duel" || state.winner === null) return;
+  if (!ended) {
+    const w = state.winner;
+    score[w] = (score[w] ?? 0) + 1;
+    drama = 0.9;
+    say(
+      $("format").value === "all"
+        ? w === 0 && !watching
+          ? "Last man standing"
+          : state.fighters.find((f) => f.act !== "dead").kit + " wins"
+        : w === 0
+          ? "Blue holds the field"
+          : "Red holds the field",
+    );
+    sayUntil = performance.now() + 3000;
+  }
+  ended += dt;
+  if (ended > 3.2) {
+    round++;
+    start(watching);
+  }
+}
+function tally() {
+  if ($("format").value === "duel" && state.fighters.length < 3) return "";
+  const up = (t) =>
+    state.fighters.filter((f) => f.team === t && f.act !== "dead").length;
+  if ($("format").value === "all")
+    return (
+      state.fighters.filter((f) => f.act !== "dead").length +
+      " still standing\nRound " +
+      round
+    );
+  return (
+    "Blue " +
+    up(0) +
+    "  ·  Red " +
+    up(1) +
+    ($("format").value === "duel"
+      ? ""
+      : "\nRounds " + (score[0] ?? 0) + " : " + (score[1] ?? 0))
+  );
+}
 function start(watch) {
   watching = watch;
   game?.free();
+  const format = $("format").value,
+    kit = (id) => ($(id).value === "" ? null : +$(id).value);
   game = new Greybox(
-    +$("kit").value,
-    +$("foeKit").value,
-    +$("mode").value,
-    +$("skill").value,
-    +$("foes").value,
-    watch,
+    JSON.stringify({
+      kit: kit("kit"),
+      friend_kit: kit("friendKit"),
+      foe_kit: kit("foeKit"),
+      mode: +$("mode").value,
+      skill: +$("skill").value,
+      allies: format === "teams" ? +$("allies").value : 0,
+      foes: +$("foes").value,
+      all: format === "all",
+      rounds: format !== "duel",
+      watch,
+      seed: round,
+    }),
   );
+  ended = 0;
   for (const [k, v] of Object.entries(changed))
     if (!(k in page)) game.tune(k, v);
   figures.forEach((f) => f.dispose());
   state = JSON.parse(game.frame());
+  yard.scale.set(state.half / 9, 1, state.half / 9);
   const real = wardrobe && $("look").value === "1";
   const Kind = real ? Soldier : Figure;
   scene.environment = real ? wardrobe.sky : null;
@@ -599,10 +752,10 @@ const lock = () =>
     .requestPointerLock?.({ unadjustedMovement: true })
     ?.catch?.(() => canvas.requestPointerLock());
 $("fight").onclick = () => {
-  start(false);
+  begin(false);
   lock();
 };
-$("watch").onclick = () => start(true);
+$("watch").onclick = () => begin(true);
 document.addEventListener("pointerlockchange", () => {
   if (!document.pointerLockElement && !watching) {
     $("panel").hidden = false;
@@ -700,6 +853,7 @@ function advance(dt) {
   yaw += state.help[0];
   pitch += state.help[1];
   if (watching || state.fighters[0].act === "dead") yaw = state.fighters[0].yaw;
+  settle(dt);
   state.events.forEach((e) => {
     happen(e);
     if (!watching) learn(e);
@@ -712,17 +866,36 @@ function look(dt) {
     p = vec(me.pos),
     head = vec(me.joints[3]);
   const foe = nearest();
-  if (watching) {
-    const mid = p.clone().lerp(vec(foe?.pos ?? me.pos), 0.5);
+  const watcher =
+    watching ||
+    (me.act === "dead" && $("format").value !== "duel" && me.phase > 1.2);
+  if (watcher) {
+    // Turn about the press of the fight, near enough to see it.
+    const up = state.fighters.filter((f) => f.act !== "dead");
+    const mid = new T.Vector3();
+    if (state.fighters.length > 2) {
+      up.forEach((f) => mid.addScaledVector(vec(f.pos), 1 / up.length));
+      watched.lerp(mid, 1 - Math.exp(-dt * 2));
+      mid.copy(watched);
+    } else mid.copy(p).lerp(vec(foe?.pos ?? me.pos), 0.5);
+    const spread = up.reduce(
+      (d, f) => Math.max(d, vec(f.pos).distanceTo(mid)),
+      0,
+    );
     spin += dt * 0.12;
-    const far = 3.1 + p.distanceTo(mid) * 0.9;
+    const wide =
+      3.1 +
+      Math.min(state.fighters.length > 2 ? spread : p.distanceTo(mid), 9) *
+        (state.fighters.length > 2 ? 1.2 : 0.9);
+    gaze += (wide - gaze) * (1 - Math.exp(-dt * 1.5));
+    const far = gaze;
     if (view === 0)
       camera.position.set(
         mid.x + Math.sin(spin) * far,
-        1.7,
+        1.2 + far * 0.18,
         mid.z + Math.cos(spin) * far,
       );
-    if (view === 1) camera.position.set(mid.x, 6.5, mid.z + 0.01);
+    if (view === 1) camera.position.set(mid.x, 3 + far * 1.1, mid.z + 0.01);
     if (view === 2) {
       const side = vec(foe?.pos ?? [0, 0, 1])
         .sub(p)
@@ -785,12 +958,10 @@ function look(dt) {
   camera.position.x += Math.sin(t * 91) * shake * 0.5;
   camera.position.y += Math.sin(t * 117) * shake;
 }
+/** Whom the player is fighting. */
 function nearest() {
-  const me = vec(state.fighters[0].pos);
-  return state.fighters
-    .slice(1)
-    .filter((f) => f.act !== "dead")
-    .sort((a, b) => me.distanceTo(vec(a.pos)) - me.distanceTo(vec(b.pos)))[0];
+  const k = state.fighters[0].target;
+  return k === null ? undefined : state.fighters[k];
 }
 
 const ACTS = {
@@ -974,6 +1145,16 @@ function draw(dt) {
   drawDial();
   if (performance.now() > sayUntil) $("say").textContent = "";
   $("coach").textContent = coach();
+  $("score").textContent = tally();
+  const crowd = state.fighters.length > 2;
+  figures.forEach((f, i) =>
+    f.showLife(
+      state.fighters[i],
+      crowd &&
+        (i > 0 || watching) &&
+        camera.position.distanceTo(vec(state.fighters[i].pos)) < 16,
+    ),
+  );
 }
 function loop(t) {
   const real = Math.min(0.05, (t - last) / 1000);
@@ -1030,10 +1211,10 @@ async function open() {
   const bytes = Uint8Array.from(atob(WASM), (c) => c.charCodeAt(0));
   await init({ module_or_path: bytes });
   options = JSON.parse(choices());
-  options.kits.forEach((k, i) => {
-    $("kit").add(new Option(k, i));
-    $("foeKit").add(new Option(k, i));
-  });
+  for (const id of ["kit", "friendKit", "foeKit"]) {
+    options.kits.forEach((k, i) => $(id).add(new Option(k, i)));
+    $(id).add(new Option("Mixed weapons", ""));
+  }
   options.modes.forEach((k, i) => $("mode").add(new Option(k, i)));
   try {
     Object.assign(changed, JSON.parse(localStorage.getItem(store) ?? "{}"));
@@ -1046,7 +1227,7 @@ async function open() {
       slider(...t.map((x) => (typeof x === "number" ? +x.toFixed(3) : x))),
     ),
   );
-  for (const id of ["skill", "foes"]) {
+  for (const id of ["skill", "allies", "foes"]) {
     const o = $(id).parentElement.querySelector("output");
     ($(id).oninput = () => (o.textContent = $(id).value))();
   }
@@ -1067,7 +1248,7 @@ async function open() {
   };
   resize();
   if (location.protocol.startsWith("http"))
-    dress([...new Set(Object.values(DRESS).flat())]).then(
+    dress(LOOKS.flat(), [...new Set(Object.values(ARMS))]).then(
       (w) => {
         wardrobe = w;
         const light = () => {
@@ -1086,17 +1267,59 @@ async function open() {
         scene.environmentIntensity = 0.45;
         $("lookRow").hidden = false;
         $("look").onchange = () => start(true) ?? ($("panel").hidden = false);
-        if (new URLSearchParams(location.search).get("look") === "1") {
+        if (new URLSearchParams(location.search).get("look") === "1")
           $("look").value = "1";
+        if ($("look").value === "1") {
           start(watching);
           $("panel").hidden = new URLSearchParams(location.search).has("watch");
         }
       },
       () => {},
     );
+  // The last setup comes back; an address can ask for another.
+  const form = [
+    "look",
+    "kit",
+    "friendKit",
+    "foeKit",
+    "mode",
+    "skill",
+    "foes",
+    "allies",
+    "format",
+  ];
+  $("friendKit").value = "";
+  try {
+    const old = JSON.parse(localStorage.getItem(store + "-setup") ?? "{}");
+    for (const id of form) if (id in old) $(id).value = old[id];
+  } catch {}
+  $("panel").addEventListener("change", () => {
+    try {
+      localStorage.setItem(
+        store + "-setup",
+        JSON.stringify(Object.fromEntries(form.map((id) => [id, $(id).value]))),
+      );
+    } catch {}
+  });
   const q = new URLSearchParams(location.search);
-  for (const id of ["kit", "foeKit", "mode", "skill", "foes"])
+  const fitForm = () => {
+    const f = $("format").value;
+    $("alliesRow").hidden = $("friendsRow").hidden = f !== "teams";
+    $("mode").parentElement.hidden = f === "all";
+  };
+  $("format").onchange = fitForm;
+  for (const id of [
+    "kit",
+    "foeKit",
+    "mode",
+    "skill",
+    "foes",
+    "allies",
+    "format",
+  ])
     if (q.has(id)) $(id).value = q.get(id);
+  fitForm();
+  for (const id of ["skill", "allies", "foes"]) $(id).oninput();
   start(true);
   $("panel").hidden = q.has("watch");
   hint();

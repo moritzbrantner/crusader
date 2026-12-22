@@ -302,3 +302,84 @@ fn the_blade_goes_where_its_path_was_drawn() {
         "strays {off} m from the line shown"
     );
 }
+
+/// Mixed arms in two lines, or in a circle with everyone alone.
+fn battle(n: usize, alone: bool, seed: u32) -> Ring {
+    let fighters = (0..n)
+        .map(|k| {
+            let kit = KITS[(k * 5 + seed as usize) % KITS.len()];
+            let a = k as f32 / n as f32 * std::f32::consts::TAU;
+            let at = Vec3::new(a.sin(), 0.0, a.cos()) * 5.0;
+            let team = if alone {
+                k
+            } else {
+                usize::from(a > std::f32::consts::PI)
+            };
+            Fighter::new(
+                kit,
+                team,
+                at,
+                a,
+                Mind::new(Mode::Spars, 0.6, k as u32 + seed * 7),
+            )
+        })
+        .collect();
+    let mut ring = Ring::new(fighters, Tuning::default());
+    ring.revive = None;
+    ring.half = 14.0;
+    ring
+}
+
+#[test]
+fn battles_of_every_weapon_end_with_one_side_standing() {
+    for (n, alone, seed) in [
+        (6, false, 1),
+        (16, false, 2),
+        (16, false, 3),
+        (8, true, 4),
+        (13, true, 5),
+    ] {
+        let mut ring = battle(n, alone, seed);
+        let mut mobbed = 0;
+        while ring.winner().is_none() && ring.time < 200.0 {
+            ring.tick();
+            ring.events.clear();
+            for j in 0..n {
+                let f = &ring.fighters[j];
+                assert!(f.pos.is_finite() && f.pos.x.abs() <= 14.0 && f.pos.z.abs() <= 14.0);
+                assert!(f.target.is_none_or(|t| ring.fighters[t].team != f.team));
+                let at_once = ring
+                    .fighters
+                    .iter()
+                    .filter(|a| a.alive() && a.target == Some(j))
+                    .filter(|a| matches!(a.act, Act::Wind { .. } | Act::Cut(_)))
+                    .count();
+                mobbed += usize::from(at_once > 2);
+            }
+        }
+        assert!(ring.winner().is_some(), "{n} fighters are still at it");
+        let share = mobbed as f32 / (ring.time / TICK);
+        assert!(
+            share < 0.05,
+            "more than two at one man for {share} of the fight"
+        );
+    }
+}
+
+#[test]
+fn a_long_weapon_reaches_further_and_a_shield_covers_a_stab() {
+    let reach = |name: &str| {
+        let k = KITS.iter().position(|k| k.name == name).unwrap();
+        KITS[k].blade
+    };
+    assert!(reach("Spear") > reach("Sword") && reach("Sword") > reach("Dagger"));
+    for (k, kit) in KITS.iter().enumerate() {
+        assert!(
+            kit.edge_from < 0.85 && kit.cut + kit.thrust > 30.0,
+            "{}",
+            kit.name
+        );
+        assert_eq!(kit.shield.is_some(), kit.name.contains("shield"), "{k}");
+        assert!(kit.shield.is_none() || !kit.two_handed());
+    }
+}

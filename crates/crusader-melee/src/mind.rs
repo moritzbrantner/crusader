@@ -1,7 +1,7 @@
 //! Opponents. They hold the same mouse and buttons a player does: a dial that takes time to
 //! move, a wind-up that shows, a guard that has to be brought to the right side.
 
-use crate::{Act, Controls, Fighter, Ring, wrap};
+use crate::{Act, Controls, Fighter, Ring, Threat, wrap};
 use glam::{Vec2, Vec3};
 use std::f32::consts::PI;
 
@@ -185,7 +185,7 @@ fn spar(ring: &Ring, i: usize, foe: &Fighter, m: &mut Mind, dist: f32, dt: f32, 
             m.seen = 0.0;
             m.loose = 0.0;
         }
-        Some((_, loose)) => {
+        Some(Threat { loose, .. }) => {
             if m.seen == 0.0 {
                 m.answer = m.roll() < 0.5 + 0.46 * m.skill;
                 m.parry = m.roll() < 0.1 + 0.6 * m.skill;
@@ -206,7 +206,7 @@ fn spar(ring: &Ring, i: usize, foe: &Fighter, m: &mut Mind, dist: f32, dt: f32, 
             Act::Ready | Act::Guard { .. } | Act::Recover { chain: true, .. }
         )
         || matches!(me.act, Act::Wind { held, .. } if held < 0.05);
-    if let Some((side, loose)) = threat
+    if let Some(Threat { side, loose, .. }) = threat
         && m.answer
         && free
         && m.seen > react
@@ -223,6 +223,18 @@ fn spar(ring: &Ring, i: usize, foe: &Fighter, m: &mut Mind, dist: f32, dt: f32, 
         c.mouse = m.drive(me, 1.0, dt);
     }
 
+    // Only so many go at one man; the rest stand round him and wait.
+    let crowd = ring.tuning.crowd.round() as usize;
+    let striking = ring
+        .fighters
+        .iter()
+        .enumerate()
+        .filter(|(k, f)| {
+            *k != i && f.target == me.target && matches!(f.act, Act::Wind { .. } | Act::Cut(_))
+        })
+        .count();
+    let waits = ring.queue(i) >= crowd || striking >= crowd;
+
     // Offence.
     let measure = measure(me);
     if me.riposte > 0.0 && !guarding {
@@ -231,7 +243,7 @@ fn spar(ring: &Ring, i: usize, foe: &Fighter, m: &mut Mind, dist: f32, dt: f32, 
     let weary = me.stamina < 25.0;
     match me.act {
         Act::Ready | Act::Recover { chain: true, .. } if !guarding => {
-            let open = threat.is_none_or(|(_, loose)| !loose);
+            let open = threat.is_none_or(|t| !t.loose) && !waits;
             if m.cool <= 0.0 && dist < measure + 0.45 && open && !weary {
                 m.want = m.side();
                 if let Act::Guard { .. } = foe.act
@@ -307,10 +319,12 @@ fn spar(ring: &Ring, i: usize, foe: &Fighter, m: &mut Mind, dist: f32, dt: f32, 
         m.circle = [-1.0, 0.0, 1.0][(m.roll() * 2.99) as usize];
     }
     let wind = matches!(me.act, Act::Wind { .. } | Act::Cut(_));
-    let keep = if wind || m.cool < 0.25 && !weary {
+    let keep = if wind || m.cool < 0.25 && !weary && !waits {
         measure - 0.05
     } else if weary {
         measure + 1.3
+    } else if waits {
+        (measure + 0.9).max(foe.reach() * 0.86 + 0.9)
     } else {
         // Outside what the foe can reach, not only outside one's own.
         (measure + 0.55).max(foe.reach() * 0.86 + 0.45)
@@ -338,10 +352,28 @@ fn spar(ring: &Ring, i: usize, foe: &Fighter, m: &mut Mind, dist: f32, dt: f32, 
     };
     c.movement = Vec2::new(if dist < 4.0 { m.circle * 0.4 } else { 0.0 }, along);
     c.sprint = dist > 6.0;
+    // Room for friends, and round a man others are already facing.
+    let mut apart = Vec3::ZERO;
+    for (k, f) in ring.fighters.iter().enumerate() {
+        if k == i || f.team != me.team || !f.alive() {
+            continue;
+        }
+        let d = (me.pos - f.pos).with_y(0.0);
+        let near = 1.5 - d.length();
+        if near > 0.0 {
+            apart += d.normalize_or(Vec3::X) * near;
+        }
+    }
+    let apart = me.turn().inverse() * apart;
+    c.movement += Vec2::new(apart.x, -apart.z * 0.6) * 1.3;
+    if waits {
+        c.movement.x += m.circle.signum() * 0.35;
+    }
+    c.movement = c.movement.clamp_length_max(1.0);
     // The ring's edge is no place to back into.
     let ahead = me.turn() * Vec3::new(c.movement.x, 0.0, -c.movement.y);
     let next = me.pos + ahead * 0.8;
-    if next.x.abs().max(next.z.abs()) > crate::RING - 0.3 {
+    if next.x.abs().max(next.z.abs()) > ring.half - 0.3 {
         c.movement = Vec2::new(-c.movement.x, c.movement.y.max(0.0));
     }
 }

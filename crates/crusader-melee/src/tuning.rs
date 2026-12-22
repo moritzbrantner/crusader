@@ -45,4 +45,5 @@ tuning! {
     lunge: 1.0, 0.0, 2.5, "Step into a blow";
     move_speed: 1.0, 0.5, 1.6, "Movement speed";
     face_assist: 0.6, 0.0, 1.0, "Face the foe while fighting";
+    crowd: 2.0, 1.0, 6.0, "Bots striking one man at once";
 }
