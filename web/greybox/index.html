@@ -73,6 +73,11 @@
         grid-column: 1 / -1;
         width: 100%;
       }
+      label.check {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
       label.row {
         grid-template-columns: 1fr 150px;
         align-items: center;
@@ -125,6 +130,21 @@
       dd {
         margin: 0;
         color: var(--soft);
+      }
+      /* On a battlefield the ground is dark and the sky is not: light letters, dark rims. */
+      .field .names,
+      .field #score,
+      .field #hint,
+      .field .pop,
+      .field #say {
+        color: #fff !important;
+        text-shadow:
+          0 0 2px #1b1712,
+          0 1px 4px #1b1712,
+          0 0 10px rgba(27, 23, 18, 0.7);
+      }
+      .field .bar {
+        background: rgba(27, 23, 18, 0.45);
       }
       #dial {
         position: fixed;
@@ -262,6 +282,7 @@
         <select id="look">
           <option value="0">Stick figures</option>
           <option value="1">Soldiers</option>
+          <option value="2">Soldiers in the lists</option>
         </select></label
       >
       <label class="row"
@@ -284,6 +305,10 @@
         >They carry
         <select id="foeKit"></select
       ></label>
+      <label class="check"><input id="horse" type="checkbox" /> You ride</label>
+      <label class="check"
+        ><input id="foeHorse" type="checkbox" /> They ride</label
+      >
       <label class="row"
         >They
         <select id="mode"></select
@@ -301,6 +326,10 @@
       <label id="archersRow"
         >Archers in every hundred <output></output
         ><input id="archers" type="range" min="0" max="100" step="5" value="25"
+      /></label>
+      <label id="ridersRow"
+        >Riders in every hundred <output></output
+        ><input id="riders" type="range" min="0" max="100" step="5" value="20"
       /></label>
       <label id="alliesRow"
         >Allies <output></output
@@ -344,6 +373,21 @@
         <dd>
           Hold left to draw, let go to shoot. The line shows the arrow's flight.
           Q changes to a blade. Arrows hit friends too.
+        </dd>
+        <dt>Horse</dt>
+        <dd>
+          W and S set the pace, A and D turn the horse, Shift gallops. You look
+          and strike to any side. A blow gains the speed of the horse.
+        </dd>
+        <dt>Lance</dt>
+        <dd>
+          At a canter or faster, hold left: the lance goes under the arm and
+          strikes by itself. Q drops it for the sword.
+        </dd>
+        <dt>Against horses</dt>
+        <dd>
+          Stand still with a spear, face the rider and hold right: he runs onto
+          the point. Without one, dodge aside and strike as he passes.
         </dd>
         <dt>Feint</dt>
         <dd>Press right during a wind-up.</dd>

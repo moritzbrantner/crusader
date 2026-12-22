@@ -3,12 +3,20 @@
 import { Soundscape } from "../audio.js";
 
 const real = globalThis.fetch;
-globalThis.fetch = (url, ...rest) => {
-  const file = String(url).startsWith("packed:") && SOUNDS[url.slice(7)];
-  if (!file) return real(url, ...rest);
-  return Promise.resolve(
-    new Response(Uint8Array.from(atob(file), (c) => c.charCodeAt(0))),
-  );
+globalThis.fetch = async (url, ...rest) => {
+  if (!String(url).startsWith("packed:")) return real(url, ...rest);
+  const name = url.slice(7),
+    file = SOUNDS[name];
+  // Beside the game all its sounds are to be had, from disk only the packed ones.
+  if (
+    location.protocol.startsWith("http") &&
+    (!file || name === "manifest.json")
+  )
+    try {
+      const answer = await real("sounds/" + name);
+      if (answer.ok || !file) return answer;
+    } catch {}
+  return new Response(Uint8Array.from(atob(file), (c) => c.charCodeAt(0)));
 };
 export const audio = new Soundscape("packed:");
 audio.load();

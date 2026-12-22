@@ -34,6 +34,8 @@ pub struct Kit {
     pub stuns: f32,
     /// Radius of the shield, if any.
     pub shield: Option<f32>,
+    /// Laid under the arm at a gallop.
+    pub lance: bool,
     /// What it shoots. The rest of the kit is then the blade drawn when the foe is close.
     pub shoots: Option<Bow>,
 }
@@ -74,6 +76,7 @@ const SWORD: Kit = Kit {
     splits: 1.0,
     stuns: 1.0,
     shield: None,
+    lance: false,
     shoots: None,
 };
 const MACE: Kit = Kit {
@@ -91,7 +94,7 @@ const MACE: Kit = Kit {
 };
 const SHIELD: Option<f32> = Some(0.33);
 
-pub const KITS: [Kit; 15] = [
+pub const KITS: [Kit; 16] = [
     SWORD,
     Kit {
         name: "Sword and shield",
@@ -153,8 +156,8 @@ pub const KITS: [Kit; 15] = [
         weight: 0.45,
         swing: 13.0,
         ready: 14.0,
-        cut: 16.0,
-        thrust: 19.0,
+        cut: 15.0,
+        thrust: 17.5,
         splits: 0.5,
         stuns: 0.8,
         ..SWORD
@@ -264,12 +267,29 @@ pub const KITS: [Kit; 15] = [
         shoots: Some(Bow {
             crossbow: true,
             draw: 0.3,
-            reload: 4.1,
+            reload: 4.4,
             speed: 66.0,
             damage: 50.0,
             spread: 0.009,
             ammo: 12,
         }),
+        ..SWORD
+    },
+    // A rider's. Out of the saddle he draws a sword instead.
+    Kit {
+        name: "Lance",
+        grip: Grip::Pole,
+        blade: 2.6,
+        butt: 0.55,
+        edge_from: 0.88,
+        weight: 1.6,
+        swing: 5.5,
+        ready: 5.5,
+        cut: 8.0,
+        thrust: 27.0,
+        splits: 0.8,
+        shield: SHIELD,
+        lance: true,
         ..SWORD
     },
 ];

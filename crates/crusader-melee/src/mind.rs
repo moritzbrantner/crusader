@@ -1,6 +1,8 @@
 //! Opponents. They hold the same mouse and buttons a player does: a dial that takes time to
 //! move, a wind-up that shows, a guard that has to be brought to the right side.
 
+use crate::arms::Grip;
+use crate::horse::{COUCH, steer};
 use crate::{Act, Controls, Fighter, GRAVITY, Ring, Threat, wrap};
 use glam::{Vec2, Vec3};
 use std::f32::consts::PI;
@@ -45,6 +47,18 @@ pub struct Mind {
     beat: usize,
     /// How long friends have stood in the way of a shot.
     blocked: f32,
+    /// A rider's: seconds left of riding on past the foe before he wheels.
+    pass: f32,
+    /// How a man afoot meets the charge he sees coming: drawn once a charge.
+    meets: Option<Meets>,
+}
+
+/// What a man does as a horse comes at him.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Meets {
+    Braces,
+    Dodges,
+    Stands,
 }
 
 /// The drill master's blows, as angles of the side they come from.
@@ -72,6 +86,8 @@ impl Mind {
             circle_for: 0.0,
             beat: 0,
             blocked: 0.0,
+            pass: -9.0,
+            meets: None,
         }
     }
 
@@ -118,8 +134,11 @@ fn decide(ring: &Ring, i: usize, m: &mut Mind, dt: f32) -> Controls {
     };
     m.clock += dt;
     m.cool -= dt;
-    let to = foe.pos - me.pos;
-    let dist = to.length();
+    // Of a rider, the part of him or his horse that is nearest.
+    let near = foe.nearest_to(me.pos);
+    let mine = me.nearest_to(foe.pos);
+    let to = (if foe.rides() { near } else { foe.pos }) - me.pos;
+    let dist = (near - mine).length();
     let turn = wrap((-to.x).atan2(-to.z) - me.yaw);
     // Nobody spins on the spot in the middle of a blow.
     let quick = if matches!(me.act, Act::Cut(_)) {
@@ -128,8 +147,16 @@ fn decide(ring: &Ring, i: usize, m: &mut Mind, dt: f32) -> Controls {
         4.0 + 5.0 * m.skill
     };
     c.yaw += turn.clamp(-quick * dt, quick * dt);
-    let aim = foe.body.joints.chest.y - (me.pos.y + 1.38);
-    c.pitch += ((aim / dist.max(0.5)).atan() - me.pitch) * 5.0 * dt;
+    let high = if foe.rides() && foe.pos.distance(near) > 0.35 && !me.rides() {
+        1.25
+    } else if me.rides() && !foe.rides() {
+        1.45
+    } else {
+        foe.body.joints.chest.y
+    };
+    let aim = high - (me.base().y + 1.38);
+    let flat = to.length().max(0.5);
+    c.pitch += ((aim / flat).atan() - me.pitch) * if me.rides() { 9.0 } else { 5.0 } * dt;
     match m.mode {
         Mode::Player | Mode::Still => {}
         Mode::Guards => {
@@ -140,15 +167,26 @@ fn decide(ring: &Ring, i: usize, m: &mut Mind, dt: f32) -> Controls {
         Mode::Drills => drill(me, m, dist, dt, &mut c),
         Mode::Spars => {
             // Bow at a distance, blade when it comes to that.
-            let far = if me.bow_out { 3.6 } else { 7.5 };
+            let far = match (me.rides(), me.bow_out) {
+                // From the saddle he can always make room again, but from another rider.
+                (true, true) if foe.rides() => 5.0,
+                (true, false) if foe.rides() => 11.0,
+                (true, _) => 0.0,
+                (_, true) => 3.6,
+                _ => 7.5,
+            };
             let has = me.ammo > 0 || me.loaded;
             if me.kit.shoots.is_some()
                 && matches!(me.act, Act::Ready | Act::Draw { .. } | Act::Load { .. })
             {
                 c.swap = me.bow_out != (dist > far && has);
             }
-            if me.bow_out {
-                shoot(ring, i, foe, m, dist, dt, &mut c);
+            if me.rides() {
+                ride(ring, i, foe, m, dt, &mut c);
+            } else if me.bow_out {
+                if !meet_charge(ring, i, m, dt, &mut c) {
+                    shoot(ring, i, foe, m, dist, dt, &mut c);
+                }
             } else {
                 spar(ring, i, foe, m, dist, dt, &mut c);
             }
@@ -163,9 +201,16 @@ fn shoot(ring: &Ring, i: usize, foe: &Fighter, m: &mut Mind, dist: f32, dt: f32,
     let Some(bow) = me.kit.shoots else { return };
     // Where he will be, and how high to hold over him.
     let chest = foe.body.joints.chest - Vec3::Y * 0.12;
-    let eye = me.pos + Vec3::Y * 1.5;
+    let eye = me.base() + Vec3::Y * 1.5;
+    // At a rider, as good as his horse: it is the bigger mark.
+    let chest = if foe.rides() {
+        chest - Vec3::Y * 0.4
+    } else {
+        chest
+    };
     let flight = dist / (bow.speed * 0.97);
-    let at = chest + foe.vel * flight * (0.35 + 0.6 * m.skill);
+    let own = if me.rides() { me.vel * 0.6 } else { Vec3::ZERO };
+    let at = chest + (foe.vel - own) * flight * (0.35 + 0.6 * m.skill);
     let to = at - eye;
     let flat = Vec2::new(to.x, to.z).length().max(0.5);
     let drop = 0.5 * GRAVITY * (flat / bow.speed).powi(2) * 1.04;
@@ -182,7 +227,8 @@ fn shoot(ring: &Ring, i: usize, foe: &Fighter, m: &mut Mind, dist: f32, dt: f32,
     let quick = (3.0 + 4.0 * m.skill) * dt;
     c.yaw = me.yaw + turn.clamp(-quick, quick);
     c.pitch = me.pitch + (pitch - me.pitch).clamp(-quick, quick);
-    let on = turn.abs() < 0.05 && (pitch - me.pitch).abs() < 0.04;
+    let steady = if me.rides() { 1.6 } else { 1.0 };
+    let on = turn.abs() < 0.05 * steady && (pitch - me.pitch).abs() < 0.04 * steady;
     let range = if bow.crossbow { 38.0 } else { 34.0 };
     match me.act {
         Act::Ready => {
@@ -304,7 +350,8 @@ fn drill(me: &Fighter, m: &mut Mind, dist: f32, dt: f32, c: &mut Controls) {
     }
 }
 
-fn spar(ring: &Ring, i: usize, foe: &Fighter, m: &mut Mind, dist: f32, dt: f32, c: &mut Controls) {
+/// Sees the blow coming and brings the guard to it. Whether he is guarding.
+fn defend(ring: &Ring, i: usize, m: &mut Mind, dt: f32, c: &mut Controls) -> bool {
     let me = &ring.fighters[i];
     let threat = ring.threat(i);
     match threat {
@@ -348,6 +395,240 @@ fn spar(ring: &Ring, i: usize, foe: &Fighter, m: &mut Mind, dist: f32, dt: f32, 
     if guarding {
         c.guard = true;
         c.mouse = m.drive(me, 1.0, dt);
+    }
+    guarding
+}
+
+/// A horse coming at a man afoot: a spear is held against it, others leap aside in time or
+/// take it on the shield. Whether that is all he does now.
+fn meet_charge(ring: &Ring, i: usize, m: &mut Mind, dt: f32, c: &mut Controls) -> bool {
+    let me = &ring.fighters[i];
+    let Some((eta, who)) = ring.charged(i) else {
+        m.meets = None;
+        return false;
+    };
+    let nerve = m.roll();
+    let meets = *m.meets.get_or_insert(if me.kit.grip == Grip::Pole {
+        if nerve < 0.5 + 0.45 * m.skill {
+            Meets::Braces
+        } else {
+            Meets::Stands
+        }
+    } else if nerve < 0.2 + 0.4 * m.skill {
+        Meets::Dodges
+    } else {
+        Meets::Stands
+    });
+    let horse = &ring.fighters[who];
+    let to = horse.pos - me.pos;
+    let turn = wrap((-to.x).atan2(-to.z) - me.yaw);
+    let quick = 7.0 * dt;
+    match meets {
+        Meets::Braces => {
+            if !matches!(me.act, Act::Ready | Act::Guard { .. } | Act::Recover { .. }) {
+                return false;
+            }
+            c.yaw = me.yaw + turn.clamp(-quick, quick);
+            c.pitch = me.pitch * (1.0 - 6.0 * dt);
+            c.guard = true;
+            m.want = Vec2::ZERO;
+            c.mouse = m.drive(me, 1.0, dt);
+            true
+        }
+        Meets::Dodges if eta < 0.34 => {
+            // To the side he is already on.
+            let across = horse
+                .steed()
+                .map_or(Vec3::X, |h| h.forward().cross(Vec3::Y));
+            let way = across * if to.dot(across) < 0.0 { 1.0 } else { -1.0 };
+            let local = me.turn().inverse() * way;
+            c.movement = Vec2::new(local.x, -local.z);
+            c.dodge = true;
+            true
+        }
+        _ if me.kit.shield.is_some()
+            && !me.bow_out
+            && eta < 0.7
+            && !matches!(me.act, Act::Cut(_)) =>
+        {
+            c.yaw = me.yaw + turn.clamp(-quick, quick);
+            c.guard = true;
+            m.want = Vec2::ZERO;
+            c.mouse = m.drive(me, 1.0, dt);
+            true
+        }
+        _ => false,
+    }
+}
+
+/// A rider: lancers and swordsmen go through their man and wheel about, archers circle at a
+/// bowshot, and whoever is brought to a stand fights where he is.
+fn ride(ring: &Ring, i: usize, foe: &Fighter, m: &mut Mind, dt: f32, c: &mut Controls) {
+    let me = &ring.fighters[i];
+    let Some(h) = me.steed() else { return };
+    let flat = |v: Vec3| Vec2::new(v.x, v.z);
+    let ahead = flat(h.forward());
+    let to = flat(foe.pos - me.pos);
+    let dist = to.length();
+    let dir = to.normalize_or(ahead);
+    m.pass -= dt;
+    let mut want;
+    if me.bow_out {
+        shoot(ring, i, foe, m, dist, dt, c);
+        c.movement = Vec2::ZERO;
+        // Round them with the bow arm inward, off when they come near.
+        let around = Vec2::new(dir.y, -dir.x);
+        // From another horse he rides away shooting over its tail.
+        let press = if foe.rides() { 20.0 } else { 13.0 };
+        want = if dist < press {
+            around - dir * 1.2
+        } else if dist > 27.0 {
+            around + dir
+        } else {
+            around + dir * (dist - 20.0) * 0.08
+        };
+        c.sprint = dist < press * 0.8;
+        c.movement.y = 0.8;
+    } else {
+        let closing = h.speed.max(3.0);
+        let lead = flat(foe.vel) * (dist / closing).min(1.0) * 0.8;
+        // Lancers ride a little left of their man, swordsmen well left: the arm is on the right.
+        let aside = if me.kit.lance { 0.15 } else { 0.95 };
+        let line = to + lead;
+        let left = Vec2::new(line.y, -line.x).normalize_or_zero();
+        let line = line + left * aside * (1.0 - (dist / 40.0).min(1.0) * 0.5);
+        let past = dist < 2.6 || dist < 7.0 && ahead.dot(dir) < 0.1;
+        // Another rider on his heels is not shaken off that way: turn and face him.
+        let chased = foe.rides() && m.pass > -5.0;
+        if m.pass <= 0.0 && past && h.speed > 3.0 && !chased {
+            m.pass = 1.5 + m.roll() * 1.2;
+        }
+        let stuck = h.speed < 2.5 && dist < 3.2;
+        if m.pass > 0.0 && !stuck {
+            // On through, away from the thick of them.
+            want = ahead;
+            c.sprint = true;
+        } else {
+            want = line.normalize_or(ahead);
+            c.sprint = dist > 5.0 && ahead.dot(want) > 0.75;
+        }
+        c.movement.y = if ahead.dot(want) < 0.3 && h.speed > 3.5 {
+            if foe.rides() { 0.0 } else { 0.45 }
+        } else {
+            1.0
+        };
+        let guarding = me.kit.shield.is_some() && defend(ring, i, m, dt, c);
+        if me.kit.lance {
+            let on = ahead.dot(dir) > 0.9;
+            if h.speed > COUCH {
+                c.strike = m.pass <= 0.0 && dist < 24.0 && on;
+                c.guard &= !c.strike;
+            } else if dist < 2.4 && matches!(me.act, Act::Ready) && {
+                m.blocked += dt;
+                m.blocked > 0.8
+            } {
+                // Too close for a lance.
+                c.swap = true;
+            } else if !guarding {
+                let near = dist < me.kit.blade + 0.9;
+                c.strike = match me.act {
+                    Act::Wind { held, .. } => held < 0.05 + m.hold || !near && held < 1.5,
+                    Act::Ready | Act::Recover { chain: true, .. } => m.cool <= 0.0 && near,
+                    _ => false,
+                };
+                if c.strike && matches!(me.act, Act::Ready) {
+                    m.cool = 0.9 + m.roll() * 1.2;
+                    m.hold = m.roll() * 0.25;
+                }
+            }
+        } else if !guarding {
+            slash_in_passing(ring, i, m, dt, c);
+        }
+    }
+    // Not over friends, and not into the rail.
+    for (k, f) in ring.fighters.iter().enumerate() {
+        if k == i || f.team != me.team || !f.alive() {
+            continue;
+        }
+        let d = flat(f.pos - me.pos);
+        let (along, off) = (d.dot(ahead), d.perp_dot(ahead));
+        if (0.5..6.0).contains(&along) && off.abs() < 1.3 {
+            let side = if off > 0.0 { 1.0 } else { -1.0 };
+            want += Vec2::new(-ahead.y, ahead.x) * side * 0.5 * (1.0 - along / 6.0);
+        }
+    }
+    let next = flat(me.pos) + want.normalize_or(ahead) * 7.0;
+    let over = next.x.abs().max(next.y.abs()) - (ring.half - 2.0);
+    if over > 0.0 {
+        want = want.normalize_or(ahead) - flat(me.pos).normalize_or_zero() * (over * 0.35).min(2.0);
+    }
+    c.movement.x = steer(h, want.normalize_or(ahead));
+}
+
+/// Strikes at whoever comes by soonest, so that the blade is there when he is: a rider at the
+/// men he passes, and a man afoot at a horse going by.
+fn slash_in_passing(ring: &Ring, i: usize, m: &mut Mind, dt: f32, c: &mut Controls) {
+    let me = &ring.fighters[i];
+    // How far off he will be, the nearest part of him or his horse.
+    let soon = |f: &Fighter, t: f32| {
+        let at = me.nearest_to(f.pos) + (me.vel - f.vel).with_y(0.0) * t;
+        (f.nearest_to(at) - at).with_y(0.0).length()
+    };
+    let Some(foe) = ring
+        .fighters
+        .iter()
+        .filter(|f| f.team != me.team && f.alive())
+        .min_by(|a, b| soon(a, 0.25).total_cmp(&soon(b, 0.25)))
+    else {
+        return;
+    };
+    // Look where he will be when the blade gets there.
+    let speed = (foe.vel - me.vel).with_y(0.0).length();
+    let at = foe.nearest_to(me.pos) + (foe.vel - me.vel).with_y(0.0) * 0.12 - me.pos;
+    let turn = wrap((-at.x).atan2(-at.z) - me.yaw);
+    let quick = 9.0 * dt;
+    c.yaw = me.yaw + turn.clamp(-quick, quick);
+    let reach = measure(me) + 0.12;
+    match me.act {
+        Act::Ready | Act::Recover { chain: true, .. }
+            if m.cool <= 0.0 && soon(foe, 0.6).min(soon(foe, 0.0)) < reach + 1.0 + speed * 0.12 =>
+        {
+            // From the side the horse carries the blade along, or down on his head.
+            let a = if m.roll() < 0.6 { 0.15 } else { 1.0 };
+            m.want = Vec2::from_angle(a + m.roll() * 0.5);
+            m.thrust = false;
+            m.hold = 0.0;
+            m.cool = (0.5 + m.roll() * 0.9) * (1.35 - 0.6 * m.skill);
+            c.mouse = m.want * 0.4;
+            c.strike = true;
+        }
+        Act::Wind { held, .. } => {
+            c.mouse = m.drive(me, 1.0, dt);
+            let there = soon(foe, 0.16) < reach && turn.abs() < 0.5;
+            c.strike = !(there && winding_for(me) > ring.tuning.tap_time + 0.02) && held < 2.2;
+        }
+        _ => {}
+    }
+}
+
+fn spar(ring: &Ring, i: usize, foe: &Fighter, m: &mut Mind, dist: f32, dt: f32, c: &mut Controls) {
+    let me = &ring.fighters[i];
+    if meet_charge(ring, i, m, dt, c) {
+        return;
+    }
+    let threat = ring.threat(i);
+    let guarding = defend(ring, i, m, dt, c);
+    // A horse at a trot or better: no fencing with that, only the one blow as it goes by.
+    if foe.steed().is_some_and(|h| h.speed > 2.0) {
+        if !guarding {
+            slash_in_passing(ring, i, m, dt, c);
+        }
+        let near = me.reach() * 0.7;
+        c.movement = Vec2::new(0.0, ((dist - near) * 1.5).clamp(-0.6, 1.0));
+        c.movement = (c.movement + apart(ring, i, 1.6)).clamp_length_max(1.0);
+        c.sprint = (4.0..14.0).contains(&dist);
+        keep_in(ring, me, c);
+        return;
     }
 
     // Only so many go at one man; the rest stand round him and wait.

@@ -8,6 +8,7 @@ use crate::terrain::{Ground, Terrain};
 use crate::{Battle, BattleConfig, Team};
 use glam::{Vec2, Vec3};
 
+/// Half the width of the lists a round is fought in.
 pub const HALF: f32 = 19.;
 #[derive(Clone, Copy)]
 pub struct Round {
@@ -67,25 +68,28 @@ impl Round {
     }
 }
 
-pub(crate) fn prepare_ring(t: &mut Terrain, layout: &mut Layout) {
+/// Levels a square `half` metres to each side of the middle and rails it in.
+pub fn prepare_ring(t: &mut Terrain, layout: &mut Layout, half: f32) {
     let level = t.height(0., 0.).max(1.);
     for (i, h) in t.heights.iter_mut().enumerate() {
         let pos = t.origin + Vec2::new((i % t.n) as f32, (i / t.n) as f32) * t.cell;
-        let edge = pos.abs().max_element() - HALF;
+        let edge = pos.abs().max_element() - half;
         *h += (level - *h) * ((12. - edge) / 9.).clamp(0., 1.);
         if edge < 3. {
             t.ground[i] = Ground::Sand;
         }
     }
-    layout.blocks.retain(|b| !b.contains_xz(Vec2::ZERO, 32.));
+    layout
+        .blocks
+        .retain(|b| !b.contains_xz(Vec2::ZERO, half + 13.));
     layout
         .props
-        .retain(|p| p.pos.x.abs().max(p.pos.z.abs()) > HALF + 4.);
+        .retain(|p| p.pos.x.abs().max(p.pos.z.abs()) > half + 4.);
     for i in 0..4 {
         let yaw = std::f32::consts::FRAC_PI_2 * i as f32;
         layout.blocks.push(Block {
-            center: Vec3::new(yaw.sin() * HALF, level + 0.78, yaw.cos() * HALF),
-            half: Vec3::new(HALF + 0.15, 0.82, 0.15),
+            center: Vec3::new(yaw.sin() * half, level + 0.78, yaw.cos() * half),
+            half: Vec3::new(half + 0.15, 0.82, 0.15),
             yaw,
             stone: Stone::Wood,
             kind: BlockKind::Palisade,

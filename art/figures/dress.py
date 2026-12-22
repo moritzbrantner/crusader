@@ -1192,6 +1192,7 @@ ARMS = {
     "long-axe": axe,
     "spear": lambda: spear(1.55),
     "short-spear": lambda: spear(1.25, -0.7),
+    "lance": lambda: spear(2.6, -0.62, srgb(0xB68C58), pennon=srgb(0xF2ECDC)),
     "dagger": dagger,
     "falchion": falchion,
     "sabre": sabre,

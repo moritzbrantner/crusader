@@ -47,5 +47,9 @@ tuning! {
     face_assist: 0.6, 0.0, 1.0, "Face the foe while fighting";
     friendly: 1.0, 0.0, 1.0, "Arrows hit friends too (0 no, 1 yes)";
     arrows: 1.0, 0.2, 2.5, "Arrow damage";
+    horse_speed: 1.0, 0.5, 1.5, "Horses' speed";
+    lance: 1.0, 0.2, 2.5, "Couched lance";
+    trample: 1.0, 0.0, 2.5, "Ridden down";
+    brace: 1.0, 0.0, 2.5, "Spears against horses";
     crowd: 2.0, 1.0, 6.0, "Bots striking one man at once";
 }

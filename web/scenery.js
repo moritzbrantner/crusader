@@ -1448,12 +1448,22 @@ export function build(scene, field, relief, state) {
   // ---- the arena: lists pitched in a camp -----------------------------------------------------
   if (field.arena) {
     const mine = state.team,
-      ring = 19;
+      ring = field.lists ?? 19,
+      // What lies further out in wider lists, and what is strung along their sides.
+      more = ring - 19,
+      wide = ring / 19;
     // Which side's camp lies at an angle: the player's behind them (+z).
     const side = (z) => (z > 0 ? mine : 1 - mine);
-    shade(0, 0, 17, 0, 255, 200);
-    shade(0, 0, 9, 14, 255, 120);
-    marks.push({ x: 0, z: 0, box: [20.5, 20.5], yaw: 0, shade: 0, wear: 60 });
+    shade(0, 0, ring - 2, 0, 255, 200);
+    shade(0, 0, 9 * wide, 14, 255, 120);
+    marks.push({
+      x: 0,
+      z: 0,
+      box: [ring + 1.5, ring + 1.5],
+      yaw: 0,
+      shade: 0,
+      wear: 60,
+    });
     const place = (name, x, z, yaw, size = 1, dye, tilt = 0.8) => {
       kit.add(
         name,
@@ -1472,10 +1482,12 @@ export function build(scene, field, relief, state) {
         c = Math.cos(t);
       const at = (along, out) => [s * out + c * along, c * out - s * along];
       // Standards at the rail, taller at the corners.
-      for (const along of [-18.6, -9.4, 0, 9.4]) {
+      const poles = 2 * Math.round(2 * wide);
+      for (let k = 0; k < poles; k++) {
+        const along = k ? ((k * 2) / poles - 1) * (ring - 0.2) : 0.4 - ring;
         const [x, z] = at(along, ring + 0.45);
         const team = Math.abs(z) < 3 ? (rnd() < 0.5 ? 0 : 1) : side(z);
-        const size = along < -18 ? 1.12 : 0.92;
+        const size = k ? 0.92 : 1.12;
         kit.add("pole", x, H(x, z), z, t + Math.PI, size);
         flags.push({
           x,
@@ -1490,7 +1502,7 @@ export function build(scene, field, relief, state) {
       }
       // Benches for those who watch, stakes and tethering between them.
       for (const along of [-14, -5, 5, 14]) {
-        const [x, z] = at(along + between(-0.6, 0.6), ring + 2.6);
+        const [x, z] = at(along * wide + between(-0.6, 0.6), ring + 2.6);
         place("bench", x, z, t + Math.PI, 1);
         shade(x, z, 1.7, 80, 160, 160);
       }
@@ -1507,7 +1519,7 @@ export function build(scene, field, relief, state) {
       ];
       for (let k = 0; k < 8; k++) {
         const [x, z] = at(
-          -17 + k * 4.7 + between(-0.8, 0.8),
+          (-17 + k * 4.7) * wide + between(-0.8, 0.8),
           ring + between(5.0, 6.4),
         );
         const name = goods[(k + i * 3) % goods.length];
@@ -1532,7 +1544,10 @@ export function build(scene, field, relief, state) {
         [6, 41, "tent_bell"],
         [18, 40, "tent_small"],
       ]) {
-        const [x, z] = at(along + between(-0.7, 0.7), out + between(-0.5, 0.8));
+        const [x, z] = at(
+          along * wide + between(-0.7, 0.7),
+          out + more + between(-0.5, 0.8),
+        );
         if (
           blocks.some(
             (b) =>
@@ -1585,7 +1600,7 @@ export function build(scene, field, relief, state) {
         [16.5, 24.2, i % 2 ? "cart" : "haystack"],
         [-5.6, 25.4, i % 2 ? "haystack" : "cart"],
       ]) {
-        const [x, z] = at(along, out);
+        const [x, z] = at(along * wide, out + more);
         place(name, x, z, t + between(0, 6), name === "haystack" ? 0.8 : 1);
         shade(x, z, 1.5, 120, 255, 120);
         if (name === "campfire" || name === "brazier")
@@ -1596,7 +1611,7 @@ export function build(scene, field, relief, state) {
         [27, 27.5],
         [30.2, 25],
       ]) {
-        const [x, z] = at(along, out);
+        const [x, z] = at(along + more, out + more);
         place("stakes", x, z, t + 0.75);
         shade(x, z, 1.5, 60, 200, 60);
       }
