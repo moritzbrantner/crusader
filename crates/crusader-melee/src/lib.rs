@@ -1351,7 +1351,7 @@ impl Fighter {
     }
 
     /// (zone, from, to, radius) of his own body.
-    pub fn volumes(&self) -> [(Zone, Vec3, Vec3, f32); 9] {
+    pub fn volumes(&self) -> [(Zone, Vec3, Vec3, f32); 10] {
         let j = &self.body.joints;
         [
             (
@@ -1367,7 +1367,8 @@ impl Fighter {
             (Zone::Arm, j.elbow[1], j.hand[1], 0.05),
             (Zone::Leg, j.hip[0], j.knee[0], 0.085),
             (Zone::Leg, j.hip[1], j.knee[1], 0.085),
-            (Zone::Leg, j.knee[0].lerp(j.knee[1], 0.0), j.foot[0], 0.07),
+            (Zone::Leg, j.knee[0], j.foot[0], 0.07),
+            (Zone::Leg, j.knee[1], j.foot[1], 0.07),
         ]
     }
 }
@@ -1937,10 +1938,12 @@ impl Ring {
             v.vel += fwd * 3.2;
             v.body.jolt(fwd * 1.6);
             v.spend(if guarding { 28.0 } else { 12.0 });
-            v.act = Act::Stagger {
-                t: 0.0,
-                dur: if guarding { 0.85 } else { 0.45 },
-            };
+            if !matches!(v.act, Act::Thrown { .. }) {
+                v.act = Act::Stagger {
+                    t: 0.0,
+                    dur: if guarding { 0.85 } else { 0.45 },
+                };
+            }
             let at = v.pos + Vec3::Y * 0.95;
             self.events.push(Event::Kick { by: i, who: j, at });
         }
@@ -2208,7 +2211,9 @@ impl Ring {
         // A blow already well on its way is not taken back: both land.
         let committed =
             matches!(d.act, Act::Cut(c) if c.swept > c.front * 0.55 || c.thrust && c.swept > 0.5);
-        if damage > 7.0 && !committed {
+        // Nor does one stand a man up who is down or getting to his feet.
+        let down = matches!(d.act, Act::Thrown { .. });
+        if damage > 7.0 && !committed && !down {
             let steady = if d.steady > 0.0 { 0.45 } else { 1.0 };
             let dur = (0.17 + damage / 170.0) * self.tuning.stagger * steady * stuns;
             if dur > 0.02 {
