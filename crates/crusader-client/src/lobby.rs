@@ -2,6 +2,7 @@
 //! hosting one) and online servers (a list the player keeps, asked what they are playing).
 //! Both join over WebTransport through [`crate::net`].
 
+use crate::wgpu;
 use glam::Vec2;
 use render_engine::world::World;
 use winit::keyboard::KeyCode;

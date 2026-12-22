@@ -1,6 +1,7 @@
 //! Drawn UI on render-engine's overlay: rectangles, rounded panels, images and text from a glyph
 //! atlas rasterized on demand with fontdue, and immediate-mode buttons.
 
+use crate::wgpu;
 use std::collections::HashMap;
 
 use glam::{Vec2, Vec4};

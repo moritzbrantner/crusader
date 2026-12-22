@@ -2,6 +2,7 @@
 //! poses every joint around the blade the simulation strikes with, and this hands the matrices to
 //! the renderer: one skin a figure, the parts of its class by material, coarser with distance.
 
+use crate::wgpu;
 use std::collections::HashMap;
 
 use glam::{Mat4, Quat, Vec2, Vec3, Vec4};

@@ -17,7 +17,6 @@ crusader-melee.workspace = true
 render-engine.workspace = true
 glam.workspace = true
 noise-kernels.workspace = true
-wgpu = "31.0.0"
 winit = { version = "0.30.13", features = ["serde"] }
 pollster = "1.0.1"
 # The drawn UI's fonts: glyphs rasterized into an atlas on demand.

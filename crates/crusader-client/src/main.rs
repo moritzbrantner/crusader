@@ -7,6 +7,9 @@
 
 #![allow(clippy::too_many_arguments, clippy::needless_range_loop)]
 
+// The engine's own wgpu: one version, whatever it moves to.
+use render_engine::wgpu;
+
 mod atmosphere;
 mod bindings;
 mod camel;
