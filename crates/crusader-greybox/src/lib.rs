@@ -278,6 +278,7 @@ impl Greybox {
                     Act::Load { t, dur } => ("load", t / dur),
                     Act::Swap { t } => ("swap", t),
                     Act::Couch { t } => ("couch", t),
+                    Act::Thrown { t } => ("thrown", t),
                 };
                 let ready = matches!(f.act, Act::Wind { held, .. } if held > 0.0);
                 let parry = matches!(f.act, Act::Guard { t, fresh: true }

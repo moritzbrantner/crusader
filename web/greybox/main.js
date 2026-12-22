@@ -973,7 +973,8 @@ function start(watch) {
       all: format === "all",
       rounds: format !== "duel",
       watch,
-      seed: round,
+      seed:
+        round - 1 + +(new URLSearchParams(location.search).get("seed") ?? 1),
     }),
   );
   ended = 0;
@@ -1272,6 +1273,7 @@ const ACTS = {
   load: "Loading",
   swap: "Changing arms",
   couch: "Lance couched",
+  thrown: "Thrown down",
 };
 function bars(id, f) {
   $(id).hidden = !f;

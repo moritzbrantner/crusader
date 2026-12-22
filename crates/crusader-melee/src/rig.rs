@@ -319,7 +319,8 @@ pub fn palette(
             let l = &r.legs[side];
             let thigh = bone(j.hip[side], j.knee[side], l.thigh, l.shin);
             let shin = bone(j.knee[side], j.foot[side], l.shin, l.foot);
-            clear = clear.max(thigh * 2.75);
+            // A knee driven high lifts the cloth right up with it.
+            clear = clear.max(thigh * (2.75 + 2.4 * thigh.max(0.0)));
             clear_low = clear_low.max((thigh + shin * 0.8) * 1.5);
         }
         let hangs = push.dot(out);
@@ -336,8 +337,10 @@ pub fn palette(
             low = Vec3::new(out.x * 0.15, 0.0, out.z * 0.3);
         }
         let hang = |p: Vec3| {
-            let down =
-                (Vec3::NEG_Y * (1.0 - p.length() * 0.25) + p.clamp_length_max(1.3)).normalize();
+            let down = (Vec3::NEG_Y
+                * (1.0 - p.length() * 0.25 - (p.length() - 0.8).max(0.0) * 0.45).max(0.2)
+                + p.clamp_length_max(1.3))
+            .normalize();
             Quat::from_rotation_arc(Vec3::NEG_Y, down)
         };
         rot[s[0]] = f.hips * hang(push);

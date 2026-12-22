@@ -650,6 +650,115 @@ fn hosts_with_horsemen_fight_to_an_end() {
     assert!(ring.winner().is_some());
 }
 
+/// What stands in the way stops a blow, also when its bearer is not guarding.
+#[test]
+fn a_shield_carried_in_the_way_is_not_pierced() {
+    let kit = |k: &str| KITS[army::kit_named(k)];
+    let mut pierced = 0;
+    for step in 0..9 {
+        let mind = || Mind::new(Mode::Player, 0.5, 1);
+        let x = -0.35 + 0.05 * step as f32;
+        let me = Fighter::new(kit("Great sword"), 0, Vec3::new(x, 0.0, 0.95), 0.0, mind());
+        let man = Fighter::new(
+            kit("Sword and shield"),
+            1,
+            Vec3::new(0.0, 0.0, -0.95),
+            std::f32::consts::PI,
+            mind(),
+        );
+        let mut ring = Ring::new(vec![me, man], Tuning::default());
+        for t in 0..150 {
+            ring.fighters[0].controls.thrust = t < 60;
+            ring.tick();
+            let [hilt, tip, _] = ring.fighters[0].arms;
+            let v = &ring.fighters[1];
+            let through = v.covered(hilt, tip - (tip - hilt).normalize() * 0.16, 0.92);
+            if through && matches!(ring.fighters[0].act, Act::Cut(_)) {
+                pierced += 1;
+            }
+        }
+    }
+    assert_eq!(pierced, 0);
+}
+
+#[test]
+fn a_rider_thrown_lies_and_gets_up() {
+    let (mut ring, _) = charge("Sabre", "Sword", false, 1.6);
+    let from = ring.fighters[0].pos;
+    ring.wound(
+        1,
+        0,
+        from + Vec3::Y,
+        Vec3::X * 5.0,
+        500.0,
+        Zone::Horse,
+        true,
+        false,
+    );
+    let (mut low, mut last) = (9.0f32, ring.fighters[0].body.joints);
+    for t in 0..(3.0 / TICK) as usize {
+        ring.tick();
+        let j = ring.fighters[0].body.joints;
+        low = low.min(j.chest.y);
+        for (a, b) in last.all().into_iter().zip(j.all()) {
+            assert!(
+                a.distance(b) < 0.16,
+                "tick {t}: jumps {} {a} {b} {j:?}",
+                a.distance(b)
+            );
+            assert!(b.is_finite() && b.y > -0.02, "tick {t}: {b}");
+        }
+        last = j;
+    }
+    let f = &ring.fighters[0];
+    assert!(low < 0.35, "he never lay down: {low}");
+    assert!(f.alive() && f.body.joints.head.y > 1.4 && matches!(f.act, Act::Ready));
+    assert!(f.pos.distance(from) > 1.0, "{} from {from}", f.pos);
+}
+
+/// Strides, not shuffling: about three steps a second at a jog, and planted feet do not slide.
+#[test]
+fn feet_step_at_a_human_pace_and_do_not_slide() {
+    for (forward, sprint, least, most) in [
+        (0.4, false, 1.2, 2.6),
+        (1.0, false, 2.4, 3.6),
+        (1.0, true, 2.6, 4.2),
+    ] {
+        let man = Fighter::new(KITS[0], 0, Vec3::ZERO, 0.0, Mind::new(Mode::Player, 0.5, 1));
+        let mut ring = Ring::new(vec![man], Tuning::default());
+        ring.half = 90.0;
+        ring.fighters[0].controls = Controls {
+            movement: Vec2::new(0.0, forward),
+            sprint,
+            ..Controls::default()
+        };
+        for _ in 0..120 {
+            ring.tick();
+        }
+        let begun = ring.fighters[0].body.steps;
+        let (mut slid, mut last) = (0.0f32, ring.fighters[0].body.joints.toe);
+        for _ in 0..360 {
+            ring.tick();
+            let toe = ring.fighters[0].body.joints.toe;
+            for k in 0..2 {
+                if toe[k].y < 0.012 && last[k].y < 0.012 {
+                    slid = slid.max(toe[k].distance(last[k]) / TICK);
+                }
+            }
+            last = toe;
+        }
+        let pace = (ring.fighters[0].body.steps - begun) as f32 / 3.0;
+        assert!(
+            (least..most).contains(&pace),
+            "{forward} {sprint}: {pace} steps a second"
+        );
+        assert!(
+            slid < 1.3,
+            "{forward} {sprint}: a planted foot slides at {slid} m/s"
+        );
+    }
+}
+
 /// The weapon goes where the rules send it, and the arms with it as arms can.
 #[test]
 fn arms_stay_within_what_arms_can_do() {
@@ -680,7 +789,9 @@ fn arms_stay_within_what_arms_can_do() {
                 || s.behind > 50.0
                 || s.across > 50.0;
             wrung += f32::from(bad);
-            off += f32::from(f.arms[0].distance(f.body.joints.hand[0]) > 0.03);
+            // At ease his arms swing as he walks.
+            let off_grip = f.arms[0].distance(f.body.joints.hand[0]) > 0.03;
+            off += f32::from(off_grip && !matches!(f.act, Act::Ready));
             all += 1.0;
         }
         assert!(wrung / all < 0.12, "{name}: wrung {:.2}", wrung / all);

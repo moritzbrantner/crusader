@@ -7,7 +7,9 @@
   strikes with. Both clients draw them. Blows reach as far as the weapons shown.
 - Gave every figure arms that move as arms can: the weapon leads, fists stay on the haft, and
   elbows, wrists and trunk settle where they are at ease. Blows twist the body, and the dead
-  fall as active ragdolls with soft joint limits, dropping what they held.
+  fall as active ragdolls with soft joint limits, dropping what they held. Legs step at a
+  human pace with hips and arms going along. Riders are thrown from a falling horse, men
+  bowled over by one, and both get up again.
 - Rebuilt the browser's battlefields: camps, palisades, stone towns, vegetation, ground,
   sky and effects. First person shows your own arms and weapon.
 - Replaced every sound with layered CC0 recordings and gave the browser a spatial mixer.
@@ -16,7 +18,8 @@
   Fifteen weapons with bows and crossbows, duels, every man for himself, and armies of up to
   sixty a side drawn up in ranks, with bots or between them.
   Horsemen with couched lances, sabres and bows ride men down and run onto braced spears; a
-  dead horse throws its rider, who fights on afoot. Beside the game's assets the fight can
+  dead horse throws its rider, who fights on afoot. Shields stop what they visibly stand
+  before, whatever their bearer is doing. Beside the game's assets the fight can
   take place in lists on one of the battlefields.
   The battles still use the four attack directions.
 

@@ -2,6 +2,7 @@
 //! hard a pose is on shoulder, forearm and wrist, so that the trunk can help.
 
 use crate::body::{FIST, FOREARM, PALM, UPPER_ARM, bend};
+use crate::rotate_toward;
 use glam::{Quat, Vec3};
 
 /// How an arm stands, in degrees and shares.
@@ -49,8 +50,8 @@ fn palm(grip: Vec3, finger: Vec3, side: f32) -> Vec3 {
 fn fist(forearm: Vec3, grip: Vec3, hint: Vec3) -> Vec3 {
     let round = hint - grip * hint.dot(grip);
     let round = round.normalize_or(grip.any_orthonormal_vector());
-    // Between 0.55 and 2.3 radians off the haft.
-    let along = forearm.dot(grip).clamp(-0.666, 0.853);
+    // Between 0.45 and 2.35 radians off the haft.
+    let along = forearm.dot(grip).clamp(-0.70, 0.90);
     grip * along + round * (1.0 - along * along).sqrt()
 }
 
@@ -139,7 +140,7 @@ impl Strain {
         over(self.stretch, 0.9, 0.07)
             + over(self.flex, 112.0, 24.0)
             + over(self.twist.abs(), 48.0, 36.0) * bent
-            + over(self.wrist, 26.0, 22.0)
+            + over(self.wrist, 18.0, 17.0)
             + over(self.behind, 26.0, 20.0)
             + over(self.across, 26.0, 18.0)
             + over(self.inside, 0.0, 0.03)
@@ -223,6 +224,34 @@ impl Ease {
         self.bent(s, t, r, k, 4)
     }
 
+    /// The same, its elbow no further from where it was a moment ago, `before` its shoulder and
+    /// elbow, than an arm swings in `dt`.
+    pub fn arm_after(
+        &self,
+        s: &Stand,
+        t: &Trunk,
+        r: &Reach,
+        k: usize,
+        before: (Vec3, Vec3),
+        dt: f32,
+    ) -> Arm {
+        let arm = self.arm(s, t, r, k);
+        let line = (arm.wrist - arm.shoulder).normalize_or(Vec3::NEG_Y);
+        let across = |v: Vec3| v - line * v.dot(line);
+        let (was, now) = (
+            across(before.1 - before.0),
+            across(arm.elbow - arm.shoulder),
+        );
+        let most = 22.0 * dt;
+        if was.length() < 0.04 || now.length() < 0.02 || was.angle_between(now) <= most {
+            return arm;
+        }
+        let mut e = *self;
+        let out = rotate_toward(was.normalize(), now.normalize(), most);
+        e.elbow[k] = t.turn.inverse() * out;
+        e.arm(s, t, r, k)
+    }
+
     /// The arm, settled as often as asked: twice is enough to compare poses.
     fn bent(&self, s: &Stand, t: &Trunk, r: &Reach, k: usize, rounds: usize) -> Arm {
         let side = [1.0, -1.0][k];
@@ -264,7 +293,9 @@ impl Ease {
     fn whole(&self, s: &Stand, r: &Reach) -> f32 {
         let t = self.trunk(s);
         let [turn, fore, aside] = self.trunk;
-        let trunk = 0.55 * turn * turn + 2.2 * fore * fore + 3.2 * aside * aside;
+        let trunk = 0.55 * turn * turn
+            + if fore < 0.0 { 9.0 } else { 2.2 } * fore * fore
+            + 3.2 * aside * aside;
         self.price(s, &t, r, 0) + self.price(s, &t, r, 1) + trunk + 0.35 * self.slide * self.slide
     }
 
@@ -293,16 +324,17 @@ impl Ease {
         e
     }
 
-    /// This, a good way toward `to`.
-    pub fn toward(&self, to: &Self, share: f32) -> Self {
-        let near = |a: Vec3, b: Vec3| {
+    /// This, `dt` on the way to `to`: most of it at once, but no elbow faster than an arm is.
+    pub fn toward(&self, to: &Self, dt: f32) -> Self {
+        let share = 1.0 - (-60.0 * dt).exp();
+        let near = |a: Vec3, b: Vec3, most: f32| {
             let (a, b) = (a.normalize_or(b), b.normalize_or(a));
-            a.lerp(b, share).normalize_or(b)
+            rotate_toward(a, b, (a.angle_between(b) * share).min(most * dt))
         };
         let mut e = *to;
         for k in 0..2 {
-            e.elbow[k] = near(self.elbow[k], to.elbow[k]);
-            e.round[k] = near(self.round[k], to.round[k]);
+            e.elbow[k] = near(self.elbow[k], to.elbow[k], 16.0);
+            e.round[k] = near(self.round[k], to.round[k], 32.0);
         }
         for n in 0..3 {
             e.trunk[n] = self.trunk[n] + (to.trunk[n] - self.trunk[n]) * share;
