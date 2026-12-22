@@ -4,6 +4,11 @@
 use crusader_melee::*;
 use glam::Vec3;
 
+/// The blades; bows and crossbows are tried in armies.rs.
+fn melee() -> usize {
+    KITS.iter().take_while(|k| k.shoots.is_none()).count()
+}
+
 struct Tally {
     first: f32,
     seconds: f32,
@@ -56,7 +61,7 @@ fn fight(kits: [usize; 2], skill: [f32; 2], minutes: f32) -> Tally {
 
 /// Battles of mixed arms until one side stands; `teams` 0 means everyone for himself.
 fn battles(size: usize, teams: usize, rounds: u32) {
-    let kits = KITS.len();
+    let kits = melee();
     let mut kills = vec![0.0f32; kits];
     let mut deaths = vec![0.0f32; kits];
     let (mut wins, mut seconds, mut undecided, mut quiet, mut worst) = ([0; 2], 0.0, 0, 0.0f32, 0);
@@ -186,15 +191,15 @@ fn main() {
     for skill in [0.4, 0.8] {
         println!("\nskill {skill}: row beats column, %");
         print!("{:17}", "");
-        for k in KITS {
+        for k in KITS.iter().take(melee()) {
             print!(
                 "{:>6}",
                 k.name.split(' ').map(|w| &w[..1]).collect::<String>()
             );
         }
         println!("   all");
-        let mut table = vec![vec![50.0f32; KITS.len()]; KITS.len()];
-        for a in 0..KITS.len() {
+        let mut table = vec![vec![50.0f32; melee()]; melee()];
+        for a in 0..melee() {
             for b in 0..a {
                 let t = fight([a, b], [skill; 2], 16.0);
                 table[a][b] = t.first;
@@ -208,7 +213,7 @@ fn main() {
             }
             println!(
                 "{:>6.0}",
-                (row.iter().sum::<f32>() - 50.0) / (KITS.len() - 1) as f32
+                (row.iter().sum::<f32>() - 50.0) / (melee() - 1) as f32
             );
         }
     }

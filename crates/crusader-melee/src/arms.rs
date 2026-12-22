@@ -34,6 +34,24 @@ pub struct Kit {
     pub stuns: f32,
     /// Radius of the shield, if any.
     pub shield: Option<f32>,
+    /// What it shoots. The rest of the kit is then the blade drawn when the foe is close.
+    pub shoots: Option<Bow>,
+}
+
+/// A bow or crossbow.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Bow {
+    pub crossbow: bool,
+    /// Seconds to a full draw, or to level and steady a crossbow.
+    pub draw: f32,
+    /// Seconds to nock the next arrow, or to span and load.
+    pub reload: f32,
+    /// Launch speed at full draw, metres a second.
+    pub speed: f32,
+    pub damage: f32,
+    /// Standard deviation of the aim, radians.
+    pub spread: f32,
+    pub ammo: u32,
 }
 
 impl Kit {
@@ -56,6 +74,7 @@ const SWORD: Kit = Kit {
     splits: 1.0,
     stuns: 1.0,
     shield: None,
+    shoots: None,
 };
 const MACE: Kit = Kit {
     name: "Mace",
@@ -72,7 +91,7 @@ const MACE: Kit = Kit {
 };
 const SHIELD: Option<f32> = Some(0.33);
 
-pub const KITS: [Kit; 13] = [
+pub const KITS: [Kit; 15] = [
     SWORD,
     Kit {
         name: "Sword and shield",
@@ -214,6 +233,43 @@ pub const KITS: [Kit; 13] = [
         thrust: 20.0,
         splits: 0.8,
         stuns: 1.5,
+        ..SWORD
+    },
+    Kit {
+        name: "Bow",
+        blade: 0.4,
+        edge_from: 0.1,
+        weight: 0.5,
+        swing: 12.5,
+        ready: 13.0,
+        cut: 16.0,
+        thrust: 18.0,
+        splits: 0.5,
+        shoots: Some(Bow {
+            crossbow: false,
+            draw: 0.85,
+            reload: 0.95,
+            speed: 48.0,
+            damage: 26.0,
+            spread: 0.016,
+            ammo: 24,
+        }),
+        ..SWORD
+    },
+    Kit {
+        name: "Crossbow",
+        blade: 0.72,
+        cut: 29.0,
+        thrust: 14.0,
+        shoots: Some(Bow {
+            crossbow: true,
+            draw: 0.3,
+            reload: 4.1,
+            speed: 66.0,
+            damage: 50.0,
+            spread: 0.009,
+            ammo: 12,
+        }),
         ..SWORD
     },
 ];

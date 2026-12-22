@@ -45,5 +45,7 @@ tuning! {
     lunge: 1.0, 0.0, 2.5, "Step into a blow";
     move_speed: 1.0, 0.5, 1.6, "Movement speed";
     face_assist: 0.6, 0.0, 1.0, "Face the foe while fighting";
+    friendly: 1.0, 0.0, 1.0, "Arrows hit friends too (0 no, 1 yes)";
+    arrows: 1.0, 0.2, 2.5, "Arrow damage";
     crowd: 2.0, 1.0, 6.0, "Bots striking one man at once";
 }

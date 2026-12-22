@@ -1193,6 +1193,7 @@ ARMS = {
     "spear": lambda: spear(1.55),
     "short-spear": lambda: spear(1.25, -0.7),
     "dagger": dagger,
+    "falchion": falchion,
     "sabre": sabre,
     "mace": mace,
     "hand-axe": hand_axe,

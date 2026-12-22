@@ -10,13 +10,14 @@
 //! Frames: x right, y up, -z forward; yaw turns to the left. `local` is a fighter's own frame.
 
 pub mod arms;
+pub mod army;
 pub mod body;
 pub mod mind;
 pub mod puppet;
 pub mod rig;
 pub mod tuning;
 
-pub use arms::{Grip, KITS, Kit};
+pub use arms::{Bow, Grip, KITS, Kit};
 pub use body::{Body, Intent, Joints};
 pub use mind::{Mind, Mode};
 pub use tuning::Tuning;
@@ -45,6 +46,8 @@ pub struct Controls {
     pub kick: bool,
     pub dodge: bool,
     pub sprint: bool,
+    /// Changes between bow and blade.
+    pub swap: bool,
     /// The mouse this tick in dial units (1 moves the dial from its centre to its rim), y up.
     pub mouse: Vec2,
 }
@@ -85,7 +88,35 @@ pub enum Act {
         t: f32,
         fall: Vec3,
     },
+    /// Drawing a bow or levelling a crossbow.
+    Draw {
+        t: f32,
+    },
+    Load {
+        t: f32,
+        dur: f32,
+    },
+    Swap {
+        t: f32,
+    },
 }
+
+/// An arrow or bolt in the air.
+#[derive(Clone, Copy, Debug)]
+pub struct Arrow {
+    pub pos: Vec3,
+    pub vel: Vec3,
+    pub by: usize,
+    pub team: usize,
+    pub damage: f32,
+    pub full: f32,
+    pub crossbow: bool,
+    pub age: f32,
+}
+
+pub const GRAVITY: f32 = 9.81;
+/// Where an archer looks along his arrow, over his feet.
+const SIGHT: f32 = 1.5;
 
 /// A blow under way.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -102,8 +133,8 @@ pub struct Cut {
     pub charge: f32,
     /// Slowed after biting into someone.
     pub bite: f32,
-    /// Fighters already struck by this blow, as bits.
-    pub struck: u32,
+    /// Fighters already struck by this blow, as bits; no ring holds more than 128.
+    pub struck: u128,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -133,6 +164,17 @@ pub enum Event {
         zone: Zone,
         speed: f32,
         edge: bool,
+        shot: bool,
+    },
+    Shot {
+        who: usize,
+        crossbow: bool,
+    },
+    /// A missile stops in a shield or the ground, coming along `way`.
+    Stuck {
+        at: Vec3,
+        way: Vec3,
+        on: Option<usize>,
     },
     Block {
         by: usize,
@@ -201,6 +243,12 @@ pub struct Fighter {
     was: Controls,
     pub body: Body,
     pub cloth: rig::Cloth,
+    /// The bow is in hand rather than the blade.
+    pub bow_out: bool,
+    pub loaded: bool,
+    pub ammo: u32,
+    puppet: puppet::Puppet,
+    bow_held: rig::Held,
     /// Hilt, point and shield centre in the world, now and a tick ago.
     pub arms: [Vec3; 3],
     pub arms_before: [Vec3; 3],
@@ -274,6 +322,11 @@ impl Fighter {
             was: Controls::default(),
             body: Body::default(),
             cloth: rig::Cloth::default(),
+            bow_out: kit.shoots.is_some(),
+            loaded: kit.shoots.is_some(),
+            ammo: kit.shoots.map_or(0, |b| b.ammo),
+            puppet: puppet::Puppet::default(),
+            bow_held: rig::Held::default(),
             arms: [Vec3::ZERO; 3],
             arms_before: [Vec3::ZERO; 3],
             mind,
@@ -385,6 +438,17 @@ impl Fighter {
         }
     }
 
+    /// How far round its middle the shield covers now. Carried low it covers less, and an arm
+    /// busy striking holds it aside.
+    fn shield_cover(&self) -> Option<f32> {
+        let share = match self.act {
+            Act::Guard { .. } => 1.0,
+            Act::Wind { .. } | Act::Cut(_) | Act::Stagger { .. } | Act::Kick { .. } => return None,
+            _ => 0.7,
+        };
+        self.kit.shield.map(|r| r * share)
+    }
+
     /// The way the shield faces, local.
     pub fn shield_facing(&self) -> Vec3 {
         Vec3::new(self.shield.x * 1.5, (self.shield.y - 1.2) * 0.6, -1.0).normalize()
@@ -452,6 +516,22 @@ impl Fighter {
             };
             self.stamina = (self.stamina + rate * dt).min(STAMINA);
         }
+        if c.swap
+            && !self.was.swap
+            && self.kit.shoots.is_some()
+            && matches!(
+                self.act,
+                Act::Ready | Act::Draw { .. } | Act::Load { .. } | Act::Guard { .. }
+            )
+        {
+            self.act = Act::Swap { t: 0.0 };
+        }
+        if self.bow_out {
+            self.archery();
+            self.clocks(dt);
+            self.was = c;
+            return;
+        }
         let tired = if self.stamina < 15.0 { 0.78 } else { 1.0 };
         let kit = self.kit;
         let kick = c.kick && !self.was.kick;
@@ -497,7 +577,13 @@ impl Fighter {
         let (rest_hand, rest_blade) = self.rest_pose();
         let bring = kit.ready * tune.windup_speed * tired;
         match self.act {
-            Act::Ready | Act::Dodge { .. } | Act::Stagger { .. } | Act::Kick { .. } => {
+            Act::Ready
+            | Act::Dodge { .. }
+            | Act::Stagger { .. }
+            | Act::Kick { .. }
+            | Act::Draw { .. }
+            | Act::Load { .. }
+            | Act::Swap { .. } => {
                 self.settle(rest_hand, rest_blade, bring * 0.7, 11.0, dt);
             }
             Act::Dead { .. } => self.settle(
@@ -612,7 +698,12 @@ impl Fighter {
         let to = self.shield_pose();
         self.shield += (to - self.shield) * (1.0 - (-18.0 * dt).exp());
 
-        // Clocks of what the hands do not decide.
+        self.clocks(dt);
+        self.was = c;
+    }
+
+    /// Clocks of what the hands do not decide.
+    fn clocks(&mut self, dt: f32) {
         match &mut self.act {
             Act::Stagger { t, dur } => {
                 *t += dt;
@@ -633,9 +724,100 @@ impl Fighter {
                 }
             }
             Act::Dead { t, .. } => *t += dt,
+            Act::Draw { t } => *t += dt,
+            Act::Load { t, dur } => {
+                *t += dt;
+                if *t >= *dur {
+                    self.loaded = true;
+                    self.act = Act::Ready;
+                }
+            }
+            Act::Swap { t } => {
+                *t += dt;
+                if *t >= 0.5 {
+                    self.bow_out = !self.bow_out;
+                    self.act = Act::Ready;
+                }
+            }
             _ => {}
         }
-        self.was = c;
+    }
+
+    /// Bow in hand: hold to draw, let go to loose. The ring takes the arrow from `loosed`.
+    fn archery(&mut self) {
+        let Some(bow) = self.kit.shoots else { return };
+        let c = self.controls;
+        let kick = c.kick && !self.was.kick;
+        match self.act {
+            Act::Ready => {
+                if kick {
+                    self.spend(10.0);
+                    self.act = Act::Kick {
+                        t: 0.0,
+                        done: false,
+                    };
+                } else if !self.loaded && self.ammo > 0 {
+                    self.act = Act::Load {
+                        t: 0.0,
+                        dur: bow.reload,
+                    };
+                } else if !self.loaded {
+                    self.act = Act::Swap { t: 0.0 };
+                } else if self.pressed > 0.0 || c.strike {
+                    self.pressed = 0.0;
+                    self.act = Act::Draw { t: 0.0 };
+                }
+            }
+            // Lowered again without shooting.
+            Act::Draw { .. } if c.guard => self.act = Act::Ready,
+            _ => {}
+        }
+    }
+
+    /// How far the bow is drawn, 0..1.
+    pub fn drawn(&self) -> f32 {
+        match (self.act, self.kit.shoots) {
+            (Act::Draw { t }, Some(b)) => (t / b.draw).min(1.0),
+            _ => 0.0,
+        }
+    }
+
+    /// The arrow as it would leave now: from where, and how fast.
+    fn aimed(&self) -> Option<(Vec3, Vec3, Bow)> {
+        let bow = self.kit.shoots?;
+        let way = self.turn() * self.tilt() * Vec3::NEG_Z;
+        let power = if bow.crossbow {
+            1.0
+        } else {
+            0.4 + 0.6 * self.drawn()
+        };
+        // Sighted in for twenty metres.
+        let speed = bow.speed * power;
+        let rise = 0.5 * GRAVITY * 20.0 / (bow.speed * bow.speed);
+        let way = (way + Vec3::Y * rise).normalize();
+        Some((self.pos + Vec3::Y * SIGHT + way * 0.45, way * speed, bow))
+    }
+
+    /// The arrow let go this tick, before its scatter.
+    fn loosed(&mut self) -> Option<(Vec3, Vec3, Bow, f32)> {
+        let Act::Draw { t } = self.act else {
+            return None;
+        };
+        let bow = self.kit.shoots?;
+        let least = if bow.crossbow {
+            bow.draw
+        } else {
+            bow.draw * 0.35
+        };
+        if self.controls.strike || t < least {
+            return None;
+        }
+        let (from, vel, _) = self.aimed()?;
+        let shaky = 1.0 + 2.5 * (1.0 - self.drawn()) + self.vel.length() * 0.5;
+        self.ammo -= 1;
+        self.loaded = false;
+        self.act = Act::Ready;
+        Some((from, vel, bow, bow.spread * shaky))
     }
 
     fn settle(&mut self, hand: Vec3, blade: Vec3, turn: f32, rate: f32, dt: f32) {
@@ -729,6 +911,9 @@ impl Fighter {
             Act::Stagger { .. } | Act::Kick { .. } => 0.15,
             Act::Dodge { .. } => 0.0,
             Act::Dead { .. } => 0.0,
+            Act::Draw { .. } => 0.45,
+            Act::Load { .. } => 0.4,
+            Act::Swap { .. } => 0.8,
         };
         if c.sprint && wish.y > 0.3 && self.act == Act::Ready && self.stamina > 5.0 {
             speed *= 1.7;
@@ -753,7 +938,48 @@ impl Fighter {
         self.pos.z = self.pos.z.clamp(-half, half);
     }
 
+    /// With the bow in hand the body is posed as an archer's.
+    fn pose_bow(&mut self, dt: f32) {
+        use puppet::{Cue, Hold, Show};
+        let Some(bow) = self.kit.shoots else { return };
+        let cue = Cue {
+            pos: self.pos,
+            vel: self.vel,
+            yaw: self.yaw,
+            pitch: self.pitch,
+            grounded: true,
+            hold: Hold::One,
+            length: self.kit.blade,
+            shield: false,
+            ranged: Some(bow.crossbow),
+            loaded: self.loaded,
+            mount: None,
+            show: match self.act {
+                Act::Draw { .. } => Show::Aim { draw: self.drawn() },
+                Act::Load { t, dur } => Show::Reload { u: t / dur },
+                Act::Stagger { t, dur } => Show::Stagger { u: t / dur },
+                Act::Kick { t, .. } => Show::Kick { u: t / 0.52 },
+                Act::Dead { t, fall } => Show::Dead { t, fall },
+                _ => Show::Idle,
+            },
+        };
+        // The same body all along: only who moves its arms changes.
+        std::mem::swap(&mut self.body, &mut self.puppet.body);
+        self.bow_held = self.puppet.stand(&cue, dt);
+        std::mem::swap(&mut self.body, &mut self.puppet.body);
+    }
+
+    /// The bow in hand, for drawing it.
+    pub fn bow(&self) -> Option<rig::HeldBow> {
+        self.bow_held.bow.filter(|_| self.bow_out)
+    }
+
     fn pose(&mut self, dt: f32) {
+        if self.bow_out {
+            self.pose_bow(dt);
+            self.cloth.update(self.vel, dt);
+            return;
+        }
         let hold = self.hand;
         let left = if self.kit.shield.is_some() {
             self.shield + Vec3::new(0.0, 0.0, 0.07)
@@ -847,6 +1073,9 @@ impl Fighter {
     pub fn palette(&self) -> Vec<glam::Mat4> {
         let (j, t) = (&self.body.joints, self.turn());
         let down = !self.alive();
+        if self.bow_out {
+            return rig::palette(&self.body, &self.bow_held, &self.cloth, None, Vec3::ZERO);
+        }
         let held = rig::Held {
             weapon: Some((
                 j.hand[0],
@@ -871,6 +1100,16 @@ impl Fighter {
 
     /// Where the point will go if the slash is let go now, or what is left of one under way.
     pub fn path(&self) -> Vec<Vec3> {
+        if matches!(self.act, Act::Draw { .. })
+            && let Some((from, vel, _)) = self.aimed()
+        {
+            return (0..=20)
+                .map(|k| {
+                    let t = k as f32 * 0.035;
+                    from + vel * t - Vec3::Y * 0.5 * GRAVITY * t * t
+                })
+                .collect();
+        }
         let aim = self.tilt() * Vec3::NEG_Z;
         let (blade, axis, front, done) = match self.act {
             Act::Wind { thrust: false, .. } => {
@@ -972,6 +1211,9 @@ pub struct Ring {
     pub revive: Option<f32>,
     /// Half the ring's width, metres.
     pub half: f32,
+    pub arrows: Vec<Arrow>,
+    seed: u32,
+    ticks: usize,
 }
 
 impl Ring {
@@ -983,6 +1225,9 @@ impl Ring {
             time: 0.0,
             revive: Some(2.2),
             half: 9.0,
+            arrows: vec![],
+            seed: 0x2545_F491,
+            ticks: 0,
         };
         for f in &mut r.fighters {
             f.pose(TICK);
@@ -1009,16 +1254,18 @@ impl Ring {
     fn pick_foes(&mut self) {
         let n = self.fighters.len();
         let mut beset = vec![0.0f32; n];
-        for f in self.fighters.iter().filter(|f| f.alive()) {
+        for f in self.fighters.iter().filter(|f| f.alive() && !f.bow_out) {
             if let Some(j) = f.target {
                 beset[j] += 1.0;
             }
         }
         for i in 0..n {
             let me = &self.fighters[i];
-            if !me.alive() {
+            let gone = me.target.is_none_or(|j| !self.fighters[j].alive());
+            if !me.alive() || n > 12 && !(i + self.ticks).is_multiple_of(8) && !gone {
                 continue;
             }
+            let archer = me.bow_out;
             let player = me.mind.mode == Mode::Player;
             let striking = self.threat(i).filter(|t| t.loose).map(|t| t.who);
             let score = |j: usize| {
@@ -1028,9 +1275,16 @@ impl Ring {
                     return to.length() + 1.6 * turn - 0.3 * f32::from(me.target == Some(j));
                 }
                 let mine = f32::from(me.target == Some(j));
+                if archer {
+                    // Someone not yet hand to hand with a friend, near, and in the open.
+                    let busy = beset[j].min(2.0) * 9.0;
+                    return to.length() - 2.0 * mine + busy;
+                }
                 to.length() + 0.35 * turn + 1.3 * (beset[j] - mine)
                     - 1.1 * mine
                     - 2.5 * f32::from(striking == Some(j))
+                    // Archers left to themselves are worth running down.
+                    - 5.0 * f32::from(self.fighters[j].bow_out && beset[j] - mine < 1.0)
             };
             // In the middle of a blow there is no choosing.
             let bound = matches!(me.act, Act::Cut(_) | Act::Wind { .. })
@@ -1068,6 +1322,7 @@ impl Ring {
                     && f.alive()
                     && f.target == Some(j)
                     && f.mind.mode != Mode::Player
+                    && !f.bow_out
                     && f.pos.distance(at) + 0.01 * *k as f32 <= near + 0.01 * i as f32
             })
             .count()
@@ -1105,6 +1360,7 @@ impl Ring {
     pub fn tick(&mut self) {
         let dt = TICK;
         self.time += dt;
+        self.ticks += 1;
         self.pick_foes();
         for i in 0..self.fighters.len() {
             if let Some(c) = mind::think(self, i, dt) {
@@ -1143,7 +1399,11 @@ impl Ring {
                         * tune.lunge;
                 }
             }
-            f.walk(&tune, half, dt);
+            if let Some((from, vel, bow, spread)) = f.loosed() {
+                let team = f.team;
+                self.loose(i, team, from, vel, bow, spread);
+            }
+            self.fighters[i].walk(&tune, half, dt);
         }
         self.part();
         for f in &mut self.fighters {
@@ -1154,6 +1414,7 @@ impl Ring {
             self.kick(i);
             self.strike(i, dt);
         }
+        self.fly(dt);
         if let Some(wait) = self.revive {
             for f in &mut self.fighters {
                 if matches!(f.act, Act::Dead { t, .. } if t > wait) {
@@ -1163,6 +1424,141 @@ impl Ring {
                 }
             }
         }
+    }
+
+    fn normal(&mut self) -> f32 {
+        let mut roll = || {
+            self.seed ^= self.seed << 13;
+            self.seed ^= self.seed >> 17;
+            self.seed ^= self.seed << 5;
+            (self.seed >> 8) as f32 / (1u32 << 24) as f32
+        };
+        (0..6).map(|_| roll()).sum::<f32>() * 1.414 - 4.243
+    }
+
+    fn loose(&mut self, by: usize, team: usize, pos: Vec3, vel: Vec3, bow: Bow, spread: f32) {
+        let side = vel.cross(Vec3::Y).normalize_or(Vec3::X);
+        let up = side.cross(vel).normalize_or(Vec3::Y);
+        let off = (side * self.normal() + up * self.normal()) * spread * vel.length();
+        self.arrows.push(Arrow {
+            pos,
+            vel: vel + off,
+            by,
+            team,
+            damage: bow.damage,
+            full: bow.speed,
+            crossbow: bow.crossbow,
+            age: 0.0,
+        });
+        self.events.push(Event::Shot {
+            who: by,
+            crossbow: bow.crossbow,
+        });
+    }
+
+    /// Arrows stop in the first man, shield or the ground, whoever's side he is on.
+    fn fly(&mut self, dt: f32) {
+        let mut flying = std::mem::take(&mut self.arrows);
+        let friendly = self.tuning.friendly > 0.5;
+        flying.retain_mut(|a| {
+            let from = a.pos;
+            a.vel.y -= GRAVITY * dt;
+            a.vel *= 1.0 - 0.06 * dt;
+            a.pos += a.vel * dt;
+            a.age += dt;
+            let way = a.vel.normalize_or(Vec3::NEG_Y);
+            let mut first: Option<(f32, usize, Option<Zone>, Vec3)> = None;
+            for (j, v) in self.fighters.iter().enumerate() {
+                if (v.team == a.team && (!friendly || j == a.by))
+                    || !v.alive()
+                    || nearest(from, a.pos, v.pos, v.pos + Vec3::Y * 1.8).0 > 1.1
+                {
+                    continue;
+                }
+                let facing = v.turn() * v.shield_facing();
+                // Held up against arrows a man gathers himself behind it.
+                if let Some(r) = v.shield_cover().map(|r| r * 1.35)
+                    && facing.dot(way) < -0.15
+                {
+                    let (d0, d1) = (
+                        (from - v.arms[2]).dot(facing),
+                        (a.pos - v.arms[2]).dot(facing),
+                    );
+                    if d0 >= -0.02 && d1 < 0.04 {
+                        let u = (d0 / (d0 - d1).max(1e-4)).clamp(0.0, 1.0);
+                        let at = from.lerp(a.pos, u);
+                        if (at - v.arms[2]).length() < r && first.is_none_or(|f| u < f.0) {
+                            first = Some((u, j, None, at));
+                        }
+                    }
+                }
+                for (zone, p, q, r) in v.volumes() {
+                    let (d, u, _) = nearest(from, a.pos, p, q);
+                    if d < r + 0.015 && first.is_none_or(|f| u < f.0) {
+                        first = Some((u, j, Some(zone), from.lerp(a.pos, u)));
+                    }
+                }
+            }
+            match first {
+                Some((_, j, None, at)) => {
+                    let power = (a.vel.length() / a.full).min(1.0) * a.damage / 30.0;
+                    self.fighters[j].spend(5.0 * power);
+                    self.fighters[j].body.jolt(way * 0.35 * power);
+                    self.events.push(Event::Stuck {
+                        at,
+                        way,
+                        on: Some(j),
+                    });
+                    false
+                }
+                Some((_, j, Some(zone), at)) => {
+                    let factor = match zone {
+                        Zone::Head => 1.7,
+                        Zone::Trunk => 1.0,
+                        Zone::Leg => 0.7,
+                        Zone::Arm => 0.55,
+                    };
+                    let force = (a.vel.length() / a.full).clamp(0.2, 1.0).powf(1.3);
+                    let damage = a.damage * force * factor * self.tuning.arrows;
+                    self.wound(a.by, j, at, a.vel, damage, zone, true, true);
+                    false
+                }
+                None if a.pos.y <= 0.0 => {
+                    let at = from.lerp(a.pos, from.y / (from.y - a.pos.y).max(1e-4));
+                    self.events.push(Event::Stuck { at, way, on: None });
+                    false
+                }
+                None => a.age < 6.0,
+            }
+        });
+        self.arrows = flying;
+    }
+
+    /// Whether nobody of his own side stands where `i` would shoot to hit `j`.
+    pub fn clear_shot(&self, i: usize, j: usize) -> bool {
+        let (me, foe) = (&self.fighters[i], &self.fighters[j]);
+        let from = me.pos + Vec3::Y * SIGHT;
+        let to = foe.body.joints.chest;
+        self.fighters.iter().enumerate().all(|(k, f)| {
+            k == i || f.team != me.team || !f.alive() || {
+                let (d, u, _) = nearest(from, to, f.pos + Vec3::Y * 0.4, f.pos + Vec3::Y * 1.75);
+                // The nearer the friend is to the foe, the more a stray may miss by.
+                d > 0.3 + 0.35 * u
+            }
+        })
+    }
+
+    /// Whether arrows are about to come down on `i`.
+    pub fn under_fire(&self, i: usize) -> bool {
+        let me = &self.fighters[i];
+        let chest = me.pos + Vec3::Y * 1.2;
+        self.arrows.iter().any(|a| {
+            let to = chest - a.pos;
+            let t = to.dot(a.vel) / a.vel.length_squared().max(1.0);
+            a.team != me.team
+                && (0.0..0.6).contains(&t)
+                && (to - a.vel * t + Vec3::Y * 0.5 * GRAVITY * t * t).length() < 1.0
+        })
     }
 
     /// Bodies keep out of each other.
@@ -1328,7 +1724,7 @@ impl Ring {
                     c.struck |= 1 << who;
                     c.bite *= if cut.thrust { 0.8 } else { 0.55 };
                 }
-                self.wound(i, who, at, v, damage, zone, edge);
+                self.wound(i, who, at, v, damage, zone, edge, false);
             }
         }
     }
@@ -1346,13 +1742,7 @@ impl Ring {
         };
         for (who, v) in foes() {
             let facing = v.turn() * v.shield_facing();
-            // Carried low it covers less, and an arm busy striking holds it aside.
-            let cover = match v.act {
-                Act::Guard { .. } => 1.0,
-                Act::Wind { .. } | Act::Cut(_) | Act::Stagger { .. } | Act::Kick { .. } => 0.0,
-                _ => 0.7,
-            };
-            if let Some(r) = v.kit.shield.map(|r| r * cover) {
+            if let Some(r) = v.shield_cover() {
                 for k in 0..=8 {
                     let s = 0.2 + 0.8 * k as f32 / 8.0;
                     let at = h.lerp(p, s);
@@ -1511,9 +1901,14 @@ impl Ring {
         damage: f32,
         zone: Zone,
         edge: bool,
+        shot: bool,
     ) {
         let way = v.normalize_or(Vec3::X);
-        let stuns = self.fighters[i].kit.stuns;
+        let stuns = if shot {
+            0.7
+        } else {
+            self.fighters[i].kit.stuns
+        };
         let d = &mut self.fighters[j];
         d.health -= damage;
         let shove = damage / 34.0;
@@ -1545,6 +1940,7 @@ impl Ring {
             zone,
             speed: v.length(),
             edge,
+            shot,
         });
         if dead {
             self.events.push(Event::Death { who: j, by: i });

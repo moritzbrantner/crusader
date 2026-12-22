@@ -383,3 +383,179 @@ fn a_long_weapon_reaches_further_and_a_shield_covers_a_stab() {
         assert!(kit.shield.is_none() || !kit.two_handed());
     }
 }
+
+/// An archer of side 0 with `men` (kit name, side, place), all but him standing still.
+fn range(men: &[(&str, usize, Vec3)]) -> Ring {
+    let mut fighters = vec![Fighter::new(
+        KITS[army::kit_named("Bow")],
+        0,
+        Vec3::ZERO,
+        0.0,
+        Mind::new(Mode::Player, 0.0, 1),
+    )];
+    for (k, &(kit, team, at)) in men.iter().enumerate() {
+        let yaw = if team == 0 { 0.0 } else { std::f32::consts::PI };
+        let mind = Mind::new(Mode::Player, 0.0, 2 + k as u32);
+        fighters.push(Fighter::new(
+            KITS[army::kit_named(kit)],
+            team,
+            at,
+            yaw,
+            mind,
+        ));
+    }
+    let mut ring = Ring::new(fighters, Tuning::default());
+    ring.revive = None;
+    ring.half = 40.0;
+    ring
+}
+
+/// Draws fully and looses at `pitch`; the others keep `guard`.
+fn volley(ring: &mut Ring, arrows: usize, pitch: f32, guard: bool) -> Vec<Event> {
+    let mut events = vec![];
+    for k in 0..arrows * 260 {
+        for (i, f) in ring.fighters.iter_mut().enumerate() {
+            f.controls = Controls {
+                yaw: f.yaw,
+                pitch: if i == 0 { pitch } else { 0.0 },
+                strike: i == 0 && k % 260 < 120,
+                guard: i > 0 && guard,
+                ..Controls::default()
+            };
+        }
+        ring.tick();
+        events.append(&mut ring.events);
+    }
+    events
+}
+
+#[test]
+fn an_arrow_goes_where_the_archer_looks_and_drops_on_the_way() {
+    let mut ring = range(&[("Sword", 1, Vec3::new(0.0, 0.0, -20.0))]);
+    let events = volley(&mut ring, 8, -0.02, false);
+    let hits = events.iter().filter(|e| {
+        matches!(
+            e,
+            Event::Hit {
+                by: 0,
+                who: 1,
+                shot: true,
+                ..
+            }
+        )
+    });
+    assert!(hits.count() >= 3, "{events:?}");
+    let mut far = range(&[]);
+    let events = volley(&mut far, 3, 0.3, false);
+    let fell = events.iter().find_map(|e| match e {
+        Event::Stuck { at, on: None, .. } => Some(at.length()),
+        _ => None,
+    });
+    assert!(fell.is_some_and(|d| d > 60.0 && d < 180.0), "{fell:?}");
+}
+
+#[test]
+fn a_shield_held_up_stops_arrows_and_bare_steel_does_not() {
+    let at = Vec3::new(0.0, 0.0, -14.0);
+    let stopped = |kit: &str| {
+        let mut ring = range(&[(kit, 1, at)]);
+        let events = volley(&mut ring, 6, -0.03, true);
+        let in_shield = events
+            .iter()
+            .filter(|e| matches!(e, Event::Stuck { on: Some(1), .. }));
+        (
+            in_shield.count(),
+            events
+                .iter()
+                .filter(|e| matches!(e, Event::Hit { .. }))
+                .count(),
+        )
+    };
+    let (shield, hurt) = stopped("Sword and shield");
+    assert!(shield >= 4 && hurt <= 2, "{shield} stopped, {hurt} through");
+    let (none, hurt) = stopped("Great sword");
+    assert!(none == 0 && hurt >= 2, "{none} stopped, {hurt} hit");
+}
+
+#[test]
+fn an_arrow_does_not_know_friend_from_foe() {
+    let line = [
+        ("Great sword", 0, Vec3::new(0.0, 0.0, -8.0)),
+        ("Great sword", 1, Vec3::new(0.0, 0.0, -16.0)),
+    ];
+    let mut ring = range(&line);
+    assert!(!ring.clear_shot(0, 2));
+    let events = volley(&mut ring, 1, -0.03, false);
+    assert!(
+        events.iter().any(|e| matches!(
+            e,
+            Event::Hit {
+                who: 1,
+                shot: true,
+                ..
+            }
+        )),
+        "{events:?}"
+    );
+    let mut ring = range(&line);
+    ring.tuning.friendly = 0.0;
+    let events = volley(&mut ring, 1, -0.03, false);
+    assert!(
+        !events
+            .iter()
+            .any(|e| matches!(e, Event::Hit { who: 1, .. })),
+        "{events:?}"
+    );
+}
+
+#[test]
+fn armies_with_archers_shoot_close_and_settle_it() {
+    let [cross, moon] = &army::HOSTS;
+    let (a, b) = (cross.arms(24, 0.25), moon.arms(24, 0.25));
+    assert_eq!(a.iter().filter(|&&k| KITS[k].shoots.is_some()).count(), 6);
+    let mut ring = army::battle([&a, &b], [0.6; 2], 9);
+    let (mut shots, mut friends, mut blades) = (0, 0, 0);
+    while ring.winner().is_none() && ring.time < 240.0 {
+        ring.tick();
+        for e in std::mem::take(&mut ring.events) {
+            match e {
+                Event::Shot { .. } => shots += 1,
+                Event::Hit {
+                    by,
+                    who,
+                    shot: true,
+                    ..
+                } => {
+                    friends += usize::from(ring.fighters[by].team == ring.fighters[who].team);
+                }
+                Event::Hit { shot: false, .. } => blades += 1,
+                _ => {}
+            }
+        }
+    }
+    assert!(ring.winner().is_some());
+    assert!(shots > 40 && blades > 40, "{shots} shots, {blades} blows");
+    assert!(
+        friends * 6 < shots,
+        "{friends} of {shots} arrows into their own men"
+    );
+}
+
+#[test]
+fn blows_land_on_the_last_man_of_a_great_host() {
+    let still = |team: usize, at: Vec3, yaw: f32| {
+        Fighter::new(KITS[0], team, at, yaw, Mind::new(Mode::Still, 0.0, 1))
+    };
+    let mut men = vec![still(0, Vec3::new(0.0, 0.0, 0.62), 0.0)];
+    men[0].mind.mode = Mode::Player;
+    men.extend((0..100).map(|k| still(1, Vec3::new(k as f32 - 50.0, 0.0, -30.0), 0.0)));
+    men.push(still(1, Vec3::new(0.0, 0.0, -0.62), std::f32::consts::PI));
+    let last = men.len() - 1;
+    let mut ring = Ring::new(men, Tuning::default());
+    ring.half = 60.0;
+    let events = blow(&mut ring, 0, Vec2::X, Vec2::ZERO);
+    let hits = events
+        .iter()
+        .filter(|e| matches!(e, Event::Hit { who, .. } if *who == last));
+    assert_eq!(hits.count(), 1, "{events:?}");
+}

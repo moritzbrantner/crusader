@@ -10,8 +10,8 @@
 - Replaced every sound with layered CC0 recordings and gave the browser a spatial mixer.
 - Added a combat greybox (`greybox.html`): click to stab, hold to charge a slash from any
   side and guide it with the mouse, and guard with a blade that stops only what it meets.
-  Thirteen weapons, duels, battles of two sides and every man for himself, with bots or
-  between them.
+  Fifteen weapons with bows and crossbows, duels, every man for himself, and armies of up to
+  sixty a side drawn up in ranks, with bots or between them.
   The battles still use the four attack directions.
 
 - Added a WebGL 2 / WebAssembly client on GitHub Pages with 24-a-side conquest
