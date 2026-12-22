@@ -463,6 +463,8 @@ impl Puppet {
             kick,
             air: (!c.grounded && !riding).then_some(c.vel.y),
             shift,
+            sway: [0.0; 2],
+            rising: None,
             fallen,
             ground: c.pos.y,
             seat,

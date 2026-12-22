@@ -209,29 +209,22 @@ impl Fighter {
             return;
         };
         h.ridden = false;
-        self.vel = h.forward() * h.speed * 0.65 + Vec3::Y * 1.2;
-        self.pos.y = RISE;
+        // Over the shoulder of a horse that falls at speed, off its side when it only sinks down.
+        let (f, up) = (h.forward(), Vec3::Y);
+        let aside = f.cross(up) * h.side;
+        let speed = f * (h.speed * 0.85 + 0.5) + aside * 2.3 + up * 1.5;
+        let spin = up.cross(aside) * 2.6 + up.cross(f) * (0.4 * h.speed).min(3.2);
+        self.body.throw(speed, spin);
+        self.vel = Vec3::ZERO;
         self.body.lift();
         if self.kit.lance {
             // Nobody fights on foot with that: the sword comes out.
             self.kit = KITS[1];
         }
         if self.alive() {
-            self.act = Act::Stagger { t: 0.0, dur: 1.4 };
+            self.act = Act::Thrown { t: 0.0 };
         }
         (self.hand, self.blade) = self.rest_pose();
-    }
-
-    /// Falling from the saddle to the ground.
-    pub(crate) fn land(&mut self, dt: f32) {
-        if self.pos.y > 0.0 || self.vel.y > 0.0 {
-            self.vel.y -= crate::GRAVITY * dt;
-            self.pos.y += self.vel.y * dt;
-            if self.pos.y <= 0.0 {
-                self.pos.y = 0.0;
-                self.vel.y = 0.0;
-            }
-        }
     }
 
     /// Lance under the arm for as long as it is held and the horse keeps its pace.
@@ -310,7 +303,12 @@ impl Ring {
             Zone::Trunk | Zone::Horse => 1.0,
             Zone::Arm | Zone::Leg => 0.75,
         };
-        let damage = speed * 12.0 * factor * self.tuning.damage * self.tuning.lance;
+        let mut damage = speed * 12.0 * factor * self.tuning.damage * self.tuning.lance;
+        // A shield only carried still takes the worst of it, if the lance goes through it.
+        let carried = zone != Zone::Horse && v.covered(h1, p1 + way * 0.35, 1.0);
+        if carried {
+            damage *= 0.4;
+        }
         let lancer = &mut self.fighters[i];
         lancer.act = Act::Recover {
             t: 0.0,
@@ -409,7 +407,8 @@ impl Ring {
                 v.team != team
                     && v.alive()
                     && !v.rides()
-                    && !matches!(v.act, Act::Dodge { .. })
+                    // A horse steps over a man who lies before it.
+                    && !matches!(v.act, Act::Dodge { .. } | Act::Thrown { .. })
                     && (0.2..1.75).contains(&along)
                     && (to - f * along).length() < 0.62
             });
@@ -427,6 +426,17 @@ impl Ring {
                 self.events.push(Event::Trampled { by: i, who: j, at });
                 let damage = (4.0 + h.speed * 3.6) * self.tuning.trample;
                 self.wound(i, j, at, f * h.speed, damage, Zone::Trunk, false, false);
+                let v = &mut self.fighters[j];
+                if h.speed > 5.0 {
+                    // Bowled over.
+                    let up = Vec3::Y;
+                    let speed = f * h.speed * 0.6 + aside * 1.8 + up * 1.3;
+                    v.body
+                        .throw(speed, up.cross(f) * 3.4 + up.cross(aside) * 2.0);
+                    if v.alive() {
+                        v.act = Act::Thrown { t: 0.0 };
+                    }
+                }
             }
         }
     }
@@ -465,7 +475,7 @@ impl Ring {
             let at = self.fighters[j].pos + Vec3::Y;
             self.wound(i, j, at, Vec3::X * 0.1, hurt, Zone::Trunk, false, false);
             if self.fighters[j].alive() {
-                self.fighters[j].act = Act::Stagger { t: 0.0, dur: 1.4 };
+                self.fighters[j].act = Act::Thrown { t: 0.0 };
             }
         }
     }

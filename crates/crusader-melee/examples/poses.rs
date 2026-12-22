@@ -58,7 +58,9 @@ fn main() {
                 }
                 let both = f.kit.shield.is_some() || f.kit.two_handed();
                 let s = f.body.strain([true, both]);
-                let off = f.arms[0].distance(f.body.joints.hand[0]);
+                // At ease the arms swing with the stride.
+                let easy = matches!(f.act, Act::Ready);
+                let off = f.arms[0].distance(f.body.joints.hand[0]) * f32::from(!easy);
                 let act = match f.act {
                     Act::Ready => "ready",
                     Act::Wind { thrust: true, .. } => "wind thrust",

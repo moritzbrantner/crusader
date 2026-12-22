@@ -179,6 +179,10 @@ pub struct Blow {
 
 #[derive(Clone, Debug)]
 pub struct Ragdoll {
+    /// Knocked down but alive: he keeps hold of what he has.
+    pub alive: bool,
+    /// Thrown, so his legs hold nothing up.
+    tossed: bool,
     p: [Vec3; POINTS],
     was: [Vec3; POINTS],
     bones: [f32; 17],
@@ -241,7 +245,14 @@ fn frame(right: Vec3, up: Vec3, up0: Vec3) -> Quat {
 
 impl Ragdoll {
     /// From how he stood a moment ago and stands now, `dt` apart.
-    pub fn new(before: &Joints, now: &Joints, dt: f32, blow: Blow, held: Held) -> Self {
+    pub fn new(
+        before: &Joints,
+        now: &Joints,
+        dt: f32,
+        blow: Blow,
+        held: Held,
+        thrown: Option<(Vec3, Vec3)>,
+    ) -> Self {
         let p = points(now);
         let old = points(before);
         let size = |(a, b): (usize, usize)| p[a].distance(p[b]);
@@ -257,6 +268,9 @@ impl Ragdoll {
             v += push * (0.25 + 0.75 * near) * if leg { 0.25 } else { 1.0 };
             // The feet stand and resist, so the legs turn the other way.
             v += spin.cross(p[k] - p[PELVIS]) * if leg { 0.12 } else { 0.7 };
+            if let Some((speed, turn)) = thrown {
+                v = speed + turn.cross(p[k] - p[PELVIS]) + v.clamp_length_max(1.0) * 0.3;
+            }
             was[k] = p[k] - v * STEP;
         }
         let speed = |k: usize| {
@@ -293,6 +307,8 @@ impl Ragdoll {
             Loose::new(b.at, up, b.aim, shape, 0.025, speed(WRIST + 1))
         });
         Self {
+            alive: false,
+            tossed: thrown.is_some(),
             p,
             was,
             bones: BONES.map(size),
@@ -347,7 +363,11 @@ impl Ragdoll {
         // The legs go on holding for a moment, one longer than the other.
         for (k, to) in goal.iter().enumerate().skip(HIP) {
             let lasts = if k % 2 == self.lame { 0.2 } else { 0.36 };
-            let hold = (1.0 - self.age / lasts).max(0.0);
+            let hold = if self.tossed {
+                0.0
+            } else {
+                (1.0 - self.age / lasts).max(0.0)
+            };
             let rate = if k >= ANKLE { 34.0 } else { 15.0 };
             self.p[k] = self.p[k].lerp(*to, 1.0 - (-rate * hold * hold * STEP).exp());
         }
@@ -434,7 +454,11 @@ impl Ragdoll {
     fn limits(&mut self) {
         let (hips, trunk) = (self.hips(), self.trunk());
         // Life goes out of the muscles, never quite all of it.
-        let tone = 0.35 + 0.65 * (-self.age * 1.6).exp();
+        let tone = if self.alive {
+            1.6
+        } else {
+            0.35 + 0.65 * (-self.age * 1.6).exp()
+        };
         let dir = |fwd: f32, out: f32, side: f32| {
             // Hanging down, brought forward and out.
             let (f, o) = (fwd.to_radians(), out.to_radians());

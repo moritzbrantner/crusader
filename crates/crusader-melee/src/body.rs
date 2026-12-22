@@ -135,8 +135,12 @@ pub struct Intent {
     pub air: Option<f32>,
     /// How far the hips go ahead of the feet, metres.
     pub shift: f32,
+    /// How far each hand swings with the stride.
+    pub sway: [f32; 2],
     /// No longer holding himself up.
     pub fallen: bool,
+    /// Getting up again, 0..1. What he held he still holds.
+    pub rising: Option<f32>,
     /// The height of the ground.
     pub ground: f32,
     pub seat: Option<Seat>,
@@ -159,7 +163,9 @@ impl Default for Intent {
             kick: 0.0,
             air: None,
             shift: 0.0,
+            sway: [0.0; 2],
             fallen: false,
+            rising: None,
             ground: 0.0,
             seat: None,
         }
@@ -172,11 +178,22 @@ struct Foot {
     from: Vec3,
     /// Progress of a step, or 1 when planted.
     t: f32,
+    /// How far the toes point down, radians: up on them as the foot leaves, heel first as it lands.
+    dip: f32,
 }
 
 #[derive(Clone, Debug, Default)]
 pub struct Body {
     feet: [Foot; 2],
+    /// The stride: its phase in cycles of both legs, and how much he is under way, 0..1.
+    beat: f32,
+    going: f32,
+    was_vel: Vec3,
+    surge: Vec3,
+    /// How he left the saddle or his feet, if something threw him: speed and spin.
+    thrown: Option<(Vec3, Vec3)>,
+    /// How he lay when he began to get up.
+    lay: Option<(Joints, Frames)>,
     placed: bool,
     twist: f32,
     lean: (f32, f32),
@@ -195,6 +212,8 @@ pub struct Body {
     ease: Ease,
     seek_in: f32,
     eased: bool,
+    /// The joints have been somewhere before.
+    moving: bool,
     /// Hands, grips and twist at the last look.
     seen: ([Vec3; 2], [Vec3; 2], f32),
     /// The last blow, and the joints a moment before the present ones: how he falls.
@@ -263,6 +282,12 @@ impl Body {
         })
     }
 
+    /// Off his feet or out of the saddle, at this speed and spinning so.
+    pub fn throw(&mut self, speed: Vec3, spin: Vec3) {
+        self.thrown = Some((speed, spin));
+        self.fall = None;
+    }
+
     /// Whether something struck him just now.
     pub fn smarting(&self) -> bool {
         self.blow_age < 0.2 && self.blow.push != Vec3::ZERO
@@ -270,7 +295,7 @@ impl Body {
 
     /// The things that fell from his hands, once he has fallen himself.
     pub fn dropped(&self) -> Option<Held> {
-        self.fall.as_ref().map(|f| f.held())
+        self.fall.as_ref().filter(|f| !f.alive).map(|f| f.held())
     }
 
     /// Forgets where the feet stood: the body was put somewhere else.
@@ -305,25 +330,38 @@ impl Body {
 
         let flat = Vec3::new(i.vel.x, 0.0, i.vel.z);
         let speed = flat.length();
-        let mut hips = Quat::from_rotation_y(i.yaw + self.twist * 0.45);
+        // Leaning into a start and back against a stop.
+        let gain = ((flat - self.was_vel) / dt.max(1e-3)).clamp_length_max(14.0);
+        self.was_vel = flat;
+        self.surge += (gain * 0.014 - self.surge) * (1.0 - (-7.0 * dt).exp());
+        if i.seat.is_none() {
+            self.step(i, fwd, right, dt);
+        }
+        let run = ((speed - 1.4) / 2.6).clamp(0.0, 1.0);
+        // The hip goes forward with its leg, the shoulder against it.
+        let swing =
+            (self.beat * PI * 2.0).cos() * self.going * if i.seat.is_some() { 0.0 } else { 1.0 };
+        let ahead = if flat.dot(fwd) < -0.2 { -swing } else { swing };
+        let mut hips =
+            Quat::from_rotation_y(i.yaw + self.twist * 0.45 + ahead * (0.1 + 0.08 * run));
         let mut pelvis;
         if let Some(seat) = i.seat {
             let bounce = (seat.beat * PI * 2.0).sin() * 0.035 * seat.pace;
             hips = Quat::from_rotation_y(seat.heading);
             pelvis = i.pos + hips * Vec3::new(0.0, seat.height + bounce, SEAT_BACK);
         } else {
-            self.step(i, fwd, right, dt);
             let mid = (self.feet[0].at + self.feet[1].at) * 0.5;
-            // The weight hangs between the feet more than over the exact spot stood on.
-            pelvis = i.pos.lerp(Vec3::new(mid.x, i.pos.y, mid.z), 0.35);
-            let lift = self
-                .feet
-                .map(|f| (f.t * PI).sin())
-                .into_iter()
-                .fold(0.0, f32::max);
-            // Long strides lower the hips.
-            let low = self.sink + self.sag.clamp(0.0, 0.16);
-            pelvis.y = i.pos.y + PELVIS - 0.025 - low - 0.018 * speed.min(5.0) + 0.03 * lift;
+            // Standing, the weight hangs between the feet; under way it rides over the steps.
+            let hang = 0.4 * (1.0 - self.going);
+            pelvis = i.pos.lerp(Vec3::new(mid.x, i.pos.y, mid.z), hang);
+            // Walking he is highest over the standing leg, running he sinks into it.
+            let over = ((self.beat - duty(speed) * 0.5) * PI * 4.0).cos();
+            let bob = over * (0.014 - 0.042 * run) * self.going;
+            let low = self.sink + self.sag.clamp(0.0, 0.16) + (0.02 + 0.035 * run) * self.going;
+            pelvis.y = i.pos.y + PELVIS - 0.025 - low + bob;
+            // And his weight goes over to it.
+            let onto = ((self.beat - duty(speed) * 0.5) * PI * 2.0).cos() * self.going;
+            pelvis += right * onto * 0.022 * (1.0 - 0.5 * run);
             pelvis += fwd * self.shift;
         }
         pelvis += self.jolt * 0.35;
@@ -332,20 +370,29 @@ impl Body {
         let sway = if i.seat.is_some() {
             Vec3::ZERO
         } else {
-            flat * 0.035
+            // Into the way he goes, but hardly backwards.
+            let along = (flat * 0.03 + self.surge).dot(fwd);
+            let aside = (flat * 0.018 + self.surge * 0.7).dot(right);
+            fwd * if along < 0.0 { along * 0.3 } else { along } + right * aside
         };
         let tilt = Quat::from_axis_angle(right, -(self.lean.1 + sway.dot(fwd)))
             * Quat::from_axis_angle(fwd, self.lean.0 + sway.dot(right));
+        let hands = [0, 1].map(|k| {
+            let side = [1.0, -1.0][k];
+            // Each arm against the leg on its side, higher the faster.
+            let go = ahead * side * i.sway[k] * (0.1 + 0.09 * run);
+            i.hands[k] + Vec3::new(-0.25 * go.abs(), 0.35 * (-go).max(0.0), go)
+        });
         // Hands first: elbows and trunk find where they are at ease with them.
         let reach = Reach {
-            at: i.hands.map(|h| i.pos + turn * h + self.jolt * 0.6),
+            at: hands.map(|h| i.pos + turn * h + self.jolt * 0.6),
             grip: i.holds.map(|g| g.map(|g| turn * g)),
             edge: i.edge.map(|e| turn * e),
             slide: i.slide,
         };
         let stand = Stand {
             pelvis,
-            yaw: i.yaw + self.twist,
+            yaw: i.yaw + self.twist - ahead * (0.09 + 0.07 * run),
             tilt: whip * tilt,
             fwd,
             right,
@@ -378,7 +425,7 @@ impl Body {
                     self.ease = self.sought;
                 }
             }
-            self.ease = self.ease.toward(&self.sought, 1.0 - (-60.0 * dt).exp());
+            self.ease = self.ease.toward(&self.sought, dt);
         }
         let hung = self.ease.trunk(&stand);
         let trunk = hung.turn;
@@ -392,7 +439,12 @@ impl Body {
         let mut grips = [Vec3::ZERO; 2];
         for (k, side) in [1.0f32, -1.0].into_iter().enumerate() {
             let grip = i.holds[k].map(|g| turn * g);
-            let arm = self.ease.arm(&stand, &hung, &reach, k);
+            let arm = if self.moving {
+                let before = (last.shoulder[k], last.elbow[k]);
+                self.ease.arm_after(&stand, &hung, &reach, k, before, dt)
+            } else {
+                self.ease.arm(&stand, &hung, &reach, k)
+            };
             j.shoulder[k] = arm.shoulder;
             j.elbow[k] = arm.elbow;
             j.wrist[k] = arm.wrist;
@@ -414,17 +466,14 @@ impl Body {
                 pole = h * Vec3::new(0.75 * side, 0.1, -1.0);
             } else {
                 let foot = &self.feet[k];
-                let rise = (foot.t * PI).sin().max(0.0);
-                let high = rise * (0.07 + 0.035 * speed.min(5.0));
-                pole = Quat::from_rotation_y(i.yaw - 0.28 * side) * Vec3::NEG_Z;
-                ankle = foot.at + Vec3::Y * (ANKLE + high);
-                // The heel leaves the ground first and lands first.
-                let dip = if foot.t < 1.0 {
-                    (foot.t * PI * 2.0).sin() * 0.09 * speed.min(3.0) / 3.0
-                } else {
-                    0.0
-                };
-                toe = ankle + pole * 0.128 - Vec3::Y * (0.064 + dip);
+                // Toes out on guard, straight ahead on the march.
+                let out = 0.3 - 0.22 * self.going;
+                pole = Quat::from_rotation_y(i.yaw - out * side) * Vec3::NEG_Z;
+                // On the ground the foot turns about its toes, in the air about its ankle.
+                let (sin, cos) = foot.dip.sin_cos();
+                let up = Vec3::Y * (0.128 * sin.max(0.0)) + pole * (0.128 * (1.0 - cos));
+                ankle = foot.at + Vec3::Y * ANKLE + up;
+                toe = ankle + pole * (0.128 * cos) - Vec3::Y * (0.064 + 0.128 * sin);
                 if let Some(rising) = i.air {
                     let tuck = 0.1 + 0.05 * rising.clamp(-2.0, 2.0);
                     ankle =
@@ -446,6 +495,7 @@ impl Body {
             j.foot[k] = end;
             j.toe[k] = toe;
         }
+        self.moving = true;
         self.frames = Frames {
             hips: tilt.slerp(Quat::IDENTITY, 0.6) * hips,
             trunk,
@@ -454,14 +504,23 @@ impl Body {
             grip: grips,
         };
         if !i.fallen {
-            self.fall = None;
             self.before = (last, dt);
+            if let (Some(u), Some(_)) = (i.rising, &self.fall) {
+                self.get_up(u, last, shown);
+            } else {
+                self.fall = None;
+                self.lay = None;
+            }
             return;
         }
+        self.lay = None;
         let (before, blow, held) = (self.before, self.blow, self.held);
-        let fall = self
-            .fall
-            .get_or_insert_with(|| Box::new(Ragdoll::new(&before.0, &last, before.1, blow, held)));
+        let thrown = self.thrown.take();
+        let alive = i.rising.is_some();
+        let fall = self.fall.get_or_insert_with(|| {
+            Box::new(Ragdoll::new(&before.0, &last, before.1, blow, held, thrown))
+        });
+        fall.alive = alive;
         fall.update(&self.joints, i.ground, dt);
         let ease = (fall.age() / 0.16).min(1.0);
         fall.show(&mut self.joints, &mut self.frames, i.ground, dt);
@@ -480,19 +539,89 @@ impl Body {
         }
     }
 
-    /// Feet stay planted until the body has moved off them, then swing to where it is going.
+    /// From where he lies to how he stands: he gathers his legs under him, pushes off the ground
+    /// with the free hand and comes up bowed.
+    fn get_up(&mut self, u: f32, last: Joints, shown: Frames) {
+        let (from, frames) = *self.lay.get_or_insert((last, shown));
+        let ease = |a: f32, b: f32| {
+            let t = ((u - a) / (b - a)).clamp(0.0, 1.0);
+            t * t * (3.0 - 2.0 * t)
+        };
+        let (goal, to) = (self.joints, self.frames);
+        let (turned, upright) = (ease(0.0, 0.7), ease(0.15, 1.0));
+        let right = to.hips * Vec3::X;
+        let bow = Quat::from_axis_angle(right, -0.75 * (u * PI).sin());
+        let hips = frames.hips.slerp(to.hips, turned);
+        let trunk = frames.trunk.slerp(bow * to.trunk, turned);
+        let j = &mut self.joints;
+        j.pelvis = from.pelvis.lerp(goal.pelvis, turned);
+        j.pelvis.y = from.pelvis.y + (goal.pelvis.y - from.pelvis.y) * upright;
+        j.chest = j.pelvis + trunk * CHEST;
+        j.neck = j.chest + trunk * NECK;
+        let look = frames.head.slerp(to.head, ease(0.1, 0.6));
+        j.head = j.neck + trunk * HEAD + look * Vec3::new(0.0, 0.055, -0.015);
+        let ground = goal.foot[0].y.min(goal.foot[1].y) - ANKLE;
+        for (k, side) in [1.0f32, -1.0].into_iter().enumerate() {
+            // One foot under him first, then the other.
+            let step = if k == 1 {
+                ease(0.05, 0.45)
+            } else {
+                ease(0.3, 0.8)
+            };
+            let mut ankle = from.foot[k].lerp(goal.foot[k], step);
+            ankle.y = ankle.y.max(ground + ANKLE) + 0.1 * (step * PI).sin();
+            let hip = j.pelvis + hips * (HIP * Vec3::new(side, 1.0, 1.0));
+            let was = (from.knee[k] - (from.hip[k] + from.foot[k]) * 0.5).normalize_or(Vec3::Y);
+            let ahead = hips * Vec3::new(0.35 * side, 0.4, -1.0);
+            let (mut knee, end) = bend(hip, ankle, THIGH, SHIN, was.lerp(ahead, turned));
+            knee.y = knee.y.max(ground + 0.06);
+            (j.hip[k], j.knee[k], j.foot[k]) = (hip, knee, end);
+            let toe = (from.toe[k] - from.foot[k]).lerp(goal.toe[k] - goal.foot[k], step);
+            j.toe[k] = end + toe.normalize_or(Vec3::NEG_Z) * 0.14;
+            j.toe[k].y = j.toe[k].y.max(ground + 0.01);
+
+            let shoulder = j.chest + trunk * (SHOULDER * Vec3::new(side, 1.0, 1.0));
+            let lift = ease(0.35, 1.0);
+            let mut hand = from.hand[k].lerp(goal.hand[k], lift);
+            if k == 1 {
+                // The hand that pushes.
+                let prop = (shoulder + trunk * Vec3::new(-0.12, -0.3, -0.12)).with_y(ground + 0.05);
+                let press = ease(0.0, 0.25) * (1.0 - ease(0.4, 0.7));
+                hand = hand.lerp(prop, press);
+            }
+            hand.y = hand.y.max(ground + 0.05);
+            let grip = frames.grip[k]
+                .lerp(to.grip[k], lift)
+                .normalize_or(to.grip[k]);
+            let hint = frames.fingers[k].lerp(to.fingers[k], lift);
+            let was = from.elbow[k] - (from.shoulder[k] + from.wrist[k]) * 0.5;
+            let out = trunk * Vec3::new(0.6 * side, -0.8, 0.45);
+            let out = was.normalize_or(out).lerp(out, ease(0.05, 0.5));
+            let arm = Arm::new(shoulder, hand, Some(grip), out, hint, side, 4);
+            (j.shoulder[k], j.elbow[k], j.wrist[k]) = (arm.shoulder, arm.elbow, arm.wrist);
+            j.elbow[k].y = j.elbow[k].y.max(ground + 0.04);
+            j.hand[k] = arm.hand(Some(grip), side);
+            self.frames.fingers[k] = arm.finger;
+            self.frames.grip[k] = grip;
+        }
+        self.frames.hips = hips;
+        self.frames.trunk = trunk;
+        self.frames.head = look;
+    }
+
+    /// Under way each leg goes through its cycle: on the ground while the body passes over it,
+    /// then off the toes, through behind him with the heel high, and down again ahead. Standing,
+    /// the feet stay where they are until the body has moved off them.
     fn step(&mut self, i: &Intent, fwd: Vec3, right: Vec3, dt: f32) {
         let flat = Vec3::new(i.vel.x, 0.0, i.vel.z);
         let speed = flat.length();
-        // On the run the feet fall under the body, in a fight apart and staggered.
         let run = (speed / 4.0).min(1.0);
-        let wide = 0.16 - 0.07 * run;
-        let long = 0.17 * (1.0 - run);
-        let home = |k: usize| {
+        let place = |k: usize, wide: f32, long: f32| {
             let side = if k == 0 { 1.0 } else { -1.0 };
-            // Left foot leading, the weapon side drawn back.
             i.pos + right * side * wide - fwd * side * long
         };
+        // On guard the feet stand apart, the left leading and the weapon side drawn back.
+        let home = |k: usize| place(k, 0.16, 0.17);
         let far = self.feet.iter().any(|f| (f.at - i.pos).length() > 1.6);
         if !self.placed || far {
             self.placed = true;
@@ -501,39 +630,93 @@ impl Body {
                     at: home(k),
                     from: home(k),
                     t: 1.0,
+                    dip: 0.0,
                 };
             }
         }
-        let time = (0.27 - 0.02 * speed).max(0.15);
+        let marching = speed > if self.going > 0.1 { 0.55 } else { 0.8 };
+        let going = if marching { 1.0 } else { 0.0 };
+        if marching && self.going < 0.05 && self.feet.iter().all(|f| f.t >= 1.0) {
+            // The leg left behind goes first.
+            let back = |k: usize| (self.feet[k].at - i.pos).dot(flat);
+            let first = if back(0) < back(1) { 0.0 } else { 0.5 };
+            self.beat = (duty(speed) + first).fract();
+        }
+        self.going += (going - self.going) * (1.0 - (-9.0 * dt).exp());
+        if !marching {
+            self.shuffle([home(0), home(1)], i.pos.y, dt);
+            return;
+        }
+        // Steps go shorter to the side and back than ahead.
+        let ahead = flat.dot(fwd) / speed;
+        let step = (0.4 + 0.2 * speed) * (0.76 + 0.24 * ahead);
+        let cycle = 2.0 * step / speed;
+        let on = duty(speed);
+        self.beat = (self.beat + dt / cycle).fract();
         for (k, f) in self.feet.iter_mut().enumerate() {
-            if f.t < 1.0 {
-                f.t = (f.t + dt / time).min(1.0);
-                let to = home(k) + flat * time * (0.75 + 0.35 * run);
-                f.at = f.from.lerp(to, f.t * f.t * (3.0 - 2.0 * f.t));
+            let at = (self.beat + 0.5 * k as f32).fract();
+            if at < on {
+                if f.t < 1.0 {
+                    f.t = 1.0;
+                    self.steps = self.steps.wrapping_add(1);
+                }
+                let u = at / on;
+                // Flat at once, and up on the toes over the last third.
+                let off = ((u - 0.62) / 0.38).clamp(0.0, 1.0);
+                f.dip = -0.22 * (1.0 - u * 7.0).max(0.0) * ahead.max(0.0)
+                    + off * off * (0.5 + 0.45 * run) * ahead.max(0.25);
                 f.at.y = i.pos.y;
+            } else {
+                if f.t >= 1.0 {
+                    f.from = f.at;
+                }
+                let u = (at - on) / (1.0 - on);
+                f.t = u.min(0.999);
+                let left = (1.0 - u) * (1.0 - on) * cycle + on * cycle * 0.4;
+                let to = place(k, 0.115 - 0.045 * run, 0.0) + flat * left;
+                let go = u * u * (3.0 - 2.0 * u);
+                f.at = f.from.lerp(to, go);
+                // Heel up behind him, then the knee brings it through.
+                let high = (u.powf(0.75) * PI).sin();
+                f.at.y = i.pos.y
+                    + high
+                        * (0.045 + (0.05 + 0.03 * run * run) * speed.min(5.0))
+                        * (0.55 + 0.45 * ahead.max(0.0));
+                let full = (0.5 + 0.45 * run) * ahead.max(0.25);
+                f.dip = full * (1.0 - u * 1.25).max(0.0)
+                    - 0.22 * ((u - 0.7) / 0.3).max(0.0) * ahead.max(0.0);
+            }
+        }
+    }
+
+    /// Small steps on the spot, one foot always down.
+    fn shuffle(&mut self, home: [Vec3; 2], ground: f32, dt: f32) {
+        for (f, home) in self.feet.iter_mut().zip(home) {
+            f.dip *= (-12.0 * dt).exp();
+            if f.t < 1.0 {
+                f.t = (f.t + dt / 0.27).min(1.0);
+                f.at = f.from.lerp(home, f.t * f.t * (3.0 - 2.0 * f.t));
+                f.at.y = ground + 0.07 * (f.t * PI).sin();
                 if f.t >= 1.0 {
                     self.steps = self.steps.wrapping_add(1);
                 }
             } else {
-                f.at.y = i.pos.y;
+                f.at.y += (ground - f.at.y) * (1.0 - (-25.0 * dt).exp());
             }
         }
-        // At a run one foot leaves as the other lands; in a fight one is always down.
-        let clear = 1.0 - 0.22 * run;
-        if self.feet.iter().all(|f| f.t >= clear) {
-            let off = [0, 1].map(|k| {
-                if self.feet[k].t < 1.0 {
-                    0.0
-                } else {
-                    (home(k) - self.feet[k].at).length()
-                }
-            });
+        if self.feet.iter().all(|f| f.t >= 1.0) {
+            let off = [0, 1].map(|k| (home[k] - self.feet[k].at).with_y(0.0).length());
             let k = usize::from(off[1] > off[0]);
-            if off[k] > 0.13 + 0.035 * speed {
-                let f = &mut self.feet[k];
-                f.from = f.at;
-                f.t = 0.0;
+            if off[k] > 0.14 {
+                self.feet[k].from = self.feet[k].at;
+                self.feet[k].t = 0.0;
             }
         }
     }
+}
+
+/// The share of its cycle a foot is on the ground: more than half walking, less running.
+fn duty(speed: f32) -> f32 {
+    let t = ((speed - 1.2) / 2.4).clamp(0.0, 1.0);
+    0.62 - 0.25 * t * t * (3.0 - 2.0 * t)
 }
