@@ -1440,14 +1440,9 @@ impl Battle {
             died_at: self.time,
             horse: false,
         });
-        if self.corpses.len() > MAX_CORPSES {
-            self.corpses.remove(0);
-        }
         let victim_name = v.name.clone();
         let pos = v.pos;
         // Missiles in the body fall with it.
-        let corpse_index = self.corpses.len() - 1;
-        let _ = corpse_index;
         self.stuck.retain(|m| m.on.is_none_or(|(s, _, _)| s != j));
         if self.soldiers[j].is_player {
             self.dismiss(j);
@@ -1969,6 +1964,9 @@ impl Battle {
             m.age += dt;
         }
         self.stuck.retain(|m| m.age < 90.0);
+        // The oldest go first; a rider leaves two, and a horse may die alone.
+        let over = self.corpses.len().saturating_sub(MAX_CORPSES);
+        self.corpses.drain(..over);
     }
 
     /// The seconds until the next reinforcement wave of `team`.
@@ -2123,6 +2121,8 @@ impl Battle {
             s.alive = false;
             s.mount = None;
             s.action = Action::Idle;
+            // What stuck in the bot leaves with him.
+            self.stuck.retain(|m| m.on.is_none_or(|(o, _, _)| o != i));
         }
         self.brains[i].reset();
         self.humans[i] = true;
@@ -2132,10 +2132,12 @@ impl Battle {
         s.captures = 0;
         s.kills = 0;
         s.deaths = 0;
+        s.respawn_at = self.time;
         Some(i)
     }
 
-    /// Hands soldier `i` back to its brain: it deploys with the next wave.
+    /// Hands soldier `i` back to its brain, under a name of its own: it deploys with the next
+    /// wave.
     pub fn release_human(&mut self, i: usize) {
         if i >= self.humans.len() || !self.humans[i] {
             return;
@@ -2146,6 +2148,7 @@ impl Battle {
         let now = self.time;
         let s = &mut self.soldiers[i];
         s.is_player = false;
+        s.name = soldier_name(&mut self.rng, s.team);
         // A bot needs a death to be sent in with a wave.
         s.deaths = s.deaths.max(1);
         s.respawn_at = s.respawn_at.min(now);
@@ -2328,4 +2331,41 @@ fn captures_expand_command_without_taking_another_leaders_troops() {
     assert_eq!(b.following(), Some((ai::Order::Charge, 20)));
     b.kill(p, None, Vec3::Z, BodyPart::Head, "test");
     assert_eq!(b.following(), None);
+}
+
+#[test]
+fn the_fallen_stay_within_their_number_however_many_ride() {
+    let mut b = Battle::new(BattleConfig::default());
+    let riders: Vec<usize> = (0..b.soldiers.len())
+        .filter(|&i| b.soldiers[i].class.mounted())
+        .collect();
+    for _ in 0..40 {
+        for &i in &riders {
+            let at = b.points[0].pos;
+            b.spawn(i, at);
+            b.dismount(i, Vec3::X);
+            b.kill(i, None, Vec3::X, BodyPart::Body, "test");
+        }
+        b.tick();
+    }
+    assert_eq!(b.corpses.len(), MAX_CORPSES);
+    assert!(b.corpses.is_sorted_by_key(|c| c.died_at));
+}
+
+#[test]
+fn a_person_taking_over_a_bot_is_not_stuck_with_its_arrows() {
+    let mut b = Battle::new(BattleConfig::default());
+    b.autopilot = true;
+    for i in 0..b.soldiers.len() {
+        b.push_stuck(StuckMissile {
+            pos: Vec3::ZERO,
+            dir: Vec3::X,
+            bolt: false,
+            on: Some((i, Vec3::ZERO, Vec3::X)),
+            age: 0.0,
+        });
+    }
+    b.soldiers[b.player].alive = true;
+    let i = b.claim_human(Team::Crusaders).unwrap();
+    assert!(b.stuck.iter().all(|m| m.on.is_none_or(|(o, _, _)| o != i)));
 }

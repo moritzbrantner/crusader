@@ -12,6 +12,7 @@ use game_server::{GameSimulation, PlayerId, SimulationError, SimulationSnapshot}
 use crusader_sim::ai::Order;
 use crusader_sim::battle::Event;
 use crusader_sim::maps::MapId;
+use crusader_sim::soldier::Controls;
 use crusader_sim::wire::{
     BATTLE_TICKS_PER_NET_TICK, Human, Input, MAX_NAME, NET_TICK_HZ, OrderKind, decode_input,
     encode_snapshot,
@@ -22,6 +23,9 @@ use crusader_sim::{Battle, BattleConfig, Team};
 pub const INTERMISSION: f32 = 15.0;
 /// The most people one battle takes.
 pub const MAX_PEOPLE: usize = 64;
+
+/// Network ticks without a word from a person before their soldier lets go of the controls.
+const SILENCE: u16 = NET_TICK_HZ;
 
 /// How a hosted battle is set up.
 #[derive(Clone, Debug, PartialEq)]
@@ -59,6 +63,8 @@ struct Seat {
     order: Option<u8>,
     kick: bool,
     switch: bool,
+    /// Network ticks since anything was heard from them.
+    silent: u16,
 }
 
 pub struct BattleHost {
@@ -89,6 +95,8 @@ fn new_battle(rules: &Rules, round: usize) -> Battle {
     // Nobody sits at this end of the wire: the "player" soldier is a bot like the rest.
     b.hour = rules.hour;
     b.autopilot = true;
+    b.humans[b.player] = true;
+    b.release_human(b.player);
     b
 }
 
@@ -196,19 +204,17 @@ impl BattleHost {
             && team != self.battle.soldiers[soldier].team
             && !self.battle.soldiers[soldier].alive
         {
-            self.battle.release_human(soldier);
-            match self.battle.claim_human(team) {
-                Some(s) => soldier = s,
-                None => {
-                    soldier = self
-                        .battle
-                        .claim_human(team.enemy())
-                        .ok_or_else(|| failed("no soldier free"))?;
-                }
+            // With every soldier over there taken he stays who he is.
+            if let Some(s) = self.battle.claim_human(team) {
+                // The wait after a fall goes with the person.
+                self.battle.soldiers[s].respawn_at = self.battle.soldiers[soldier].respawn_at;
+                self.battle.release_human(soldier);
+                soldier = s;
             }
         }
         let seat = self.seats.get_mut(&player_id).expect("seated");
         seat.soldier = soldier;
+        seat.silent = 0;
         if let Some(name) = clean_name(&input.name) {
             seat.name = name;
         }
@@ -247,7 +253,7 @@ impl BattleHost {
             // classes of their own side.
             if !s.alive
                 && crusader_sim::soldier::class_info(class).team == s.team
-                && (s.deaths == 0 || self.battle.time >= s.respawn_at - 2.0)
+                && self.battle.time >= s.respawn_at - 2.0
             {
                 self.battle.spawn_as(soldier, class, choice as usize);
             }
@@ -291,6 +297,7 @@ impl GameSimulation for BattleHost {
                 order: None,
                 kick: false,
                 switch: false,
+                silent: 0,
             },
         );
         Ok(())
@@ -318,6 +325,18 @@ impl GameSimulation for BattleHost {
 
     fn advance_tick(&mut self) -> Result<(), SimulationError> {
         self.events.clear();
+        for seat in self.seats.values_mut() {
+            seat.silent = seat.silent.saturating_add(1);
+            if seat.silent > SILENCE {
+                // Out of touch he stands where he is, whatever keys were down last.
+                let c = &mut self.battle.human_controls[seat.soldier];
+                *c = Controls {
+                    yaw: c.yaw,
+                    pitch: c.pitch,
+                    ..Controls::default()
+                };
+            }
+        }
         for k in 0..BATTLE_TICKS_PER_NET_TICK {
             for seat in self.seats.values_mut() {
                 let c = &mut self.battle.human_controls[seat.soldier];
@@ -348,7 +367,7 @@ impl GameSimulation for BattleHost {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crusader_sim::soldier::{Class, Controls};
+    use crusader_sim::soldier::Class;
     use crusader_sim::wire::{apply_snapshot, encode_input, peek};
     use game_server::{MatchRuntime, RECONNECT_TOKEN_BYTES, ReconnectToken};
 
@@ -480,6 +499,109 @@ mod tests {
         assert_eq!(host_name, "Baldwin");
 
         assert!(runtime.disconnect(a.player_id, a.connection_epoch));
+    }
+
+    #[test]
+    fn changing_sides_neither_shortens_the_wait_nor_leaves_a_namesake() {
+        let mut host = BattleHost::new(small()).unwrap();
+        host.add_player(9).unwrap();
+        let mut input = Input {
+            name: "Baldwin".into(),
+            spawn: Some((Class::Knight, 0)),
+            ..Input::default()
+        };
+        host.apply(9, input.clone()).unwrap();
+        let fallen = host.seats[&9].soldier;
+        assert!(host.battle.soldiers[fallen].alive, "nobody waits to begin");
+        host.battle.soldiers[fallen].alive = false;
+        host.battle.soldiers[fallen].deaths = 1;
+        host.battle.soldiers[fallen].respawn_at = host.battle.time + 5.0;
+        input.team = Some(Team::Saracens);
+        input.spawn = Some((Class::Mamluk, 0));
+        host.apply(9, input.clone()).unwrap();
+        let soldier = host.seats[&9].soldier;
+        assert_eq!(host.battle.soldiers[soldier].team, Team::Saracens);
+        assert!(!host.battle.soldiers[soldier].alive, "he still waits");
+        let named = |h: &BattleHost| {
+            let all = h.battle.soldiers.iter();
+            all.filter(|s| s.name == "Baldwin").count()
+        };
+        assert_eq!(named(&host), 1);
+        host.battle.time += 3.1;
+        host.apply(9, input).unwrap();
+        assert!(host.battle.soldiers[soldier].alive);
+        host.remove_player(9);
+        assert_eq!(named(&host), 0);
+    }
+
+    #[test]
+    fn a_full_side_leaves_a_person_the_soldier_he_has() {
+        let mut host = BattleHost::new(small()).unwrap();
+        host.add_player(9).unwrap();
+        for (s, human) in host.battle.soldiers.iter().zip(&mut host.battle.humans) {
+            *human |= s.team == Team::Saracens;
+        }
+        let soldier = host.seats[&9].soldier;
+        host.battle.soldiers[soldier].deaths = 4;
+        let input = Input {
+            team: Some(Team::Saracens),
+            ..Input::default()
+        };
+        host.apply(9, input).unwrap();
+        assert_eq!(host.seats[&9].soldier, soldier);
+        assert_eq!(host.battle.soldiers[soldier].deaths, 4);
+    }
+
+    #[test]
+    fn a_person_who_drops_out_lets_go_of_the_controls() {
+        let mut host = BattleHost::new(small()).unwrap();
+        host.add_player(9).unwrap();
+        let soldier = host.seats[&9].soldier;
+        let input = Input {
+            spawn: Some((Class::Knight, 0)),
+            controls: Controls {
+                movement: glam::Vec2::Y,
+                yaw: 1.0,
+                sprint: true,
+                attack: true,
+                ..Controls::default()
+            },
+            ..Input::default()
+        };
+        host.apply(9, input).unwrap();
+        for _ in 0..NET_TICK_HZ {
+            host.advance_tick().unwrap();
+        }
+        assert!(host.battle.human_controls[soldier].attack, "a short gap");
+        for _ in 0..NET_TICK_HZ {
+            host.advance_tick().unwrap();
+        }
+        let c = host.battle.human_controls[soldier];
+        assert_eq!(
+            (c.movement, c.sprint, c.attack),
+            (glam::Vec2::ZERO, false, false)
+        );
+        assert_eq!(c.yaw, 1.0);
+        assert_eq!(host.people(), 1, "the seat is kept");
+    }
+
+    #[test]
+    fn every_soldier_of_a_hosted_battle_takes_the_field() {
+        let mut host = BattleHost::new(small()).unwrap();
+        let mut seen = vec![false; host.battle.soldiers.len()];
+        for _ in 0..NET_TICK_HZ * 15 {
+            host.advance_tick().unwrap();
+            for (seen, s) in seen.iter_mut().zip(&host.battle.soldiers) {
+                *seen |= s.alive;
+            }
+        }
+        assert!(seen.iter().all(|s| *s), "{seen:?}");
+        assert!(
+            host.battle
+                .soldiers
+                .iter()
+                .all(|s| !s.is_player && s.name != "You")
+        );
     }
 
     #[test]
