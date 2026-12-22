@@ -23,6 +23,7 @@ use glam::Vec3;
 use crate::Team;
 use crate::ai::Brain;
 use crate::soldier::{Action, Class, Controls, Mount, Wield};
+use crate::stride::Stride;
 
 /// Who a soldier is: what others ask of it before anything else.
 #[derive(Component, Clone, Copy, Debug)]
@@ -214,6 +215,7 @@ pub(crate) struct March {
     pub motion: &'static mut Motion,
     pub vitals: &'static mut Vitals,
     pub saddle: &'static mut Saddle,
+    pub stride: &'static mut Stride,
 }
 
 pub struct Army {
@@ -278,6 +280,7 @@ impl Army {
                     },
                     Quiver::default(),
                     Saddle::default(),
+                    Stride::default(),
                     Controls::default(),
                     Seat::default(),
                     Record::default(),

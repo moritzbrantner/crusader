@@ -2,15 +2,17 @@
 //! batch for the physics and applies what comes back: [`Battle::march`] is intent, then
 //! [`crate::physics::Physics::move_soldiers`], then outcome.
 
-use bevy_ecs::change_detection::Mut;
 use glam::{Vec2, Vec3};
 
 use crate::army::{MarchItem, Motion};
 use crate::battle::{Battle, Event};
 use crate::physics::MoveOutcome;
-use crate::soldier::{Action, CANTER, Class, GALLOP, Mount, class_info};
+use crate::soldier::{Action, CANTER, Class, GALLOP, class_info};
+use crate::stride::{self, Paces, STRIDE};
 
 const GRAVITY: f32 = 18.0;
+/// How fast a man on his feet changes his velocity, m/s².
+const ACCELERATION: f32 = 22.0;
 
 /// One soldier's wanted motion for this tick.
 #[derive(Clone, Copy, Debug)]
@@ -19,6 +21,10 @@ pub struct Step {
     pub desired: Vec3,
     /// On the ground, so it may step up onto a ledge.
     pub grounded: bool,
+    /// The ticks of walking it covers.
+    pub ticks: u32,
+    /// The speed at its end over the speed on the way.
+    pub carry: f32,
 }
 
 /// The movement batch and its outcomes, in the same order; kept between ticks for their memory.
@@ -26,44 +32,120 @@ pub struct Step {
 pub(crate) struct Batch {
     steps: Vec<Step>,
     outcomes: Vec<MoveOutcome>,
+    people: Vec<Vec3>,
+    paces: Paces,
 }
 
 impl Battle {
-    /// Moves everyone by their controls, in one physics batch by ascending id.
+    /// How the last tick moved the living.
+    pub fn paces(&self) -> Paces {
+        self.batch.paces
+    }
+
+    /// Moves everyone by their controls: whoever is not in mid-stride in one physics batch by
+    /// ascending id, the rest along their stride.
     pub(crate) fn march(&mut self, dt: f32) {
-        self.batch.steps.clear();
-        for s in self.soldiers.marchers() {
-            if s.vitals.alive {
-                self.batch.steps.push(intend(s, dt, &mut self.events));
-            }
-        }
-        self.physics
-            .move_soldiers(&self.batch.steps, &mut self.batch.outcomes);
-        let half = self.spec.play_half;
-        // The batch is everyone alive, by ascending id, and so is this walk.
-        let moved = self.soldiers.marchers().filter(|s| s.vitals.alive);
-        for ((step, outcome), mut s) in self.batch.steps.iter().zip(&self.batch.outcomes).zip(moved)
-        {
-            debug_assert_eq!(step.id, s.role.id);
-            if outcome.feet == Vec3::ZERO && outcome.moved == Vec3::ZERO {
+        let batch = &mut self.batch;
+        batch.steps.clear();
+        batch.paces = Paces::default();
+        stride::people(&self.soldiers, &mut batch.people);
+        for mut s in self.soldiers.marchers() {
+            if !s.vitals.alive {
                 continue;
             }
-            settle(&mut s.motion, s.saddle.mount.as_mut(), outcome, dt);
-            // Keep everyone on the battlefield.
-            let pos = s.motion.pos;
-            let clamped = Vec3::new(pos.x.clamp(-half, half), pos.y, pos.z.clamp(-half, half));
-            if clamped != pos || pos.y < self.terrain.height(pos.x, pos.z) - 2.0 {
-                let ground = self.terrain.height(clamped.x, clamped.z);
-                let p = Vec3::new(clamped.x, pos.y.max(ground), clamped.z);
-                s.motion.pos = p;
-                self.physics.place_soldier(step.id, p);
+            let (mut step, target) = intend(&mut s, dt, &mut self.events);
+            if s.stride.left > 0 {
+                batch.paces.striding += 1;
+                continue;
             }
+            let (m, team) = (&*s.motion, s.role.team);
+            // A horse keeps its pace up a slope.
+            let climb = match s.saddle.mount {
+                Some(_) => 0.0,
+                None => stride::climb(&self.terrain, m.pos, target),
+            };
+            s.stride.far = stride::far(&batch.people, m.pos, s.stride.far);
+            if !s.stride.far {
+                batch.paces.near += 1;
+            } else if (self.ticks + u64::from(step.id)).is_multiple_of(u64::from(STRIDE))
+                && m.grounded
+                && m.vel.y <= 0.0
+                && s.vitals.age > stride::SETTLED
+                // Somebody flung faster than any horse is out of his own control.
+                && Vec2::new(m.vel.x, m.vel.z).length() < GALLOP * 1.01
+                && climb < stride::CLIMB
+                && self.open.holds(&self.terrain, &self.nav, m.pos)
+                && !stride::contact(&self.grid, team, m.pos)
+            {
+                let (way, carry) = stride::way(m.vel, target, ACCELERATION * dt, climb);
+                step.desired = Vec3::new(way.x * dt, step.desired.y, way.z * dt);
+                step.carry = carry;
+                step.ticks = STRIDE;
+                batch.paces.striding += 1;
+            } else {
+                batch.paces.far_full += 1;
+            }
+            batch.steps.push(step);
+        }
+        self.physics
+            .move_soldiers(&batch.steps, &mut batch.outcomes);
+
+        let half = self.spec.play_half;
+        // The batch is by ascending id, and so is this walk over the living.
+        let mut moved = batch.steps.iter().zip(&batch.outcomes).peekable();
+        for mut s in self.soldiers.marchers() {
+            if !s.vitals.alive {
+                continue;
+            }
+            let id = s.role.id;
+            let from = s.motion.pos;
+            if let Some((step, outcome)) = moved.next_if(|(step, _)| step.id == id) {
+                if outcome.feet == Vec3::ZERO && outcome.moved == Vec3::ZERO {
+                    continue;
+                }
+                settle(&mut s, outcome, dt * step.ticks as f32);
+                // Keep everyone on the battlefield.
+                let pos = s.motion.pos;
+                let clamped = Vec3::new(pos.x.clamp(-half, half), pos.y, pos.z.clamp(-half, half));
+                if clamped != pos || pos.y < self.terrain.height(pos.x, pos.z) - 2.0 {
+                    let ground = self.terrain.height(clamped.x, clamped.z);
+                    let p = Vec3::new(clamped.x, pos.y.max(ground), clamped.z);
+                    s.motion.pos = p;
+                    self.physics.place_soldier(id, p);
+                }
+                if step.ticks == 1 {
+                    s.motion.gait += cycles(outcome.feet - from);
+                    continue;
+                }
+                s.motion.vel.x *= step.carry;
+                s.motion.vel.z *= step.carry;
+                s.stride.left = step.ticks;
+            }
+            // Along the stride to wherever the capsule stands by now: others may have pushed it.
+            let Some(feet) = self.physics.feet(id) else {
+                continue;
+            };
+            let p = if s.stride.left > 1 {
+                let p = from.lerp(feet, 1.0 / s.stride.left as f32);
+                p.with_y(p.y.max(self.terrain.height(p.x, p.z)))
+            } else {
+                feet
+            };
+            s.motion.pos = p;
+            s.motion.gait += cycles(p - from);
+            s.stride.left = s.stride.left.saturating_sub(1);
         }
     }
 }
 
-/// Turns and paces one soldier by its controls: what it wants to move this tick.
-fn intend(mut s: MarchItem, dt: f32, events: &mut Vec<Event>) -> Step {
+/// How far a way goes in gait cycles.
+fn cycles(way: Vec3) -> f32 {
+    Vec2::new(way.x, way.z).length() / 2.6
+}
+
+/// Turns and paces one soldier by its controls: what it wants to move this tick, and the
+/// velocity it works up to.
+fn intend(s: &mut MarchItem, dt: f32, events: &mut Vec<Event>) -> (Step, Vec3) {
     let id = s.role.id;
     let class = s.role.class;
     let c = *s.controls;
@@ -102,11 +184,7 @@ fn intend(mut s: MarchItem, dt: f32, events: &mut Vec<Event>) -> Step {
         m.vel.x = fwd.x * horse.speed;
         m.vel.z = fwd.z * horse.speed;
         horse.gait += horse.speed.abs() * dt;
-        return Step {
-            id,
-            desired: fall(m, dt),
-            grounded: m.grounded,
-        };
+        return (whole(id, m, dt), m.vel);
     }
     let action = s.hands.action;
     let mut wish = Vec2::new(c.movement.x, c.movement.y);
@@ -124,7 +202,11 @@ fn intend(mut s: MarchItem, dt: f32, events: &mut Vec<Event>) -> Step {
         speed *= 0.7;
     }
     let target = (m.right() * wish.x + m.forward() * wish.y) * speed;
-    let accel = if m.grounded { 22.0 } else { 3.0 };
+    if s.stride.left > 0 {
+        // In mid-stride: the way to its end is decided, and so is the speed there.
+        return (whole(id, m, dt), target);
+    }
+    let accel = if m.grounded { ACCELERATION } else { 3.0 };
     let horiz = Vec3::new(m.vel.x, 0.0, m.vel.z);
     let delta = target - horiz;
     let step = (accel * dt).min(delta.length());
@@ -144,10 +226,17 @@ fn intend(mut s: MarchItem, dt: f32, events: &mut Vec<Event>) -> Step {
             soldier: id as usize,
         });
     }
+    (whole(id, m, dt), target)
+}
+
+/// One tick's move in full.
+fn whole(id: u32, m: &mut Motion, dt: f32) -> Step {
     Step {
         id,
         desired: fall(m, dt),
         grounded: m.grounded,
+        ticks: 1,
+        carry: 1.0,
     }
 }
 
@@ -164,8 +253,8 @@ fn fall(m: &mut Motion, dt: f32) -> Vec3 {
 }
 
 /// Takes over where the physics put one soldier.
-fn settle(m: &mut Mut<Motion>, mount: Option<&mut Mount>, o: &MoveOutcome, dt: f32) {
-    let m = &mut **m;
+fn settle(s: &mut MarchItem, o: &MoveOutcome, dt: f32) {
+    let m = &mut *s.motion;
     let old = m.pos;
     m.pos = o.feet;
     m.grounded = o.grounded;
@@ -175,8 +264,7 @@ fn settle(m: &mut Mut<Motion>, mount: Option<&mut Mount>, o: &MoveOutcome, dt: f
     let actual = (m.pos - old) / dt;
     m.vel.x = actual.x;
     m.vel.z = actual.z;
-    m.gait += Vec2::new(m.pos.x - old.x, m.pos.z - old.z).length() / 2.6;
-    if let Some(horse) = mount {
+    if let Some(horse) = &mut s.saddle.mount {
         // A wall or a crowd stops the horse.
         let fwd = Vec3::new(-horse.heading.sin(), 0.0, -horse.heading.cos());
         let along = actual.dot(fwd);

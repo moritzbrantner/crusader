@@ -297,8 +297,8 @@ Use `--quality low|medium|high` for screenshots and benchmarks. Medium is the de
 folder with the `kits` in it.
 
 For pacing checks, run the `full_battle` example with a field and soldiers per side.
-With seed 21, `acre 24`, `hattin 48`, `arsuf 80` and `jerusalem 24` lasted 25.2, 27.6,
-29.3 and 30.0 minutes respectively. These are bot matches. Check how often human
+With seed 21, `acre 24`, `hattin 48`, `arsuf 80` and `jerusalem 24` lasted 26.2, 28.3,
+28.4 and 28.9 minutes respectively. These are bot matches. Check how often human
 teams can end a battle early by holding a majority before tuning the reserves again.
 Keep new fields on the same formula in `Battle::new` and adjust the map’s ticket
 weights for asymmetric starting positions.
@@ -308,6 +308,11 @@ For performance checks, build first and run GPU commands one at a time under
 synchronous rendering plus readback separately. On timestamp-capable GPUs it also reports
 median and p95 GPU pass times for the final fixed view with particles running. These timings
 do not measure windowed FPS. Repeat with `--map hattin --size 96` for a larger open battle.
+Soldiers far from every person move in strides: one physics sweep for four ticks of walking.
+The radii, the stride and what ends it are the constants at the top of
+`crates/crusader-sim/src/stride.rs`. After changing them, compare how battles go with
+`cargo run --release -p crusader-sim --example outcomes -- 24 31 12`: every map, twelve seeds.
+
 For CPU-only comparisons, `cargo test --release --locked -p crusader-sim --test battle
 every_map_builds_and_runs -- --nocapture` prints tick costs and combat totals for all eight maps,
 and `cargo run --release -p crusader-sim --example tick_time -- all 200` times the tick and prints

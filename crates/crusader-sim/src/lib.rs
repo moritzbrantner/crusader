@@ -19,6 +19,7 @@ pub mod rng;
 pub mod sandbox;
 pub mod siege;
 pub mod soldier;
+pub mod stride;
 pub mod terrain;
 pub mod training;
 pub mod wire;
