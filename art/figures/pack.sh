@@ -7,7 +7,7 @@ OUT=../../crates/crusader-client/assets/figures
 ./fetch.sh
 python3 textures.py "$OUT"
 blender -b --python-exit-code 1 --python build.py -- --out "$(realpath "$OUT")"
-for f in "$OUT"/*.glb; do
+for f in "$OUT"/*.glb "$OUT"/arms/*.glb; do
   gltf-transform meshopt "$f" "$f" --level high >/dev/null
 done
 # The horse: the greyhaven kit's rig, gaits and tack with a new body (scripts/fetch-humanoid.sh gets the kit).

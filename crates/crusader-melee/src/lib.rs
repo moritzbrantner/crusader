@@ -16,7 +16,7 @@ pub mod puppet;
 pub mod rig;
 pub mod tuning;
 
-pub use arms::{KITS, Kit};
+pub use arms::{Grip, KITS, Kit};
 pub use body::{Body, Intent, Joints};
 pub use mind::{Mind, Mode};
 pub use tuning::Tuning;
@@ -29,8 +29,6 @@ pub const STAMINA: f32 = 100.0;
 pub const HEALTH: f32 = 100.0;
 /// How far past the crosshair a cut carries, radians.
 const FOLLOW: f32 = 1.35;
-/// Half the ring's width, metres.
-pub const RING: f32 = 9.0;
 
 /// One tick of a fighter's will.
 #[derive(Clone, Copy, Debug, Default)]
@@ -207,6 +205,8 @@ pub struct Fighter {
     pub arms: [Vec3; 3],
     pub arms_before: [Vec3; 3],
     pub mind: Mind,
+    /// The foe being fought, by index.
+    pub target: Option<usize>,
     pub controls: Controls,
 }
 
@@ -277,6 +277,7 @@ impl Fighter {
             arms: [Vec3::ZERO; 3],
             arms_before: [Vec3::ZERO; 3],
             mind,
+            target: None,
             controls: Controls {
                 yaw,
                 ..Controls::default()
@@ -309,7 +310,7 @@ impl Fighter {
         self.kit.blade + 0.62
     }
     fn socket(&self) -> Vec3 {
-        if self.kit.two_handed {
+        if self.kit.two_handed() {
             Vec3::new(0.07, 1.34, -0.03)
         } else {
             Vec3::new(0.17, 1.38, 0.0)
@@ -317,12 +318,12 @@ impl Fighter {
     }
 
     fn rest_pose(&self) -> (Vec3, Vec3) {
-        if self.kit.name == "Spear" {
+        if self.kit.grip == Grip::Pole {
             (
                 Vec3::new(0.2, 1.08, -0.2),
                 Vec3::new(-0.12, 0.12, -1.0).normalize(),
             )
-        } else if self.kit.two_handed {
+        } else if self.kit.two_handed() {
             (
                 Vec3::new(0.12, 1.02, -0.34),
                 Vec3::new(-0.12, 0.8, -0.62).normalize(),
@@ -335,11 +336,20 @@ impl Fighter {
         }
     }
 
+    /// The far end of what sticks out behind the hand, in the world.
+    fn butt_end(&self) -> Vec3 {
+        self.arms[0] - self.turn() * self.blade * self.kit.butt
+    }
+
     /// Hand and blade drawn back to strike from the dial's side.
     fn chamber(&self, thrust: bool) -> (Vec3, Vec3) {
         let f = self.tilt() * Vec3::NEG_Z;
         if thrust {
-            let back = if self.kit.name == "Spear" { 0.16 } else { 0.04 };
+            let back = if self.kit.grip == Grip::Pole {
+                0.16
+            } else {
+                0.04
+            };
             return (Vec3::new(0.23, 1.2, back), f);
         }
         let s = self.tilt() * self.side.extend(0.0);
@@ -361,7 +371,7 @@ impl Fighter {
         let out = self.dial.length().clamp(0.0, 1.0);
         let centre = Vec3::new(-0.04 + 0.3 * u.x * out, 1.27 + 0.33 * u.y * out, -0.5);
         let blade = Vec3::new(along.x, along.y, -0.18).normalize();
-        let grip = (self.kit.blade * 0.45).min(0.5);
+        let grip = ((self.kit.blade - self.kit.butt) * 0.48).clamp(0.05, 0.5);
         (centre - blade * grip, blade)
     }
 
@@ -706,7 +716,7 @@ impl Fighter {
         u > 1.5
     }
 
-    fn walk(&mut self, tune: &Tuning, dt: f32) {
+    fn walk(&mut self, tune: &Tuning, half: f32, dt: f32) {
         let c = self.controls;
         let mut wish = c.movement.clamp_length_max(1.0);
         let mut speed = 3.1 * tune.move_speed;
@@ -739,19 +749,19 @@ impl Fighter {
             self.vel = way * 5.6 * (1.0 - 0.6 * smooth(t / 0.26));
         }
         self.pos += self.vel * dt;
-        self.pos.x = self.pos.x.clamp(-RING, RING);
-        self.pos.z = self.pos.z.clamp(-RING, RING);
+        self.pos.x = self.pos.x.clamp(-half, half);
+        self.pos.z = self.pos.z.clamp(-half, half);
     }
 
     fn pose(&mut self, dt: f32) {
         let hold = self.hand;
         let left = if self.kit.shield.is_some() {
             self.shield + Vec3::new(0.0, 0.0, 0.07)
-        } else if self.kit.two_handed {
-            let gap = if self.kit.name == "Spear" {
-                -0.55
-            } else {
-                0.24
+        } else if self.kit.two_handed() {
+            let gap = match self.kit.grip {
+                Grip::Pole => -0.55,
+                // As far down the haft as there is haft to hold.
+                _ => (self.kit.butt * 0.75).clamp(0.2, 0.42),
             };
             hold - self.blade * gap
         } else {
@@ -809,7 +819,7 @@ impl Fighter {
         self.edge = rotate_toward(self.edge, lead, 22.0 * dt);
         let off = if self.kit.shield.is_some() {
             Some(Vec3::Y)
-        } else if self.kit.two_handed {
+        } else if self.kit.two_handed() {
             Some(self.blade)
         } else {
             None
@@ -943,6 +953,16 @@ enum Contact {
     },
 }
 
+/// A blow aimed at someone.
+#[derive(Clone, Copy, Debug)]
+pub struct Threat {
+    pub who: usize,
+    /// Where it comes from in the defender's view; the middle for a thrust.
+    pub side: Vec2,
+    /// Whether it is already on its way.
+    pub loose: bool,
+}
+
 pub struct Ring {
     pub fighters: Vec<Fighter>,
     pub tuning: Tuning,
@@ -950,6 +970,8 @@ pub struct Ring {
     pub time: f32,
     /// Seconds after which the fallen stand up again at their place; none leaves them.
     pub revive: Option<f32>,
+    /// Half the ring's width, metres.
+    pub half: f32,
 }
 
 impl Ring {
@@ -960,6 +982,7 @@ impl Ring {
             events: vec![],
             time: 0.0,
             revive: Some(2.2),
+            half: 9.0,
         };
         for f in &mut r.fighters {
             f.pose(TICK);
@@ -967,15 +990,94 @@ impl Ring {
         r
     }
 
-    /// The nearest living foe of `i`.
+    /// The foe `i` is fighting, or the nearest there is.
     pub fn foe(&self, i: usize) -> Option<usize> {
         let me = &self.fighters[i];
-        (0..self.fighters.len())
-            .filter(|&j| self.fighters[j].team != me.team && self.fighters[j].alive())
-            .min_by(|&a, &b| {
-                let d = |k: usize| self.fighters[k].pos.distance_squared(me.pos);
-                d(a).total_cmp(&d(b))
+        let hostile = |j: usize| self.fighters[j].team != me.team && self.fighters[j].alive();
+        me.target.filter(|&j| hostile(j)).or_else(|| {
+            (0..self.fighters.len())
+                .filter(|&j| hostile(j))
+                .min_by(|&a, &b| {
+                    let d = |k: usize| self.fighters[k].pos.distance_squared(me.pos);
+                    d(a).total_cmp(&d(b))
+                })
+        })
+    }
+
+    /// Everyone chooses whom to fight: someone near, not already beset by others, and whoever
+    /// is striking at him before anyone else. A player's foe is the one he looks at.
+    fn pick_foes(&mut self) {
+        let n = self.fighters.len();
+        let mut beset = vec![0.0f32; n];
+        for f in self.fighters.iter().filter(|f| f.alive()) {
+            if let Some(j) = f.target {
+                beset[j] += 1.0;
+            }
+        }
+        for i in 0..n {
+            let me = &self.fighters[i];
+            if !me.alive() {
+                continue;
+            }
+            let player = me.mind.mode == Mode::Player;
+            let striking = self.threat(i).filter(|t| t.loose).map(|t| t.who);
+            let score = |j: usize| {
+                let to = self.fighters[j].pos - me.pos;
+                let turn = wrap((-to.x).atan2(-to.z) - me.yaw).abs();
+                if player {
+                    return to.length() + 1.6 * turn - 0.3 * f32::from(me.target == Some(j));
+                }
+                let mine = f32::from(me.target == Some(j));
+                to.length() + 0.35 * turn + 1.3 * (beset[j] - mine)
+                    - 1.1 * mine
+                    - 2.5 * f32::from(striking == Some(j))
+            };
+            // In the middle of a blow there is no choosing.
+            let bound = matches!(me.act, Act::Cut(_) | Act::Wind { .. })
+                && me.target.is_some_and(|j| self.fighters[j].alive());
+            if bound {
+                continue;
+            }
+            let best = (0..n)
+                .filter(|&j| self.fighters[j].team != me.team && self.fighters[j].alive())
+                .min_by(|&a, &b| score(a).total_cmp(&score(b)));
+            let old = self.fighters[i].target;
+            if best != old {
+                if let Some(j) = old {
+                    beset[j] -= 1.0;
+                }
+                if let Some(j) = best {
+                    beset[j] += 1.0;
+                }
+                self.fighters[i].target = best;
+            }
+        }
+    }
+
+    /// How many others stand closer to `i`'s foe with the same mind.
+    pub fn queue(&self, i: usize) -> usize {
+        let me = &self.fighters[i];
+        let Some(j) = me.target else { return 0 };
+        let at = self.fighters[j].pos;
+        let near = at.distance(me.pos);
+        self.fighters
+            .iter()
+            .enumerate()
+            .filter(|(k, f)| {
+                *k != i
+                    && f.alive()
+                    && f.target == Some(j)
+                    && f.mind.mode != Mode::Player
+                    && f.pos.distance(at) + 0.01 * *k as f32 <= near + 0.01 * i as f32
             })
+            .count()
+    }
+
+    /// The only side left standing.
+    pub fn winner(&self) -> Option<usize> {
+        let mut alive = self.fighters.iter().filter(|f| f.alive());
+        let team = alive.next()?.team;
+        alive.all(|f| f.team == team).then_some(team)
     }
 
     /// How far a player's view should turn this tick to keep facing the foe while the mouse is
@@ -1003,6 +1105,7 @@ impl Ring {
     pub fn tick(&mut self) {
         let dt = TICK;
         self.time += dt;
+        self.pick_foes();
         for i in 0..self.fighters.len() {
             if let Some(c) = mind::think(self, i, dt) {
                 self.fighters[i].controls = c;
@@ -1014,6 +1117,7 @@ impl Ring {
             }
         }
         let tune = self.tuning.clone();
+        let half = self.half;
         for i in 0..self.fighters.len() {
             let foe = self.foe(i).map(|j| self.fighters[j].pos);
             let f = &mut self.fighters[i];
@@ -1039,7 +1143,7 @@ impl Ring {
                         * tune.lunge;
                 }
             }
-            f.walk(&tune, dt);
+            f.walk(&tune, half, dt);
         }
         self.part();
         for f in &mut self.fighters {
@@ -1084,19 +1188,18 @@ impl Ring {
         if !matches!(self.fighters[i].act, Act::Guard { .. }) {
             return;
         }
-        if let Some((side, _)) = self.threat(i) {
+        if let Some(Threat { side, .. }) = self.threat(i) {
             let f = &mut self.fighters[i];
             let k = 1.0 - (-14.0 * self.tuning.guard_assist * dt).exp();
             f.dial = f.dial.lerp(side, k).clamp_length_max(1.0);
         }
     }
 
-    /// The blow winding up or coming at `i`: the side it comes from in `i`'s view, and whether
-    /// it is already on its way.
-    pub fn threat(&self, i: usize) -> Option<(Vec2, bool)> {
+    /// The blow winding up or coming at `i` that is nearest to landing.
+    pub fn threat(&self, i: usize) -> Option<Threat> {
         let me = &self.fighters[i];
-        let mut best: Option<(f32, Vec2, bool)> = None;
-        for f in &self.fighters {
+        let mut best: Option<(f32, Threat)> = None;
+        for (who, f) in self.fighters.iter().enumerate() {
             let loose = match f.act {
                 Act::Cut(c) if c.thrust || c.swept < c.front + 0.35 => true,
                 Act::Wind { .. } => false,
@@ -1125,11 +1228,13 @@ impl Ring {
                     mirrored
                 }
             };
-            if best.is_none_or(|b| d < b.0) {
-                best = Some((d, side, loose));
+            // One on its way counts before one still held back.
+            let near = d - if loose { 2.0 } else { 0.0 };
+            if best.is_none_or(|b| near < b.0) {
+                best = Some((near, Threat { who, side, loose }));
             }
         }
-        best.map(|(_, s, l)| (s, l))
+        best.map(|b| b.1)
     }
 
     fn kick(&mut self, i: usize) {
@@ -1264,12 +1369,12 @@ impl Ring {
                 _ => false,
             };
             if crossing {
-                let (d, s, t) = nearest(h, p, v.arms[0], v.arms[1]);
+                let (d, s, t) = nearest(h, p, v.butt_end(), v.arms[1]);
                 let wide = if cut.thrust { 1.35 } else { 1.0 };
                 if d < 0.02 + size * wide && s > 0.08 {
                     return Some(Contact::Blade {
                         who,
-                        at: v.arms[0].lerp(v.arms[1], t),
+                        at: v.butt_end().lerp(v.arms[1], t),
                         s,
                     });
                 }
@@ -1408,6 +1513,7 @@ impl Ring {
         edge: bool,
     ) {
         let way = v.normalize_or(Vec3::X);
+        let stuns = self.fighters[i].kit.stuns;
         let d = &mut self.fighters[j];
         d.health -= damage;
         let shove = damage / 34.0;
@@ -1418,7 +1524,7 @@ impl Ring {
             matches!(d.act, Act::Cut(c) if c.swept > c.front * 0.55 || c.thrust && c.swept > 0.5);
         if damage > 7.0 && !committed {
             let steady = if d.steady > 0.0 { 0.45 } else { 1.0 };
-            let dur = (0.17 + damage / 170.0) * self.tuning.stagger * steady;
+            let dur = (0.17 + damage / 170.0) * self.tuning.stagger * steady * stuns;
             if dur > 0.02 {
                 d.steady = dur + 0.7;
                 d.act = Act::Stagger { t: 0.0, dur };

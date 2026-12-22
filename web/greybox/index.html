@@ -192,6 +192,16 @@
           0 0 6px #fff,
           0 0 10px #fff;
       }
+      #score {
+        position: fixed;
+        top: 16px;
+        right: 18px;
+        text-align: right;
+        font-weight: 600;
+        pointer-events: none;
+        white-space: pre-line;
+        text-shadow: 0 0 5px #fff;
+      }
       #coach {
         position: fixed;
         left: 50%;
@@ -241,6 +251,7 @@
       <div class="bar breath"><i id="meBreath"></i></div>
     </div>
     <div id="say"></div>
+    <div id="score"></div>
     <div id="coach"></div>
     <div id="hint"></div>
     <section id="panel">
@@ -258,11 +269,23 @@
         <select id="kit"></select
       ></label>
       <label class="row"
-        >Opponent
+        >Fight
+        <select id="format">
+          <option value="duel">Duel, again and again</option>
+          <option value="teams">Two sides, to the last man</option>
+          <option value="all">Every man for himself</option>
+        </select></label
+      >
+      <label class="row" id="friendsRow"
+        >Allies carry
+        <select id="friendKit"></select
+      ></label>
+      <label class="row"
+        >They carry
         <select id="foeKit"></select
       ></label>
       <label class="row"
-        >Opponent
+        >They
         <select id="mode"></select
       ></label>
       <label
@@ -275,12 +298,18 @@
           step="0.05"
           value="0.45"
       /></label>
+      <label id="alliesRow"
+        >Allies <output></output
+        ><input id="allies" type="range" min="0" max="9" step="1" value="3"
+      /></label>
       <label
         >Opponents <output></output
-        ><input id="foes" type="range" min="1" max="4" step="1" value="1"
+        ><input id="foes" type="range" min="1" max="10" step="1" value="1"
       /></label>
       <div class="buttons"><button class="main" id="fight">Fight</button></div>
-      <div class="buttons"><button id="watch">Watch two AIs</button></div>
+      <div class="buttons">
+        <button id="watch">Watch the bots fight</button>
+      </div>
       <h2>How to fight</h2>
       <dl>
         <dt>Stab</dt>

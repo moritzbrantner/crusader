@@ -1,13 +1,26 @@
 //! What the fighters hold.
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Grip {
+    /// The right hand alone; a shield may fill the left.
+    One,
+    /// Both hands together behind the head or guard.
+    Two,
+    /// Levelled at the foe, the left hand leading when it is free.
+    Pole,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Kit {
     pub name: &'static str,
+    pub grip: Grip,
     /// From the hand to the point, metres.
     pub blade: f32,
+    /// What sticks out behind the hand and still stops a blow, metres.
+    pub butt: f32,
     /// Where the edge or head begins, as a fraction of `blade`: closer in is only haft.
     pub edge_from: f32,
-    /// Heft: hits and pushes harder.
+    /// Heft: slower to wind up, hits and pushes harder.
     pub weight: f32,
     /// Fastest swing, radians a second.
     pub swing: f32,
@@ -15,28 +28,51 @@ pub struct Kit {
     pub ready: f32,
     pub cut: f32,
     pub thrust: f32,
-    pub two_handed: bool,
     /// How much harder than a sword it is on a shield.
     pub splits: f32,
+    /// How much longer than a sword's its blows leave a man reeling.
+    pub stuns: f32,
     /// Radius of the shield, if any.
     pub shield: Option<f32>,
 }
 
+impl Kit {
+    pub fn two_handed(&self) -> bool {
+        self.shield.is_none() && self.grip != Grip::One
+    }
+}
+
 const SWORD: Kit = Kit {
     name: "Sword",
+    grip: Grip::One,
     blade: 0.86,
+    butt: 0.0,
     edge_from: 0.12,
     weight: 1.0,
     swing: 10.6,
     ready: 11.0,
     cut: 34.0,
     thrust: 32.0,
-    two_handed: false,
     splits: 1.0,
+    stuns: 1.0,
     shield: None,
 };
+const MACE: Kit = Kit {
+    name: "Mace",
+    blade: 0.7,
+    edge_from: 0.6,
+    weight: 1.15,
+    swing: 11.0,
+    ready: 10.4,
+    cut: 47.0,
+    thrust: 10.0,
+    splits: 1.4,
+    stuns: 1.8,
+    ..SWORD
+};
+const SHIELD: Option<f32> = Some(0.33);
 
-pub const KITS: [Kit; 5] = [
+pub const KITS: [Kit; 13] = [
     SWORD,
     Kit {
         name: "Sword and shield",
@@ -46,46 +82,138 @@ pub const KITS: [Kit; 5] = [
         ready: 10.0,
         cut: 30.0,
         thrust: 27.0,
-        shield: Some(0.33),
+        shield: SHIELD,
         ..SWORD
     },
     Kit {
         name: "Great sword",
+        grip: Grip::Two,
         blade: 1.12,
+        butt: 0.22,
         edge_from: 0.15,
         weight: 1.6,
         swing: 8.8,
         ready: 8.0,
         cut: 48.0,
         thrust: 40.0,
-        two_handed: true,
         splits: 1.3,
-        shield: None,
+        ..SWORD
     },
     Kit {
-        name: "Axe",
+        name: "Long axe",
+        grip: Grip::Two,
         blade: 0.92,
+        butt: 0.35,
         edge_from: 0.66,
         weight: 1.55,
         swing: 9.3,
         ready: 8.2,
         cut: 60.0,
         thrust: 16.0,
-        two_handed: true,
         splits: 1.9,
-        shield: None,
+        ..SWORD
     },
     Kit {
         name: "Spear",
+        grip: Grip::Pole,
         blade: 1.55,
+        butt: 0.5,
         edge_from: 0.8,
         weight: 1.35,
         swing: 7.4,
         ready: 7.0,
         cut: 16.0,
         thrust: 33.0,
-        two_handed: true,
         splits: 0.9,
-        shield: None,
+        ..SWORD
+    },
+    Kit {
+        name: "Dagger",
+        blade: 0.4,
+        edge_from: 0.1,
+        weight: 0.45,
+        swing: 13.0,
+        ready: 14.0,
+        cut: 16.0,
+        thrust: 19.0,
+        splits: 0.5,
+        stuns: 0.8,
+        ..SWORD
+    },
+    Kit {
+        name: "Sabre",
+        blade: 0.84,
+        weight: 0.88,
+        swing: 11.6,
+        ready: 11.8,
+        cut: 35.0,
+        thrust: 20.0,
+        ..SWORD
+    },
+    MACE,
+    Kit {
+        name: "Mace and shield",
+        cut: 43.0,
+        swing: 10.2,
+        ready: 9.6,
+        shield: SHIELD,
+        ..MACE
+    },
+    Kit {
+        name: "Axe and shield",
+        blade: 0.7,
+        edge_from: 0.58,
+        weight: 1.15,
+        swing: 10.2,
+        ready: 9.6,
+        cut: 43.0,
+        thrust: 10.0,
+        splits: 1.7,
+        shield: SHIELD,
+        ..SWORD
+    },
+    Kit {
+        name: "Spear and shield",
+        grip: Grip::Pole,
+        blade: 1.25,
+        butt: 0.5,
+        edge_from: 0.76,
+        weight: 1.3,
+        swing: 7.2,
+        ready: 6.6,
+        cut: 10.0,
+        thrust: 24.0,
+        splits: 0.8,
+        shield: SHIELD,
+        ..SWORD
+    },
+    Kit {
+        name: "Glaive",
+        grip: Grip::Two,
+        blade: 1.35,
+        butt: 0.55,
+        edge_from: 0.66,
+        weight: 1.75,
+        swing: 8.2,
+        ready: 7.2,
+        cut: 50.0,
+        thrust: 32.0,
+        splits: 1.3,
+        ..SWORD
+    },
+    Kit {
+        name: "Quarterstaff",
+        grip: Grip::Two,
+        blade: 1.0,
+        butt: 0.8,
+        edge_from: 0.45,
+        weight: 0.95,
+        swing: 10.8,
+        ready: 10.5,
+        cut: 25.0,
+        thrust: 20.0,
+        splits: 0.8,
+        stuns: 1.5,
+        ..SWORD
     },
 ];

@@ -35,39 +35,85 @@ pub fn choices() -> String {
 
 #[wasm_bindgen]
 impl Greybox {
-    /// `watch` puts a mind in the player's place as well.
+    /// `setup` is JSON: kit, friend_kit and foe_kit (indices, or null for mixed arms), mode, skill, allies,
+    /// foes, all (everyone for himself), watch (a mind in the player's place as well), rounds
+    /// (the fallen stay down until one side stands), seed.
     #[wasm_bindgen(constructor)]
-    pub fn new(
-        kit: usize,
-        foe_kit: usize,
-        mode: usize,
-        skill: f32,
-        foes: usize,
-        watch: bool,
-    ) -> Self {
-        let pick = |k: usize| KITS[k.min(KITS.len() - 1)];
-        let mode = MODES[mode.min(MODES.len() - 1)].1;
-        let mind = Mind::new(if watch { Mode::Spars } else { Mode::Player }, skill, 77);
-        let mut fighters = vec![Fighter::new(
-            pick(kit),
-            0,
-            Vec3::new(0.0, 0.0, 1.3),
-            0.0,
-            mind,
-        )];
-        let foes = foes.clamp(1, 4);
-        for k in 0..foes {
-            let x = (k as f32 - (foes - 1) as f32 * 0.5) * 1.9;
-            fighters.push(Fighter::new(
-                pick(foe_kit),
-                1,
-                Vec3::new(x, 0.0, -0.9 - x.abs() * 0.2),
-                std::f32::consts::PI,
-                Mind::new(mode, skill, 5 + k as u32),
-            ));
+    pub fn new(setup: &str) -> Self {
+        let s: Value = serde_json::from_str(setup).unwrap_or_default();
+        let count = |k: &str| s[k].as_u64().unwrap_or(0) as usize;
+        let yes = |k: &str| s[k].as_bool().unwrap_or(false);
+        let skill = s["skill"].as_f64().unwrap_or(0.5) as f32;
+        let seed = count("seed") as u32;
+        let (all, watch, rounds) = (yes("all"), yes("watch"), yes("rounds"));
+        let mode = MODES[count("mode").min(MODES.len() - 1)].1;
+        // Mixed arms: a different one for each man, another order every round.
+        let pick = |key: &str, k: usize| {
+            let own = s[key].as_u64().map(|k| k as usize);
+            KITS[own.unwrap_or((k * 5 + seed as usize * 3) % KITS.len()) % KITS.len()]
+        };
+        let ours = 1 + count("allies").min(9);
+        let theirs = count("foes").clamp(1, 10);
+        let n = ours + theirs;
+        let fighters = (0..n)
+            .map(|i| {
+                let friend = i < ours && !all || i == 0;
+                let (k, of) = if i < ours {
+                    (i, ours)
+                } else {
+                    (i - ours, theirs)
+                };
+                let mind = Mind::new(
+                    if i == 0 && !watch {
+                        Mode::Player
+                    } else if i == 0 || friend || all {
+                        Mode::Spars
+                    } else {
+                        mode
+                    },
+                    skill,
+                    seed * 131 + 5 + i as u32,
+                );
+                let kit = pick(
+                    if i == 0 {
+                        "kit"
+                    } else if friend {
+                        "friend_kit"
+                    } else {
+                        "foe_kit"
+                    },
+                    i,
+                );
+                if all {
+                    let a = i as f32 / n as f32 * std::f32::consts::TAU;
+                    let at = Vec3::new(a.sin(), 0.0, a.cos()) * (1.2 + 0.55 * n as f32);
+                    return Fighter::new(kit, i, at, a, mind);
+                }
+                // The player in the middle of his line.
+                let place = if k % 2 == 1 {
+                    k.div_ceil(2) as f32
+                } else {
+                    -(k as f32) / 2.0
+                };
+                let x = (place - if of % 2 == 0 { 0.5 } else { 0.0 }) * 1.7;
+                let back = if n > 2 { 2.6 } else { 0.0 } + x.abs() * 0.12;
+                if i < ours {
+                    Fighter::new(kit, 0, Vec3::new(x, 0.0, 1.3 + back), 0.0, mind)
+                } else {
+                    let at = Vec3::new(x, 0.0, -0.9 - back);
+                    Fighter::new(kit, 1, at, std::f32::consts::PI, mind)
+                }
+            })
+            .collect();
+        let mut ring = Ring::new(fighters, Tuning::default());
+        if n > 4 {
+            ring.half = 14.0;
+        }
+        if rounds {
+            ring.revive = None;
         }
         Self {
-            ring: Ring::new(fighters, Tuning::default()),
+            ring,
             behind: 0.0,
             events: vec![],
             help: (0.0, 0.0),
@@ -181,14 +227,17 @@ impl Greybox {
                     "arms": f.arms.map(|p| p.to_array()),
                     "shield": f.kit.shield,
                     "facing": (f.turn() * f.shield_facing()).to_array(),
+                    "butt": f.kit.butt,
+                    "target": self.ring.foe(i),
                     "edge": f.kit.edge_from,
-                    "threat": if i == 0 { self.ring.threat(0).map(|(s, l)| json!([s.x, s.y, l])) } else { None },
+                    "threat": if i == 0 { self.ring.threat(0).map(|t| json!([t.side.x, t.side.y, t.loose, t.who])) } else { None },
                 })
             })
             .collect();
         let help = std::mem::take(&mut self.help);
         let events = std::mem::take(&mut self.events);
-        json!({"fighters": fighters, "help": [help.0, help.1], "events": events, "time": self.ring.time})
+        json!({"fighters": fighters, "help": [help.0, help.1], "events": events, "time": self.ring.time,
+            "half": self.ring.half, "winner": self.ring.winner()})
             .to_string()
     }
 }

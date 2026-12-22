@@ -1125,3 +1125,77 @@ def oval(p, centre, half, mid, tall, trim=None, open_top=False):
             t.w = np.repeat(np.r_[w, w[:1]] if not open_top else w, 6, axis=0)
         out.append(t)
     return out
+
+
+# --- Arms carried apart from any class, for the combat greybox -------------------------------------
+
+
+def mace(length=0.7):
+    """A flanged iron head on a short haft."""
+    haft = cylinder_uv(tube([(0, -0.14, 0), (0, 0.2, 0), (0, length - 0.03, 0)], [0.0135, 0.0125, 0.0115], 8, up=(0, 0, 1), mat="wood", color=srgb(0x8A5E38)))
+    y = length - 0.075
+    core = lathe([(0.012, y - 0.075), (0.02, y - 0.06), (0.021, y + 0.05), (0.013, y + 0.066), (0.004, y + 0.075)], 10, mat="steel", color=IRON)
+    flanges = []
+    for k in range(6):
+        a = k / 6 * TAU
+        out, side = np.array([math.sin(a), 0, math.cos(a)]), np.array([math.cos(a), 0, -math.sin(a)])
+        shape = [(0.016, -0.058), (0.046, -0.02), (0.05, 0.012), (0.034, 0.04), (0.016, 0.05)]
+        front = [out * r + UP * (y + h) + side * 0.0045 * (1 - r * 9) for r, h in shape]
+        back = [out * r + UP * (y + h) - side * 0.0045 * (1 - r * 9) for r, h in shape]
+        n = len(shape)
+        f = [list(range(n)), list(range(2 * n - 1, n - 1, -1))] + [[i, n + i, n + i + 1, i + 1] for i in range(n - 1)]
+        flanges.append(orient(Piece(front + back, f, mat="steel", color=IRON, sharp=25)))
+    ring_ = lathe([(0.013, 0.11), (0.0165, 0.114), (0.0165, 0.128), (0.013, 0.132)], 8, mat="steel", color=BRASS)
+    return [flat_uv(merge(core, *flanges, ring_, pommel(-0.145, 0.017, IRON, 0.9))), haft, grip(-0.12, 0.1, 0.0145)]
+
+
+def hand_axe(length=0.7):
+    haft = cylinder_uv(tube([(0, -0.16, 0), (0, length * 0.5, 0), (0, length + 0.02, 0)], 0.013, 8, flat=0.75, up=(0, 0, 1), mat="wood", color=srgb(0xA87E50)))
+    y = length - 0.075
+    o = np.array([(-0.016, 0.034), (0.026, 0.028), (0.075, 0.058), (0.112, 0.082), (0.124, 0.03), (0.124, -0.03), (0.112, -0.082), (0.07, -0.05), (0.026, -0.028), (-0.016, -0.034)])
+    z = np.interp(o[:, 0], [-0.016, 0.03, 0.1, 0.124], [0.014, 0.01, 0.003, 0.0004])
+    n = len(o)
+    v = np.r_[np.c_[o[:, 0], y + o[:, 1], z], np.c_[o[:, 0], y + o[:, 1], -z]]
+    pairs = [(0, 1, 8, 9), (1, 2, 7, 8), (2, 3, 4), (2, 4, 5, 7), (5, 6, 7)]
+    f = [[i, (i + 1) % n, n + (i + 1) % n, n + i] for i in range(n)] + [list(q) for q in pairs] + [[n + i for i in q[::-1]] for q in pairs]
+    head = flat_uv(orient(Piece(v, f, mat="steel", color=IRON, sharp=30)))
+    return [head, haft, grip(-0.14, 0.09, 0.0145)]
+
+
+def glaive(length=1.35, butt=-0.75):
+    """A long single edge on a pole."""
+    h = length * 0.66
+    shaft = cylinder_uv(tube([(0, butt, 0), (0, 0, 0), (0, h, 0)], [0.0155, 0.0155, 0.0145], 8, up=(0, 0, 1), mat="wood", color=srgb(0x9A7044)))
+    rows = []
+    for i in range(13):
+        t = i / 12
+        y = h + (length - h) * t
+        front = 0.012 + 0.05 * math.sin(min(t * 1.25, 1) * math.pi * 0.62) * (1 - ease((t - 0.72) / 0.28)) + 0.012 * t
+        back = -0.014 + 0.032 * ease(t)
+        z = 0.0042 * (1 - 0.6 * t)
+        rows.append(np.array([[back, y, z], [(front + back) / 2, y, z], [front, y, 0.0003], [(front + back) / 2, y, -z], [back, y, -z]]))
+    edge = flat_uv(orient(grid(rows, closed=True, mat="steel", color=IRON, sharp=20)))
+    socket = flat_uv(lathe([(0.0165, h - 0.13), (0.019, h - 0.12), (0.018, h + 0.0), (0.012, h + 0.03)], 8, mat="steel", color=DARK_IRON))
+    foot = flat_uv(lathe([(0.004, butt - 0.04), (0.014, butt), (0.017, butt + 0.03)], 8, mat="steel", color=DARK_IRON))
+    return [merge(edge, socket, foot), shaft, grip(-0.1, 0.12, 0.0168)]
+
+
+def staff(length=1.0, butt=-0.85):
+    pole = cylinder_uv(tube(np.c_[np.zeros(9), np.linspace(butt, length, 9), np.zeros(9)], 0.0165 + 0.0012 * np.cos(np.arange(9) * 2.1), 9, up=(0, 0, 1), mat="wood", color=srgb(0xB58A54)))
+    caps = [flat_uv(lathe([(0.0175, y), (0.0195, y + 0.004), (0.0195, y + 0.045), (0.0175, y + 0.049)], 9, mat="steel", color=DARK_IRON)) for y in (butt + 0.01, length - 0.06)]
+    return [merge(*caps), pole, grip(-0.2, 0.2, 0.0185, BROWN)]
+
+
+ARMS = {
+    "sword": arming_sword,
+    "great-sword": great_sword,
+    "long-axe": axe,
+    "spear": lambda: spear(1.55),
+    "short-spear": lambda: spear(1.25, -0.7),
+    "dagger": dagger,
+    "sabre": sabre,
+    "mace": mace,
+    "hand-axe": hand_axe,
+    "glaive": glaive,
+    "staff": staff,
+}
