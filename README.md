@@ -21,7 +21,7 @@ Built on the owner's stack:
 
 | Layer | From | Used for |
 | --- | --- | --- |
-| Physics | [physics-engine](https://github.com/moritzbrantner/physics-engine) | the terrain heightfield, walls and trunks; every soldier a character capsule moved in one `move_characters` batch per tick; scenery rays for missiles and glancing blows |
+| Physics | [physics-engine](https://github.com/moritzbrantner/physics-engine) | the terrain heightfield, walls and trunks; every soldier a character capsule moved in one `move_characters_parallel` batch per tick, on up to four threads (one in the browser) with the same result; scenery rays for missiles and glancing blows |
 | Soldiers | [bevy_ecs](https://crates.io/crates/bevy_ecs), used alone | every soldier an entity with a stable id, its state split into components by what reads it together |
 | Rendering | [render-engine](https://github.com/moritzbrantner/render-engine) | PBR with cascaded sun shadows, the physical sky, distance fog, drifting cloud shadows, softly blended ground textures, GPU-generated grass with irregular patches, the sea's water material, foliage wind and translucency, GPU skinning, GPU particles (blood, sparks, dust, smoke), the HUD overlay |
 | Kits | render-engine-kits | asset-tooling kits read into the engine: KTX2 (Basis) textures, LOD chains, foliage presets |
@@ -317,6 +317,8 @@ For CPU-only comparisons, `cargo test --release --locked -p crusader-sim --test 
 every_map_builds_and_runs -- --nocapture` prints tick costs and combat totals for all eight maps,
 and `cargo run --release -p crusader-sim --example tick_time -- all 200` times the tick and prints
 a fingerprint of the battle: two builds with the same fingerprint fought it alike to the bit.
+A last argument sets the threads. Servers and browsers must agree as well: build the example for
+`wasm32-wasip1` and run it with `node scripts/run-wasi.mjs <tick_time.wasm> all 200`.
 
 The window and captures share the graphics presets in `display::configure`.
 The camera follows a mounted soldier from farther back to keep the rider and the road visible.

@@ -15,5 +15,10 @@ glam.workspace = true
 bevy_ecs.workspace = true
 libm.workspace = true
 
+# Movement on several threads; the browser runs the same batch on its one.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+physics-engine = { workspace = true, features = ["parallel"] }
+rayon.workspace = true
+
 [lints]
 workspace = true

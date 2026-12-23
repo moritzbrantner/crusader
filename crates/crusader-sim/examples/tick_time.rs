@@ -1,5 +1,6 @@
 //! Times the tick and fingerprints the battle, to compare builds:
-//! `cargo run --release -p crusader-sim --example tick_time -- [map|all] [army] [ticks] [runs] [human|empty]`.
+//! `cargo run --release -p crusader-sim --example tick_time -- [map|all] [army] [ticks] [runs] [demo|human|empty] [threads]`.
+//! Without `threads` soldiers move on the pool the game itself uses.
 //!
 //! The fingerprint covers every host snapshot along the way, so two builds that print the same
 //! one fought the same battle to the bit. The player's soldier fights by its own brain, as in a
@@ -25,13 +26,14 @@ fn main() {
         None => MapId::ALL.to_vec(),
     };
     let (army, ticks, runs) = (number(2, 200), number(3, 3600), number(4, 3));
-    let who = args.get(5).map_or("", String::as_str);
+    let who = args.get(5).map_or("demo", String::as_str);
+    let threads = number(6, 0);
     for map in maps {
         let mut best = f64::MAX;
         let mut prints = Vec::new();
         let mut paces = [0.0; 3];
         for _ in 0..runs {
-            let (ms, moved, print) = fight(map, army, ticks, who);
+            let (ms, moved, print) = on(threads, || fight(map, army, ticks, who));
             best = best.min(ms);
             paces = moved;
             prints.push(print);
@@ -43,6 +45,21 @@ fn main() {
             prints[0]
         );
     }
+}
+
+/// Runs `work` on a pool of `threads`, or as it is with none given.
+#[cfg(not(target_arch = "wasm32"))]
+fn on<R: Send>(threads: usize, work: impl FnOnce() -> R + Send) -> R {
+    if threads == 0 {
+        return work();
+    }
+    let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build();
+    pool.expect("a pool of threads").install(work)
+}
+
+#[cfg(target_arch = "wasm32")]
+fn on<R>(_: usize, work: impl FnOnce() -> R) -> R {
+    work()
 }
 
 fn fight(map: MapId, army_size: usize, ticks: usize, who: &str) -> (f64, [f64; 3], u64) {

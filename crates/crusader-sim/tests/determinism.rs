@@ -47,7 +47,18 @@ fn the_same_battle_twice_is_the_same_to_the_bit() {
     }
 }
 
-/// A battle shares nothing with another on the next thread, however many are fought at once.
+/// Soldiers move on several threads; how many makes no difference.
+#[test]
+fn any_number_of_threads_fights_the_same_battle() {
+    let shared = fingerprint(MapId::Kerak, 900);
+    for threads in [1, 2, 4, 8] {
+        let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build();
+        let print = pool.unwrap().install(|| fingerprint(MapId::Kerak, 900));
+        assert_eq!(print, shared, "{threads} threads");
+    }
+}
+
+/// Battles fought at once share the threads that move soldiers, and nothing else.
 #[test]
 fn battles_side_by_side_come_out_like_one_alone() {
     let alone = fingerprint(MapId::Acre, 900);
