@@ -11,6 +11,7 @@ use std::hash::Hasher;
 use std::time::Instant;
 
 use crusader_sim::maps::MapId;
+use crusader_sim::maths::Exact;
 use crusader_sim::soldier::{AttackDir, Controls};
 use crusader_sim::wire::encode_snapshot;
 use crusader_sim::{Battle, BattleConfig};
@@ -65,7 +66,7 @@ fn fight(map: MapId, army_size: usize, ticks: usize, who: &str) -> (f64, [f64; 3
         if human {
             let to = b.points[0].pos - b.player().motion.pos;
             b.player_controls = Controls {
-                yaw: (-to.x).atan2(-to.z),
+                yaw: (-to.x).angle(-to.z),
                 movement: if to.length() > 4.0 {
                     Vec2::Y
                 } else {

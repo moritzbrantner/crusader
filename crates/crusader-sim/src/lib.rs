@@ -13,6 +13,7 @@ pub mod battle;
 pub mod layout;
 pub mod maps;
 pub mod march;
+pub mod maths;
 pub mod nav;
 pub mod physics;
 pub mod rng;

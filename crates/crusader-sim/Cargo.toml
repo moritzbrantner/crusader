@@ -13,6 +13,7 @@ noise-kernels.workspace = true
 hash-kernels.workspace = true
 glam.workspace = true
 bevy_ecs.workspace = true
+libm.workspace = true
 
 [lints]
 workspace = true

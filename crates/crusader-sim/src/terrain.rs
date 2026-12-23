@@ -11,6 +11,7 @@ use hash_kernels::derive_key;
 use noise_kernels::{Lattice, simplex2};
 
 use crate::maps::{Biome, MapSpec, Settlement};
+use crate::maths::Exact;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(u8)]
@@ -122,7 +123,7 @@ impl Terrain {
                 + t.detail_amp * 0.5 * fbm(&noise.detail, p / 11.0, 3);
             for hill in &t.hills {
                 let d = (q - hill.at).length() / hill.radius;
-                h += hill.height * (-(d * 1.4).powf(2.0 * hill.plateau)).exp();
+                h += hill.height * (-(d * 1.4).power(2.0 * hill.plateau)).exponential();
             }
             // Rock outcrops: ridged noise breaking through where rockiness allows.
             let ridge = 1.0 - fbm(&noise.rock, p / 38.0, 3).abs() * 2.0;
@@ -175,7 +176,7 @@ impl Terrain {
             for k in 0..24 {
                 let a = k as f32 / 24.0 * std::f32::consts::TAU;
                 for r in [0.0, 0.5, 1.0] {
-                    sum += raw(pad.at + Vec2::new(a.cos(), a.sin()) * pad.radius * r).0;
+                    sum += raw(pad.at + Vec2::new(a.cosine(), a.sine()) * pad.radius * r).0;
                     count += 1.0;
                 }
             }

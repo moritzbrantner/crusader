@@ -15,6 +15,7 @@ use glam::{Vec2, Vec3};
 
 use crate::Team;
 use crate::maps::{Biome, MapId, MapSpec, Settlement};
+use crate::maths::Exact;
 use crate::rng::{Rng, hash01};
 use crate::terrain::{Terrain, polyline_distance};
 
@@ -77,7 +78,7 @@ pub struct Block {
 impl Block {
     /// The block's footprint corners in (x, z).
     pub fn corners(&self) -> [Vec2; 4] {
-        let (s, c) = self.yaw.sin_cos();
+        let (s, c) = self.yaw.sine_cosine();
         let ax = Vec2::new(c, -s) * self.half.x;
         let az = Vec2::new(s, c) * self.half.z;
         let o = Vec2::new(self.center.x, self.center.z);
@@ -92,7 +93,7 @@ impl Block {
         if d.length_squared() > reach * reach {
             return false;
         }
-        let (s, c) = self.yaw.sin_cos();
+        let (s, c) = self.yaw.sine_cosine();
         let lx = d.x * c - d.y * s;
         let lz = d.x * s + d.y * c;
         lx.abs() <= self.half.x + margin && lz.abs() <= self.half.z + margin
@@ -208,7 +209,7 @@ struct Builder<'a> {
 
 /// From a footprint's frame (x along its width, z toward its front) to the world.
 fn local_to_world(center: Vec2, yaw: f32, l: Vec2) -> Vec2 {
-    let (s, c) = yaw.sin_cos();
+    let (s, c) = yaw.sine_cosine();
     center + Vec2::new(l.x * c + l.y * s, -l.x * s + l.y * c)
 }
 
@@ -256,7 +257,7 @@ impl Builder<'_> {
     /// `margin.1` away.
     fn lot_clear(&self, center: Vec2, half: Vec2, yaw: f32, margin: (f32, f32)) -> bool {
         let (circles, margin) = margin;
-        let (s, c) = yaw.sin_cos();
+        let (s, c) = yaw.sine_cosine();
         for (p, r) in &self.keep_clear {
             let d = *p - center;
             let l = Vec2::new(d.x * c - d.y * s, d.x * s + d.y * c);
@@ -355,7 +356,7 @@ impl Builder<'_> {
         let d = b - a;
         let len = d.length();
         let dir = d / len;
-        let yaw = (-dir.y).atan2(dir.x);
+        let yaw = (-dir.y).angle(dir.x);
         // Walk the wall in pieces so it follows the ground and so gaps can be cut.
         let piece = 6.0;
         let count = (len / piece).ceil() as usize;
@@ -582,7 +583,7 @@ impl Builder<'_> {
             return;
         }
         let dir = d / len;
-        let yaw = (-dir.y).atan2(dir.x);
+        let yaw = (-dir.y).angle(dir.x);
         let n = (len / 3.0).round().max(1.0) as usize;
         for k in 0..n {
             let p = a + dir * ((k as f32 + 0.5) * len / n as f32);
@@ -603,7 +604,7 @@ impl Builder<'_> {
     fn clutter(&mut self, at: Vec2, r: f32, count: usize, kinds: &[PropKind]) {
         for _ in 0..count {
             let a = self.rng.range(0.0, std::f32::consts::TAU);
-            let p = at + Vec2::new(a.cos(), a.sin()) * self.rng.range(r * 0.3, r);
+            let p = at + Vec2::new(a.cosine(), a.sine()) * self.rng.range(r * 0.3, r);
             let kind = *self.rng.pick(kinds);
             if self.clear(p, 0.9) && !self.on_road(p, 0.0) {
                 let (yaw, s) = (self.rng.range(0.0, 6.3), self.rng.range(0.9, 1.1));
@@ -615,7 +616,7 @@ impl Builder<'_> {
     /// A team's camp: tents in rows, banners, braziers, crates and racks, stores and a
     /// palisade behind; a besieger's camp also its engines.
     fn camp(&mut self, at: Vec2, team: Team, facing: Vec2) {
-        let yaw = (-facing.y).atan2(facing.x);
+        let yaw = (-facing.y).angle(facing.x);
         self.prop(PropKind::Banner(team), at + facing * 4.0, yaw, 1.4);
         let side = Vec2::new(-facing.y, facing.x);
         for row in 0..2 {
@@ -630,7 +631,7 @@ impl Builder<'_> {
         }
         for k in 0..6 {
             let a = k as f32 / 6.0 * std::f32::consts::TAU + 0.4;
-            let p = at + Vec2::new(a.cos(), a.sin()) * 7.0;
+            let p = at + Vec2::new(a.cosine(), a.sine()) * 7.0;
             let kind = match k % 3 {
                 0 => PropKind::Crate,
                 1 => PropKind::Barrel,
@@ -682,7 +683,7 @@ impl Builder<'_> {
         let toward = (target - at).normalize_or(Vec2::Y);
         let side = Vec2::new(-toward.y, toward.x);
         // Props face local +z; the engines throw that way.
-        let yaw = toward.x.atan2(toward.y);
+        let yaw = toward.x.angle(toward.y);
         for (k, (kind, off)) in [
             (PropKind::Trebuchet, -16.0),
             (PropKind::Mangonel, -6.0),
@@ -773,7 +774,7 @@ fn terrace(
     stone_pick: &dyn Fn(&mut Rng) -> Stone,
     two_storeys: f32,
 ) {
-    let yaw = out.x.atan2(out.y);
+    let yaw = out.x.angle(out.y);
     let mut at = 0.0;
     while len - at >= 4.0 {
         let room = ((len - at) / 2.0).floor() as u32;
@@ -976,7 +977,7 @@ fn walled_city(b: &mut Builder) {
     // The besiegers' tents around the camp point.
     for k in 0..12 {
         let a = k as f32 / 12.0 * std::f32::consts::TAU;
-        let p = camp + Vec2::new(a.cos(), a.sin()) * b.rng.range(16.0, 26.0);
+        let p = camp + Vec2::new(a.cosine(), a.sine()) * b.rng.range(16.0, 26.0);
         let big = b.rng.chance(0.3);
         b.tent(p, a, besiegers, big);
     }
@@ -999,7 +1000,7 @@ fn walled_city(b: &mut Builder) {
             continue;
         }
         let p = camp + toward_city * 30.0 + side * (k as f32 * 3.0);
-        let yaw = (-side.y).atan2(side.x);
+        let yaw = (-side.y).angle(side.x);
         if b.clear(p, 1.0) && !b.on_road(p, 0.5) {
             b.block(
                 p,
@@ -1100,7 +1101,7 @@ fn market(b: &mut Builder, c: Vec2) {
                 continue;
             }
             let inward = (c - p).normalize();
-            b.prop(PropKind::Stall, p, inward.x.atan2(inward.y), 1.0);
+            b.prop(PropKind::Stall, p, inward.x.angle(inward.y), 1.0);
             // Goods beside and behind it.
             let side = Vec2::new(-inward.y, inward.x);
             for (off, kind) in [
@@ -1117,7 +1118,7 @@ fn market(b: &mut Builder, c: Vec2) {
     }
     for k in 0..4 {
         let a = k as f32 * std::f32::consts::FRAC_PI_2 + std::f32::consts::FRAC_PI_4;
-        let p = c + Vec2::new(a.cos(), a.sin()) * 14.5;
+        let p = c + Vec2::new(a.cosine(), a.sine()) * 14.5;
         if free(b, p, 1.2) {
             let kind = if k % 2 == 0 {
                 PropKind::Cart
@@ -1170,9 +1171,9 @@ fn village(b: &mut Builder, stone: Stone) {
         tries += 1;
         let a = b.rng.range(0.0, std::f32::consts::TAU);
         let r = b.rng.range(12.0, 36.0);
-        let p = c + Vec2::new(a.cos(), a.sin()) * r;
+        let p = c + Vec2::new(a.cosine(), a.sine()) * r;
         // Houses face the well.
-        let yaw = (-a.cos()).atan2(-a.sin()) + b.rng.range(-0.2, 0.2);
+        let yaw = (-a.cosine()).angle(-a.sine()) + b.rng.range(-0.2, 0.2);
         let s = if b.rng.chance(0.7) {
             stone
         } else {
@@ -1185,8 +1186,8 @@ fn village(b: &mut Builder, stone: Stone) {
     // Low field walls running out from the village.
     for k in 0..6 {
         let a = k as f32 / 6.0 * std::f32::consts::TAU + b.rng.range(-0.3, 0.3);
-        let from = c + Vec2::new(a.cos(), a.sin()) * 42.0;
-        let to = from + Vec2::new(a.cos(), a.sin()).perp() * b.rng.range(14.0, 30.0);
+        let from = c + Vec2::new(a.cosine(), a.sine()) * 42.0;
+        let to = from + Vec2::new(a.cosine(), a.sine()).perp() * b.rng.range(14.0, 30.0);
         field_wall(b, from, to, stone);
     }
     b.clutter(
@@ -1208,7 +1209,7 @@ fn field_wall(b: &mut Builder, from: Vec2, to: Vec2, stone: Stone) {
     let d = to - from;
     let len = d.length();
     let dir = d / len;
-    let yaw = (-dir.y).atan2(dir.x);
+    let yaw = (-dir.y).angle(dir.x);
     let pieces = (len / 4.0).ceil() as usize;
     for k in 0..pieces {
         if b.rng.chance(0.07) {
@@ -1238,7 +1239,7 @@ fn farmland(b: &mut Builder, c: Vec2, r0: f32, r1: f32, count: usize, stone: Sto
             break;
         }
         let a = b.rng.range(0.0, std::f32::consts::TAU);
-        let p = c + Vec2::new(a.cos(), a.sin()) * b.rng.range(r0, r1);
+        let p = c + Vec2::new(a.cosine(), a.sine()) * b.rng.range(r0, r1);
         let half = Vec2::new(b.rng.range(7.0, 12.0), b.rng.range(5.0, 8.0));
         let yaw = a + b.rng.range(-0.25, 0.25);
         let outside = p.x.abs().max(p.y.abs()) > b.spec.play_half - 6.0;
@@ -1355,7 +1356,7 @@ fn ruin(b: &mut Builder, at: Vec2, yaw: f32, stone: Stone) -> bool {
             let l = a.lerp(z, (m as f32 + 0.5) / n as f32);
             let p = local_to_world(at, yaw, l);
             let along = (z - a).normalize();
-            let piece_yaw = yaw + (-along.y).atan2(along.x);
+            let piece_yaw = yaw + (-along.y).angle(along.x);
             let height = b.rng.range(0.6, 3.2) * (1.0 - 0.5 * (m as f32 / n as f32 - 0.5).abs());
             b.block(
                 p,
@@ -1501,7 +1502,7 @@ fn farmsteads(b: &mut Builder) {
     for k in 0..7 {
         let a = k as f32 * 0.9 + 0.5;
         for _ in 0..4 {
-            let p = c + Vec2::new(a.cos(), a.sin()) * b.rng.range(28.0, 62.0);
+            let p = c + Vec2::new(a.cosine(), a.sine()) * b.rng.range(28.0, 62.0);
             let s = if k % 2 == 0 {
                 Stone::Plaster
             } else {
@@ -1525,8 +1526,8 @@ fn farmsteads(b: &mut Builder) {
     }
     for k in 0..8 {
         let a = k as f32 * 0.8;
-        let from = c + Vec2::new(a.cos(), a.sin()) * b.rng.range(40.0, 120.0);
-        let to = from + Vec2::new(a.sin(), -a.cos()) * b.rng.range(15.0, 35.0);
+        let from = c + Vec2::new(a.cosine(), a.sine()) * b.rng.range(40.0, 120.0);
+        let to = from + Vec2::new(a.sine(), -a.cosine()) * b.rng.range(15.0, 35.0);
         field_wall(b, from, to, Stone::Ashlar);
     }
     for _ in 0..8 {
@@ -1595,7 +1596,7 @@ fn castle(b: &mut Builder) {
     b.siege_engines(camp + toward * 24.0, c);
     for k in 0..12 {
         let a = k as f32 / 12.0 * std::f32::consts::TAU;
-        let p = camp + Vec2::new(a.cos(), a.sin()) * b.rng.range(15.0, 24.0);
+        let p = camp + Vec2::new(a.cosine(), a.sine()) * b.rng.range(15.0, 24.0);
         let big = b.rng.chance(0.3);
         b.tent(p, a, Team::Saracens, big);
     }
@@ -1625,7 +1626,7 @@ fn castle(b: &mut Builder) {
             break;
         }
         let a = k as f32 * 1.1;
-        let p = mid + Vec2::new(a.cos(), a.sin()) * b.rng.range(17.0, 26.0);
+        let p = mid + Vec2::new(a.cosine(), a.sine()) * b.rng.range(17.0, 26.0);
         if b.house(p, a, Stone::MudBrick) {
             placed += 1;
         }
@@ -1633,7 +1634,7 @@ fn castle(b: &mut Builder) {
     // Date palms round the well.
     for k in 0..7 {
         let a = k as f32 * 0.9 + 0.3;
-        let p = mid + Vec2::new(a.cos(), a.sin()) * b.rng.range(11.0, 15.0);
+        let p = mid + Vec2::new(a.cosine(), a.sine()) * b.rng.range(11.0, 15.0);
         if b.clear(p, 1.0) {
             let s = b.rng.range(0.8, 1.1);
             b.prop(PropKind::Palm, p, a, s);
@@ -1669,7 +1670,7 @@ fn countryside(b: &mut Builder) {
         let at = olives.at;
         for k in 0..4 {
             let a = k as f32 * std::f32::consts::FRAC_PI_2 + 0.6;
-            let p = at + Vec2::new(a.cos(), a.sin()) * 28.0;
+            let p = at + Vec2::new(a.cosine(), a.sine()) * 28.0;
             let half = Vec2::new(10.0, 8.0);
             if b.lot_clear(p, half, a, (2.0, 2.0)) {
                 orchard(b, p, half, a);

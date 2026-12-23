@@ -5,6 +5,7 @@
 use glam::Vec3;
 
 use crate::Battle;
+use crate::maths::Exact;
 use crate::soldier::{Action, Class, Wield};
 
 /// Who stands on the training ground.
@@ -71,7 +72,7 @@ pub fn prepare(b: &mut Battle, class: Class) -> Ground {
         .nav
         .nearest_walkable(camp + glam::Vec2::new(toward.x, toward.z) * 16.0);
     let centre = Vec3::new(out.x, b.terrain.height(out.x, out.y), out.y);
-    let forward_yaw = f32::atan2(-toward.x, -toward.z);
+    let forward_yaw = f32::angle(-toward.x, -toward.z);
     assert!(b.spawn_player(class, b.points.len()), "the player spawns");
     let p = b.player;
     let start = centre;
@@ -116,7 +117,7 @@ pub fn rearm(b: &mut Battle, g: &Ground, class: Class) {
     }
     let deaths = s.record.deaths;
     if b.spawn_player(class, b.points.len()) {
-        let yaw = f32::atan2(-g.toward.x, -g.toward.z);
+        let yaw = f32::angle(-g.toward.x, -g.toward.z);
         place(b, p, g.start, yaw);
         if let Some(m) = &mut b.soldiers.at_mut(p).saddle.mount {
             m.heading = yaw;
@@ -127,7 +128,7 @@ pub fn rearm(b: &mut Battle, g: &Ground, class: Class) {
 
 /// Stands the straw man `distance` metres out from the start, facing it.
 pub fn place_dummy(b: &mut Battle, g: &Ground, distance: f32) {
-    let yaw = f32::atan2(g.toward.x, g.toward.z);
+    let yaw = f32::angle(g.toward.x, g.toward.z);
     place(b, g.dummy, g.start + g.toward * distance, yaw);
 }
 
@@ -142,7 +143,7 @@ pub fn muster(b: &mut Battle, g: &Ground, n: usize) -> Vec<usize> {
         .take(n)
         .collect();
     let side = Vec3::new(g.toward.z, 0.0, -g.toward.x);
-    let yaw = f32::atan2(-g.toward.x, -g.toward.z);
+    let yaw = f32::angle(-g.toward.x, -g.toward.z);
     let here = b.player().motion.pos;
     for (k, &i) in men.iter().enumerate() {
         let class = crate::soldier::classes(team)[k % 2];
@@ -203,7 +204,7 @@ mod tests {
         let mut hits = 0;
         for k in 0..400 {
             let to = to_dummy(&b);
-            let yaw = f32::atan2(-to.x, -to.z);
+            let yaw = f32::angle(-to.x, -to.z);
             b.player_controls = Controls {
                 yaw,
                 movement: if to.length() > 1.15 {

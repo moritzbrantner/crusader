@@ -5,6 +5,7 @@ use std::hash::Hasher;
 
 use crusader_sim::battle::Event;
 use crusader_sim::maps::MapId;
+use crusader_sim::maths::Exact;
 use crusader_sim::soldier::{AttackDir, Controls};
 use crusader_sim::wire::encode_snapshot;
 use crusader_sim::{Battle, BattleConfig};
@@ -25,7 +26,7 @@ fn fingerprint(map: MapId, ticks: u64) -> u64 {
     for tick in 0..ticks {
         let to = b.points[0].pos - b.player().motion.pos;
         b.player_controls = Controls {
-            yaw: (-to.x).atan2(-to.z),
+            yaw: (-to.x).angle(-to.z),
             movement: Vec2::Y,
             sprint: true,
             attack: tick % 50 < 30,

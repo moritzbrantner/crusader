@@ -8,6 +8,7 @@
 use glam::{Vec2, Vec3};
 
 use crate::Team;
+use crate::maths::Exact;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum MapId {
@@ -674,7 +675,12 @@ pub fn sun_direction(lighting: &Lighting) -> Vec3 {
     let el = lighting.sun_elevation.to_radians();
     let az = lighting.sun_azimuth.to_radians();
     // North is -Z, east is +X.
-    Vec3::new(az.sin() * el.cos(), el.sin(), -az.cos() * el.cos()).normalize()
+    Vec3::new(
+        az.sine() * el.cosine(),
+        el.sine(),
+        -az.cosine() * el.cosine(),
+    )
+    .normalize()
 }
 
 fn jerusalem() -> MapSpec {

@@ -6,6 +6,7 @@ use glam::{Vec2, Vec3};
 
 use crate::army::{MarchItem, Motion};
 use crate::battle::{Battle, Event};
+use crate::maths::Exact;
 use crate::physics::MoveOutcome;
 use crate::soldier::{Action, CANTER, Class, GALLOP, class_info};
 use crate::stride::{self, Paces, STRIDE};
@@ -180,7 +181,7 @@ fn intend(s: &mut MarchItem, dt: f32, events: &mut Vec<Event>) -> (Step, Vec3) {
         }
         let turn = (2.3 - 0.13 * horse.speed.abs()).max(0.9);
         horse.heading -= c.movement.x.clamp(-1.0, 1.0) * turn * dt;
-        let fwd = Vec3::new(-horse.heading.sin(), 0.0, -horse.heading.cos());
+        let fwd = Vec3::new(-horse.heading.sine(), 0.0, -horse.heading.cosine());
         m.vel.x = fwd.x * horse.speed;
         m.vel.z = fwd.z * horse.speed;
         horse.gait += horse.speed.abs() * dt;
@@ -266,7 +267,7 @@ fn settle(s: &mut MarchItem, o: &MoveOutcome, dt: f32) {
     m.vel.z = actual.z;
     if let Some(horse) = &mut s.saddle.mount {
         // A wall or a crowd stops the horse.
-        let fwd = Vec3::new(-horse.heading.sin(), 0.0, -horse.heading.cos());
+        let fwd = Vec3::new(-horse.heading.sine(), 0.0, -horse.heading.cosine());
         let along = actual.dot(fwd);
         if horse.speed > 0.5 && along < horse.speed * 0.6 {
             horse.speed = along.max(0.0);
