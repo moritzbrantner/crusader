@@ -19,6 +19,10 @@
   to the weapon's slant in the fist. The sword is where the arm has brought it, and strikes
   there; no arm can fold through the body or wring its wrist. An empty hand stays near the
   body and hangs relaxed.
+- Hands grip: every finger closes on the haft and the thumb comes round it over the forefinger,
+  however the weapon lies in the fist. Arms no longer pass through each other or the blade
+  through the free arm, an arm that has got itself into a knot unwinds, and chest and hips turn
+  no further in a blow than a spine allows.
 - Coats, robes and cloaks are cloth. Each garment was cut roomy and fell once on its wearer in
   a simulation, which gives it its folds; in the fight it swings, opens at its slits, drapes
   over the saddle and settles on the ground. Mail collars lie on the shoulders.

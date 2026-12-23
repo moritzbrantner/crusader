@@ -23,6 +23,13 @@ pub struct Pose {
     pub down: [f32; 2],
 }
 
+/// How far hips and chest turn from the foe in a blow, the chest from the hips, and how far he
+/// leans aside, radians and the sine of one.
+const HIPS: f32 = 0.7;
+const CHEST: f32 = 0.95;
+const SPINE: f32 = 0.6;
+const ASIDE: f32 = 0.13;
+
 fn near(a: Quat, b: Quat, t: f32) -> Quat {
     let b = if a.dot(b) < 0.0 { -b } else { b };
     (a * (1.0 - t) + b * t).normalize()
@@ -42,6 +49,36 @@ impl Pose {
             knee: [p(21), p(30)],
             wrist: [p(33), p(36)],
             down: [v[39], v[40]],
+        }
+    }
+
+    /// The library's fighters whirl about in their blows, chest far past what the hips allow. A man
+    /// who means to strike again keeps his front to the foe: hips and chest turn only so far, the
+    /// chest not much further than the hips, and he does not fall over his own blow. The feet go
+    /// round with the hips.
+    fn sober(&self) -> Self {
+        let soft = |x: f32, most: f32| most * (x / most).tanh();
+        let turn = |q: Quat| {
+            let up = q * Vec3::Y;
+            let ahead = Quat::from_rotation_arc(up, Vec3::Y) * (q * Vec3::NEG_Z);
+            (up, (-ahead.x).atan2(-ahead.z))
+        };
+        let (_, hips) = turn(self.hips);
+        let (up, chest) = turn(self.trunk);
+        let to = soft(hips, HIPS);
+        let back = Quat::from_rotation_y(to - hips);
+        let twist = soft(crate::wrap(chest - hips), SPINE);
+        let up = Vec3::new(soft(up.x, ASIDE), up.y, up.z).normalize();
+        Self {
+            pelvis: back * self.pelvis,
+            hips: back * self.hips,
+            trunk: Quat::from_rotation_arc(Vec3::Y, up)
+                * Quat::from_rotation_y(soft(to + twist, CHEST)),
+            head: self.head,
+            ball: self.ball.map(|v| back * v),
+            sole: self.sole.map(|v| back * v),
+            knee: self.knee.map(|v| back * v),
+            ..*self
         }
     }
 
@@ -338,7 +375,7 @@ impl Moves {
         }
         sum.map_or_else(
             || (self.guard.at(0.0), 0.0),
-            |(had, p)| (p, (legs / had).min(1.0)),
+            |(had, p)| (p.sober(), (legs / had).min(1.0)),
         )
     }
 }
