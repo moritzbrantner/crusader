@@ -343,6 +343,15 @@ class Tailor:
 
     def legs(self, mat, gap, color=(1, 1, 1), low=0.1, high=0.98, smooth=2):
         p = self.cut(lambda c, arm: arm < 0.4 and low < c[1] < high, gap, smooth, mat, color, hem=low if mat == "cloth" else None)
+        if high < 0.9:
+            # Thighs under a coat are a little slighter, so that they stay under it.
+            for side in "rl":
+                hip, knee = (self.b.landmarks[f"{side}-{k}"] for k in ("upper-leg", "knee"))
+                on = p.v[:, 0] * hip[0] > 0
+                t = (p.v - hip) @ (knee - hip) / ((knee - hip) @ (knee - hip))
+                axis = hip + np.outer(t, knee - hip)
+                slim = 0.16 * ease((1 - t) / 0.35) * on
+                p.v = p.v + (axis - p.v) * slim[:, None]
         self.wear(p)
         return p
 

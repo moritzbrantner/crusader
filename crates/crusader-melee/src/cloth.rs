@@ -15,7 +15,7 @@ const FALLS: usize = SKIRTS + CAPES;
 const STEP: f32 = 1.0 / 60.0;
 const ROUNDS: usize = 4;
 /// Cloth lies this far off the limb under it: hose, mail and its own thickness.
-const OFF: f32 = 0.034;
+const OFF: f32 = 0.038;
 
 /// Where cloth hangs when nothing moves it, from the pelvis or the chest.
 struct Cut {
@@ -163,7 +163,7 @@ impl Cloth {
         let leg = |k: usize| {
             let (h, n, a) = (j.hip[k], j.knee[k], j.foot[k]);
             [
-                Limb::new(h.lerp(n, 0.22), n, 0.096, 0.07),
+                Limb::new(h.lerp(n, 0.22), n, 0.108, 0.074),
                 Limb::new(n, a, 0.066, 0.046),
             ]
         };
@@ -222,7 +222,7 @@ impl Cloth {
             // Heavy cloth goes along with him and loses its own swing soon; the wind of his
             // going presses it back.
             let along = (self.at[i][0] - before[i][0]).clamp_length_max(0.2);
-            let wind = (along / STEP).with_y(0.0).clamp_length_max(9.0) * -1.25;
+            let wind = (along / STEP).with_y(0.0).clamp_length_max(5.5) * -1.25;
             for k in 1..NODES {
                 let p = self.at[i][k];
                 let own = p - self.was[i][k] - along;
@@ -426,7 +426,7 @@ mod tests {
         };
         let (still, running) = (gone(0.0), gone(5.2));
         assert!(
-            running > still + 0.08,
+            running > still + 0.05,
             "standing it hangs {still:.2} m behind him, running {running:.2}"
         );
         let (_, cloth) = wears(Vec3::ZERO, None, 3.0);
