@@ -183,8 +183,10 @@ fn read(bytes: &[u8]) -> Moves {
     let scale = doc["scale"].as_f64().unwrap_or(1.0) as f32;
     let fields = doc["fields"].as_u64().unwrap_or(0) as usize;
     let numbers: Vec<f32> = bytes[4 + size..]
-        .chunks_exact(2)
-        .map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / scale)
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|b| i16::from_le_bytes(*b) as f32 / scale)
         .collect();
     let clip = |name: &str| {
         let c = doc["clips"]

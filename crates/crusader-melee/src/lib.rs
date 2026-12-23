@@ -13,6 +13,7 @@ pub mod arm;
 pub mod arms;
 pub mod army;
 pub mod body;
+pub mod cloth;
 pub mod horse;
 pub mod mind;
 pub mod motion;
@@ -287,7 +288,7 @@ pub struct Fighter {
     pressed_thrust: bool,
     was: Controls,
     pub body: Body,
-    pub cloth: rig::Cloth,
+    pub cloth: cloth::Cloth,
     /// The bow is in hand rather than the blade.
     pub bow_out: bool,
     pub loaded: bool,
@@ -372,7 +373,7 @@ impl Fighter {
             pressed_thrust: false,
             was: Controls::default(),
             body: Body::default(),
-            cloth: rig::Cloth::default(),
+            cloth: cloth::Cloth::default(),
             bow_out: kit.shoots.is_some(),
             loaded: kit.shoots.is_some(),
             ammo: kit.shoots.map_or(0, |b| b.ammo),
@@ -1124,7 +1125,6 @@ impl Fighter {
         let thrown = matches!(self.act, Act::Thrown { .. });
         if self.bow_out && !thrown {
             self.pose_bow(dt);
-            self.cloth.update(self.vel, dt);
             return;
         }
         if thrown {
@@ -1277,8 +1277,6 @@ impl Fighter {
             seat: self.seat(),
         };
         self.body.update(&intent, dt);
-        let still = if fallen { Vec3::ZERO } else { self.vel };
-        self.cloth.update(still, dt);
         if thrown {
             // The weapon stays in his fist and out of the ground, and he where he fell.
             let (j, f) = (&self.body.joints, &self.body.frames);
@@ -1299,6 +1297,11 @@ impl Fighter {
         }
     }
 
+    /// Lets his clothes follow him, `dt` since the last time. Only drawing needs it.
+    pub fn dress(&mut self, dt: f32) {
+        self.cloth.update(&self.body, self.seat(), 0.0, dt);
+    }
+
     /// The figure's joints, as [`rig::palette`], in the world.
     pub fn palette(&self) -> Vec<glam::Mat4> {
         let held = match self.body.dropped() {
@@ -1306,7 +1309,7 @@ impl Fighter {
             None if self.bow_out && !matches!(self.act, Act::Thrown { .. }) => self.bow_held,
             None => self.held(),
         };
-        rig::palette(&self.body, &held, &self.cloth, self.seat(), Vec3::ZERO)
+        rig::palette(&self.body, &held, &self.cloth, Vec3::ZERO)
     }
 
     /// Blade and shield as he holds them.

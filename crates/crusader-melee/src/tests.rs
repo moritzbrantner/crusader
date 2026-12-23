@@ -759,6 +759,52 @@ fn feet_step_at_a_human_pace_and_do_not_slide() {
     }
 }
 
+/// Whatever happens in a bout, no joint is anywhere else from one tick to the next.
+#[test]
+fn bodies_never_jump() {
+    for (k, name) in ["Sword", "Sword and shield", "Spear", "Great sword"]
+        .into_iter()
+        .enumerate()
+    {
+        let man = |team: usize, z: f32, yaw: f32| {
+            let mind = Mind::new(Mode::Spars, 0.6, (k * 5 + team) as u32 + 3);
+            let kit = KITS[army::kit_named(name)];
+            Fighter::new(kit, team, Vec3::new(0.0, 0.0, z), yaw, mind)
+        };
+        let men = vec![man(0, 1.4, 0.0), man(1, -1.4, std::f32::consts::PI)];
+        let mut ring = Ring::new(men, Tuning::default());
+        ring.revive = Some(0.1);
+        let mut last: Option<body::Joints> = None;
+        let (mut most, mut quick, mut all) = (0.0f32, 0, 0);
+        for _ in 0..(20.0 / TICK) as usize {
+            ring.tick();
+            let f = &ring.fighters[0];
+            if !f.alive() {
+                last = None;
+                continue;
+            }
+            let j = f.body.joints;
+            if let Some(last) = last {
+                for (a, b) in last.all().into_iter().zip(j.all()) {
+                    let gone = a.distance(b) - f.vel.length() * TICK;
+                    most = most.max(gone);
+                    // Faster than seven metres a second beyond his own going.
+                    quick += usize::from(gone > 0.06);
+                    all += 1;
+                }
+            }
+            last = Some(j);
+        }
+        let share = quick as f32 / all as f32;
+        assert!(most < 0.32, "{name}: a joint jumps {most:.2} m in a tick");
+        assert!(
+            share < 0.01,
+            "{name}: {:.1} % of moves are jerks",
+            share * 100.0
+        );
+    }
+}
+
 /// The weapon goes where the rules send it, and the arms with it as arms can.
 #[test]
 fn arms_stay_within_what_arms_can_do() {

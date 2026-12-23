@@ -2,7 +2,8 @@
 //! follows the blade the battle strikes with, so what is seen is what hits.
 
 use crate::body::{Body, Intent, Play};
-use crate::rig::{Cloth, Held, HeldBow, palette, seat, string_rest};
+use crate::cloth::Cloth;
+use crate::rig::{Held, HeldBow, palette, seat, string_rest};
 use crate::{rotate_toward, smooth};
 use glam::{Mat4, Quat, Vec2, Vec3};
 
@@ -140,7 +141,8 @@ impl Puppet {
         let seat = c
             .mount
             .map(|(heading, speed, gait)| seat(SADDLE, heading, speed, gait));
-        palette(&self.body, &held, &self.cloth, seat, c.pos)
+        self.cloth.update(&self.body, seat, c.pos.y, dt);
+        palette(&self.body, &held, &self.cloth, c.pos)
     }
 
     /// Poses the body and says how what it holds lies in the world.
@@ -505,8 +507,6 @@ impl Puppet {
             seat,
         };
         self.body.update(&intent, dt);
-        self.cloth
-            .update(if fallen { Vec3::ZERO } else { c.vel }, dt);
         self.fresh = false;
         if let Some(held) = self.body.dropped() {
             return held;
