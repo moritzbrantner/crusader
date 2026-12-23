@@ -150,7 +150,7 @@ class Tailor:
         y = p.v[:, 1]
         down = ease((top - y) / 0.13) * loose
         # The share of each joint of a chain, going over from one to the next about its node.
-        level = [ease((SKIRT_NODES[k][0] + 0.05 - y) / 0.1) for k in (1, 2)]
+        level = [ease((SKIRT_NODES[k] + 0.05 - y) / 0.1) for k in (1, 2)]
         share = [1 - level[0], level[0] * (1 - level[1]), level[0] * level[1]]
         step = 360 / len(SKIRTS)
         x = (az - SKIRT_AZIMUTH[SKIRTS[0]]) / step

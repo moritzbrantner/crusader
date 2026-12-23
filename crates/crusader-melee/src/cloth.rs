@@ -13,9 +13,9 @@ pub const CAPES: usize = 3;
 pub const NODES: usize = 4;
 const FALLS: usize = SKIRTS + CAPES;
 const STEP: f32 = 1.0 / 60.0;
-const ROUNDS: usize = 3;
+const ROUNDS: usize = 4;
 /// Cloth lies this far off the limb under it: hose, mail and its own thickness.
-const OFF: f32 = 0.028;
+const OFF: f32 = 0.034;
 
 /// Where cloth hangs when nothing moves it, from the pelvis or the chest.
 struct Cut {
@@ -162,7 +162,10 @@ impl Cloth {
         // Legs, trunk, and the horse's barrel under the saddle.
         let leg = |k: usize| {
             let (h, n, a) = (j.hip[k], j.knee[k], j.foot[k]);
-            [Limb::new(h, n, 0.092, 0.066), Limb::new(n, a, 0.066, 0.046)]
+            [
+                Limb::new(h.lerp(n, 0.22), n, 0.096, 0.07),
+                Limb::new(n, a, 0.066, 0.046),
+            ]
         };
         let ([a, b], [c0, d]) = (leg(0), leg(1));
         let top = j.chest + (j.neck - j.chest) * 0.6;
@@ -194,6 +197,12 @@ impl Cloth {
         }
     }
 
+    /// Out of the way of something, which gives the cloth no swing of its own.
+    fn nudge(&mut self, i: usize, k: usize, by: Vec3) {
+        self.at[i][k] += by;
+        self.was[i][k] += by * 0.85;
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn step(
         &mut self,
@@ -210,17 +219,21 @@ impl Cloth {
         let before = self.at;
         for i in 0..FALLS {
             self.at[i][0] = from[i].lerp(sewn[i], share);
+            // Heavy cloth goes along with him and loses its own swing soon; the wind of his
+            // going presses it back.
+            let along = (self.at[i][0] - before[i][0]).clamp_length_max(0.2);
+            let wind = (along / STEP).with_y(0.0).clamp_length_max(9.0) * -1.25;
             for k in 1..NODES {
                 let p = self.at[i][k];
-                // The air holds it back, and a breeze stirs the hem.
-                let drag = (-1.9 * STEP).exp();
-                let v = (p - self.was[i][k]) * drag;
+                let own = p - self.was[i][k] - along;
+                let v = along + own.clamp_length_max(0.05) * (-6.0 * STEP).exp();
+                // A breeze stirs the hem.
                 let wave = (self.clock * 2.1 + i as f32 * 1.7 - k as f32 * 0.9).sin();
                 let breeze = c.out[i] * wave * 0.25 * k as f32;
-                let pull = (hang[i][k] - p) * 9.0;
-                let a = Vec3::NEG_Y * 9.81 + breeze + pull;
+                let pull = (hang[i][k] - p) * 13.0;
+                let a = Vec3::NEG_Y * 9.81 + breeze + pull + wind;
                 self.was[i][k] = p;
-                self.at[i][k] = p + v.clamp_length_max(0.11) + a * STEP * STEP;
+                self.at[i][k] = p + v + a * STEP * STEP;
             }
         }
         for _ in 0..ROUNDS {
@@ -237,8 +250,14 @@ impl Cloth {
                         self.at[i][k] -= by * 0.65;
                     }
                 }
+                // Heavy cloth bends in curves, it does not fold up like paper.
+                for k in 2..NODES {
+                    let straight = self.at[i][k - 1] * 2.0 - self.at[i][k - 2];
+                    let by = (straight - self.at[i][k]) * 0.06;
+                    self.at[i][k] += by;
+                }
                 if let Some(o) = beside(i) {
-                    let (least, most) = if slit(i) { (0.15, 3.5) } else { (0.45, 1.5) };
+                    let (least, most) = if slit(i) { (0.15, 3.5) } else { (0.6, 1.45) };
                     for k in 1..NODES {
                         let wide = c.rest[i][k].distance(c.rest[o][k]);
                         let d = self.at[o][k] - self.at[i][k];
@@ -261,23 +280,28 @@ impl Cloth {
                 };
                 for limb in under {
                     for k in 1..NODES {
-                        self.at[i][k] += limb.push(self.at[i][k], out);
+                        self.nudge(i, k, limb.push(self.at[i][k], out));
                         let mid = (self.at[i][k] + self.at[i][k - 1]) * 0.5;
                         let by = limb.push(mid, out);
-                        self.at[i][k] += by * if k == 1 { 2.0 } else { 1.0 };
+                        self.nudge(i, k, by);
                         if k > 1 {
-                            self.at[i][k - 1] += by;
+                            self.nudge(i, k - 1, by);
                         }
                         let Some(o) = beside(i).filter(|_| !slit(i)) else {
                             continue;
                         };
                         let mid = (self.at[i][k] + self.at[o][k]) * 0.5;
                         let by = limb.push(mid, out);
-                        self.at[i][k] += by;
-                        self.at[o][k] += by;
+                        self.nudge(i, k, by);
+                        self.nudge(o, k, by);
                     }
                 }
                 for k in 1..NODES {
+                    // It never stands up by itself.
+                    let above = self.at[i][k - 1].y - 0.03;
+                    if self.at[i][k].y > above {
+                        self.nudge(i, k, Vec3::Y * (above - self.at[i][k].y));
+                    }
                     let y = &mut self.at[i][k].y;
                     if *y < ground + 0.02 {
                         *y = ground + 0.02;
@@ -360,10 +384,38 @@ mod tests {
         assert!((0.3..0.55).contains(&hem.y), "the hem hangs at {hem}");
     }
 
+    /// A heavy coat swings about the knees; it does not fly up or flap about a man at rest.
+    #[test]
+    fn a_coat_keeps_down_and_comes_to_rest() {
+        for (speed, high) in [(0.0, 0.5), (1.3, 0.6), (3.1, 0.75), (5.2, 0.95)] {
+            for frames in 90..130 {
+                let (_, cloth) = wears(Vec3::new(0.0, 0.0, -speed), None, frames as f32 / 60.0);
+                for i in 0..SKIRTS {
+                    let hem = cloth.fall(i)[3].y;
+                    assert!(hem < high, "at {speed} m/s fall {i} hangs at {hem:.2}");
+                }
+                if speed == 0.0 {
+                    break;
+                }
+            }
+        }
+        let (body, mut cloth) = wears(Vec3::ZERO, None, 3.0);
+        let before = cloth.clone();
+        cloth.update(&body, None, 0.0, 1.0 / 60.0);
+        for i in 0..SKIRTS {
+            let went = cloth.fall(i)[3].distance(before.fall(i)[3]) * 60.0;
+            assert!(went < 0.12, "at rest fall {i} goes {went:.2} m/s");
+        }
+    }
+
     #[test]
     fn a_runner_s_coat_streams_behind_him() {
         let (body, cloth) = wears(Vec3::new(0.0, 0.0, -5.2), None, 2.0);
         let behind = |i: usize| cloth.fall(i)[3].z - body.joints.pelvis.z;
-        assert!(behind(3) > 0.34 && behind(4) > 0.34, "{}", behind(3));
+        let both = behind(3).min(behind(4));
+        assert!(
+            both > 0.22,
+            "standing it hangs 0.13 m behind him, now {both:.2}"
+        );
     }
 }

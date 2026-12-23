@@ -7,6 +7,8 @@ import dress as d
 from dress import (BLACK, BRASS, BROWN, DARK_BROWN, DARK_IRON, GOLD, IRON, LINEN, TAN, Tailor)
 from kit import TAU, ease, merge, srgb
 
+# Legs end here under a coat: closer to the belt they would only come through it.
+THIGH = 0.83
 COAT = (0.30, 1.55)  # the heights the upper part of a livery image spans, metres
 RED = srgb(0x9C2A22)
 MADDER = srgb(0x8A3A2E)
@@ -63,7 +65,8 @@ def coat(t, name, hem, flare, folds=0.02, split=(0, 180), sleeve=0.12, seed=1, l
          color=(1, 1, 1), waist=1.03, thick=0.0, n=88, over=0.012, cloth="wool", room=0.045, rows=22, cuff=0.012, fall=None):
     """A coat: body to the waist and a skirt from under the belt, both as they fall."""
     top = t.garment(name + ".top", mat, color, room, sleeve, waist - 0.04, over, cloth, cuff=cuff)
-    t.wear(top)
+    # Belts and sashes go round the waist, not round sleeves that hang beside it.
+    t.wear(top.where(lambda c: abs(c[0]) < 0.2))
     low = t.skirt(waist + 0.012, hem, over + 0.012, flare, folds, seed=seed, split=split, mat=mat, color=color, n=n, rows=rows,
                   fall=(fall or name) + ".skirt", over=over, cloth=cloth)
     if livery:
@@ -75,7 +78,7 @@ def coat(t, name, hem, flare, folds=0.02, split=(0, 180), sleeve=0.12, seed=1, l
     return [top, low]
 
 
-def armed(t, high=0.95):
+def armed(t, high=THIGH):
     """Mail from the wrists to the feet, for men who can afford it."""
     sleeves = t.cut(lambda c, arm: arm > 0.12 and t.along_arm(c)[0] < 1.97, 0.0095, 3, "mail", cuff=1.97)
     legs = t.legs("mail", 0.007, low=0.05, high=high)
@@ -174,14 +177,14 @@ def hospitaller(b):
 def sergeant(b):
     t = Tailor(b)
     sleeves = t.cut(lambda c, arm: arm > 0.35 and t.along_arm(c)[0] < 1.95, 0.011, 4, "quilt", MADDER * 1.1)
-    out = [sleeves, t.legs("cloth", 0.008, BUFF, smooth=3), t.boots(0.3, BROWN)]
+    out = [sleeves, t.legs("cloth", 0.008, BUFF, smooth=3, high=THIGH), t.boots(0.3, BROWN)]
     skirt = dict(split=(0, 180), rows=14, n=72)
     quilt = t.skirt(1.03, 0.55, 0.02, 0.1, 0.01, seed=4, mat="quilt", color=MADDER * 1.1, fall="sergeant.quilt", over=0.008, cloth="quilt", **skirt)
-    out += [t.beneath(quilt, 0.62, slits=(0, 180))]
+    out += [t.beneath(quilt, 0.62, 0.02, slits=(0, 180))]
     mail = t.garment("sergeant.mail", "mail", ease_=0.036, sleeve=0.92, low=0.99, over=0.012, cloth="mail")
     t.wear(mail)
     hauberk = t.skirt(1.045, 0.62, 0.028, 0.1, 0.012, seed=2, mat="mail", fall="sergeant.hauberk", over=0.016, cloth="mail", **skirt)
-    out += [mail, t.beneath(hauberk, 0.7, slits=(90, 270))]
+    out += [mail, t.beneath(hauberk, 0.7, 0.02, slits=(90, 270))]
     tabard = coat(t, "sergeant", 0.7, 0.12, 0.01, room=0.055, sleeve=0.05, seed=6, split=(90, 270), n=80, rows=14, over=0.024)
     out += tabard + t.belt(1.035, color=BROWN)
     out += [t.hands("leather", BROWN, 0.003), t.mantle(over=0.042, name="mantle.wide")] + t.hood(0.01, low=-57, face=(50, 1.528, 1.705), mat="mail")
@@ -193,7 +196,7 @@ def sergeant(b):
 
 def crossbowman(b):
     t = Tailor(b)
-    out = [t.legs("cloth", 0.008, srgb(0x6B5B45), smooth=3), t.boots(0.26, BROWN)]
+    out = [t.legs("cloth", 0.008, srgb(0x6B5B45), smooth=3, high=THIGH), t.boots(0.26, BROWN)]
     out += coat(t, "crossbowman", 0.63, 0.12, 0.012, seed=2, split=(0,), mat="quilt", color=UNDYED, livery=False, sleeve=1.93, rows=14, n=80,
                 over=0.012, cloth="quilt", cuff=0.02)
     out += t.belt(1.03, color=BROWN)
@@ -224,7 +227,7 @@ def lamellar(t, sleeves=True, color=(1, 1, 1), low=0.68, trim=srgb(0x5A2A1C)):
 
 def mamluk(b):
     t = Tailor(b)
-    out = [t.legs("cloth", 0.02, UNDYED, smooth=6, low=0.28), t.boots(0.37, srgb(0x8A5A30))]
+    out = [t.legs("cloth", 0.011, UNDYED, smooth=6, low=0.28, high=THIGH), t.boots(0.37, srgb(0x8A5A30))]
     robe, tails = coat(t, "mamluk", 0.42, 0.22, seed=11, color=TEAL, livery=False, sleeve=1.9, over=0.006, room=0.036)
     # Under the plates only its sleeves and tails are to be seen.
     t.under = t.dressed
@@ -240,7 +243,7 @@ def mamluk(b):
 
 def ghulam(b):
     t = Tailor(b)
-    out = [t.legs("cloth", 0.021, srgb(0x7A2F28), smooth=6, low=0.28), t.boots(0.38, DARK_BROWN)]
+    out = [t.legs("cloth", 0.011, srgb(0x7A2F28), smooth=6, low=0.28, high=THIGH), t.boots(0.38, DARK_BROWN)]
     sleeves = t.cut(lambda c, arm: arm > 0.35 and t.along_arm(c)[0] < 1.5, 0.017, 4, "mail")
     under = t.cut(lambda c, arm: arm > 0.35 and 1.2 < t.along_arm(c)[0] < 1.95, 0.0085, 3, "cloth", DEEP_TEAL)
     out += [sleeves, under]
@@ -248,7 +251,7 @@ def ghulam(b):
     t.wear(base)
     tails = t.skirt(1.045, 0.4, 0.02, 0.22, 0.02, seed=13, split=(0, 180), mat="cloth", color=DEEP_TEAL, n=88, rows=22, fall="ghulam.robe", over=0.008)
     mail = t.skirt(1.05, 0.58, 0.03, 0.12, 0.01, seed=14, split=(0, 180), mat="mail", rows=14, n=72, fall="ghulam.mail", over=0.018, cloth="mail")
-    out += [t.beneath(tails, 0.58), t.beneath(mail, 0.76, slits=(0, 180))]
+    out += [t.beneath(tails, 0.58, 0.02), t.beneath(mail, 0.76, slits=(0, 180))]
     out += lamellar(t, color=srgb(0xF5D9A0), low=0.76)
     out += t.belt(1.04, color=BLACK * 6, buckle=GOLD)
     out += [t.hands("leather", DARK_BROWN * 1.3, 0.003)]
@@ -260,7 +263,7 @@ def ghulam(b):
 
 def spearman(b):
     t = Tailor(b)
-    out = [t.legs("cloth", 0.02, srgb(0xB9A98A), smooth=6, low=0.2), t.boots(0.24, BROWN)]
+    out = [t.legs("cloth", 0.012, srgb(0xB9A98A), smooth=6, low=0.2, high=THIGH), t.boots(0.24, BROWN)]
     out += coat(t, "spearman", 0.5, 0.17, 0.014, seed=21, split=(0,), mat="quilt", color=TEAL * 1.15, livery=False, sleeve=1.88, rows=16, n=80,
                 over=0.012, cloth="quilt", cuff=0.02)
     out += sash(t, OCHRE)
@@ -302,10 +305,13 @@ def sash(t, color, y=1.03):
 
 def archer(b, robe=srgb(0x2C6557), wrap=UNDYED, trousers=srgb(0xC9B48E), veiled=False, long=0.46):
     t = Tailor(b)
-    out = [t.legs("cloth", 0.023, trousers, smooth=7, low=0.2), t.boots(0.25, srgb(0x8A5E38))]
+    out = [t.legs("cloth", 0.012, trousers, smooth=7, low=0.2, high=THIGH), t.boots(0.25, srgb(0x8A5E38))]
     out += coat(t, "archer", long, 0.24, seed=17, split=(0,), color=robe, livery=False, sleeve=1.82, over=0.008, cloth="linen", fall=f"archer-{round(long * 100)}")
     out += sash(t, MADDER * 1.2)
     bracer = t.cut(lambda c, arm: arm > 0.4 and c[0] < 0 and 1.25 < t.along_arm(c)[0] < 1.86, 0.02, 4, "leather", BROWN)
+    sleeves = t.worn[0]
+    if not drape.STAGE:
+        d.Surface(sleeves.v, sleeves.f, sleeves.w).clear(bracer, 0.004)
     out += [bracer, t.hands("skin", OLIVE)]
     out += t.face(1.42, OLIVE)
     if veiled:

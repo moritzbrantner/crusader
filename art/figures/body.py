@@ -57,7 +57,10 @@ def _skeleton():
 # Falls of cloth from the waist, none of them where a coat is slit.
 SKIRTS = ["fr", "rf", "rb", "br", "bl", "lb", "lf", "fl"]
 SKIRT_AZIMUTH = {s: 22.5 + 45 * i for i, s in enumerate(SKIRTS)}  # degrees from -z over +x
-SKIRT_NODES = ((1.0, 0.15), (0.8, 0.2), (0.6, 0.25), (0.4, 0.3))  # height and distance from the middle; the last is an end
+# The heights of their joints, and how far out the fallen coats hang there on each side.
+SKIRT_NODES = (1.0, 0.8, 0.6)
+SKIRT_OUT = {"f": (0.174, 0.18, 0.185), "r": (0.192, 0.23, 0.252), "b": (0.167, 0.192, 0.21), "c": (0.121, 0.137, 0.146)}
+SKIRT_SIDE = dict(zip(SKIRTS, "frbccbrf"))
 CAPES = ["r", "c", "l"]
 HELD = ["weapon", "shield", "bow", "limb.u", "limb.l", "string", "arrow"]
 
@@ -123,7 +126,7 @@ class Body:
             a = np.radians(SKIRT_AZIMUTH[s])
             out = np.array([np.sin(a), 0, -np.cos(a)])
             up = "pelvis"
-            for k, (y, r) in enumerate(SKIRT_NODES[:-1]):
+            for k, (y, r) in enumerate(zip(SKIRT_NODES, SKIRT_OUT[SKIRT_SIDE[s]])):
                 add(f"skirt{k + 1}.{s}", up, out * r + [0, y, 0])
                 up = f"skirt{k + 1}.{s}"
         chest = rest[index["chest"]]
