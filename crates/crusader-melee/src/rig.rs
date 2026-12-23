@@ -255,7 +255,14 @@ pub fn palette(body: &Body, held: &Held, cloth: &Cloth, origin: Vec3) -> Vec<Mat
                 } else {
                     a.grip
                 };
-                rot[q] = rot[a.hand] * Quat::from_axis_angle(axis, a.close * turn);
+                let bent = Quat::from_axis_angle(axis, a.close * turn);
+                // With nothing to hold, the thumb lies along the forefinger.
+                let laid = if i == 0 && !holds {
+                    Quat::from_axis_angle(a.grip.cross(a.finger).normalize(), 0.55)
+                } else {
+                    Quat::IDENTITY
+                };
+                rot[q] = rot[a.hand] * laid * bent;
                 pos[q] = at;
                 up = q;
             }

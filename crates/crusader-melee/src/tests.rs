@@ -64,8 +64,9 @@ fn cuts_land_from_every_side() {
         });
         let (damage, speed) =
             hit.unwrap_or_else(|| panic!("a cut from {:.0}° misses", a.to_degrees()));
+        // One from straight below finds the forearm he holds before him, early in its arc.
         assert!(
-            damage > 8.0,
+            damage > 4.5,
             "from {:.0}°: {damage} at {speed} m/s",
             a.to_degrees()
         );
@@ -805,7 +806,8 @@ fn bodies_never_jump() {
     }
 }
 
-/// The weapon goes where the rules send it, and the arms with it as arms can.
+/// No arm is ever where none could be, whatever it holds, and the blade still goes where the
+/// rules send it.
 #[test]
 fn arms_stay_within_what_arms_can_do() {
     for (k, name) in ["Sword", "Great sword", "Spear", "Mace and shield"]
@@ -820,28 +822,34 @@ fn arms_stay_within_what_arms_can_do() {
         let men = vec![man(0, 1.4, 0.0), man(1, -1.4, std::f32::consts::PI)];
         let mut ring = Ring::new(men, Tuning::default());
         ring.revive = Some(0.1);
-        let (mut wrung, mut off, mut all) = (0.0, 0.0, 0.0);
+        let (mut off, mut all) = (0.0, 0.0);
         for _ in 0..(20.0 / TICK) as usize {
             ring.tick();
             let f = &ring.fighters[0];
             if !f.alive() {
                 continue;
             }
-            let [s, _] = f.body.strain([true, true]);
-            let bad = s.stretch > 0.985
-                || s.flex > 142.0
-                || s.twist.abs() > 100.0
-                || s.wrist > 60.0
-                || s.behind > 50.0
-                || s.across > 50.0;
-            wrung += f32::from(bad);
-            // At ease his arms swing as he walks.
-            let off_grip = f.arms[0].distance(f.body.joints.hand[0]) > 0.03;
-            off += f32::from(off_grip && !matches!(f.act, Act::Ready));
-            all += 1.0;
+            let (j, w) = (&f.body.joints, &f.body.frames);
+            for (k, side) in [1.0, -1.0].into_iter().enumerate() {
+                let at = [j.shoulder[k], j.elbow[k], j.wrist[k]];
+                let arm = upper::Arm::read(side, w.trunk, j.chest, at, w.fingers[k], w.grip[k]);
+                let wrung = arm.wrung(side);
+                assert!(
+                    wrung.iter().all(|x| *x < 0.06),
+                    "{name}: arm {k} {wrung:?} {:?}",
+                    f.act
+                );
+            }
+            if f.busy() {
+                off += f32::from((f.turn() * f.blade).angle_between(f.body.point[0]) > 0.5);
+                all += 1.0;
+            }
         }
-        assert!(wrung / all < 0.14, "{name}: wrung {:.2}", wrung / all);
-        assert!(off / all < 0.1, "{name}: off the grip {:.2}", off / all);
+        assert!(
+            off / all < 0.1,
+            "{name}: the blade is astray {:.2}",
+            off / all
+        );
     }
 }
 

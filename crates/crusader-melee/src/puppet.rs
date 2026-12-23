@@ -200,6 +200,7 @@ impl Puppet {
         let mut shift = 0.0;
         let mut ready = 0.25;
         let mut play = Play::Stand;
+        let mut firm = 1.0;
         let mut draw = if c.ranged == Some(true) && c.loaded {
             1.0
         } else {
@@ -271,6 +272,7 @@ impl Puppet {
                 let stage = if u < front {
                     1.0 + u / front
                 } else {
+                    firm = 1.0 - 0.75 * smooth((u - front) / 0.2);
                     2.0 + (u - front) / (1.0 - front)
                 };
                 self.struck = Some((side, thrust));
@@ -479,6 +481,8 @@ impl Puppet {
                 ],
             },
             edge: c.ranged.is_none().then_some(self.edge),
+            firm,
+            length: if c.ranged.is_none() { c.length } else { 0.0 },
             slide: (c.hold == Hold::Two && left.is_none()).then_some((0.0, 0.07)),
             twist,
             sink,
@@ -519,7 +523,7 @@ impl Puppet {
             weapon: c
                 .ranged
                 .is_none()
-                .then(|| (j.hand[0], world(self.blade), world(self.edge))),
+                .then_some((j.hand[0], self.body.point[0], self.body.edge)),
             shield: (c.shield && c.ranged.is_none()).then(|| {
                 (
                     j.hand[1],
