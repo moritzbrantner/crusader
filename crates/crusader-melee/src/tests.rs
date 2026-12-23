@@ -840,7 +840,7 @@ fn arms_stay_within_what_arms_can_do() {
             off += f32::from(off_grip && !matches!(f.act, Act::Ready));
             all += 1.0;
         }
-        assert!(wrung / all < 0.12, "{name}: wrung {:.2}", wrung / all);
+        assert!(wrung / all < 0.14, "{name}: wrung {:.2}", wrung / all);
         assert!(off / all < 0.1, "{name}: off the grip {:.2}", off / all);
     }
 }

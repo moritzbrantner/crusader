@@ -811,6 +811,7 @@ impl Body {
             hips: turn * pose.hips,
             trunk: turn * pose.trunk,
             head: turn * pose.head,
+            slack: [Vec3::ZERO; 3],
             ..goal
         };
         for k in 0..2 {
@@ -845,6 +846,8 @@ struct Limbs {
     trunk: Quat,
     head: Quat,
     head_at: Vec3,
+    /// How far a limp man's chest, neck and head hang from where his trunk would hold them.
+    slack: [Vec3; 3],
     ankle: [Vec3; 2],
     sole: [Vec3; 2],
     knee: [Vec3; 2],
@@ -855,17 +858,27 @@ struct Limbs {
 }
 
 impl Limbs {
+    /// Chest, neck and head on a trunk turned so.
+    fn spine(pelvis: Vec3, trunk: Quat, head: Quat) -> [Vec3; 3] {
+        let chest = pelvis + trunk * CHEST;
+        let neck = chest + trunk * NECK;
+        let head = neck + trunk * HEAD + head * Vec3::new(0.0, 0.055, -0.015);
+        [chest, neck, head]
+    }
+
     fn of(j: &Joints, f: &Frames) -> Self {
         let two = |g: &dyn Fn(usize) -> Vec3| [g(0), g(1)];
         // Where the chest lies says more of the trunk than how it was turned.
         let line = (j.chest - j.pelvis).normalize_or(Vec3::Y);
         let trunk = Quat::from_rotation_arc((f.trunk * CHEST).normalize(), line) * f.trunk;
+        let spine = Self::spine(j.pelvis, trunk, f.head);
         Self {
             pelvis: j.pelvis,
             hips: f.hips,
             trunk,
             head: f.head,
             head_at: j.head,
+            slack: [j.chest - spine[0], j.neck - spine[1], j.head - spine[2]],
             ankle: j.foot,
             sole: two(&|k| j.toe[k] - j.foot[k]),
             knee: two(&|k| (j.knee[k] - (j.hip[k] + j.foot[k]) * 0.5).normalize_or(Vec3::Y)),
@@ -893,6 +906,7 @@ impl Limbs {
             trunk: self.trunk.slerp(o.trunk, t),
             head: self.head.slerp(o.head, t),
             head_at: self.head_at.lerp(o.head_at, t),
+            slack: [0, 1, 2].map(|k| self.slack[k].lerp(o.slack[k], t)),
             ankle: two(self.ankle, o.ankle),
             sole: ways(self.sole, o.sole),
             knee: ways(self.knee, o.knee),
@@ -905,9 +919,8 @@ impl Limbs {
 
     fn place(&self, j: &mut Joints, f: &mut Frames, ground: f32) {
         j.pelvis = self.pelvis;
-        j.chest = j.pelvis + self.trunk * CHEST;
-        j.neck = j.chest + self.trunk * NECK;
-        j.head = j.neck + self.trunk * HEAD + self.head * Vec3::new(0.0, 0.055, -0.015);
+        let spine = Self::spine(self.pelvis, self.trunk, self.head);
+        [j.chest, j.neck, j.head] = [0, 1, 2].map(|k| spine[k] + self.slack[k]);
         (f.hips, f.trunk, f.head) = (self.hips, self.trunk, self.head);
         for (k, side) in [1.0f32, -1.0].into_iter().enumerate() {
             let hip = j.pelvis + self.hips * (HIP * Vec3::new(side, 1.0, 1.0));

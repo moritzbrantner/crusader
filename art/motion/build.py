@@ -220,11 +220,31 @@ def cut(spec):
     return info, rows
 
 
+LEGS = [*range(0, 7), *range(15, 33), 39, 40]  # of a row: hips, feet and knees
+
+
+def stages(info, rows, n):
+    """A blow's rows evenly over its four stages."""
+    s = np.linspace(0, 4, n)
+    at = np.interp(s, range(5), info["marks"]) * (len(rows) - 1)
+    return np.stack([np.interp(at, range(len(rows)), rows[:, k]) for k in range(rows.shape[1])], 1)
+
+
 def main():
     clips = json.load(open(os.path.join(HERE, "clips.json")))["clips"]
+    named = {c["name"]: c for c in clips}
     head, blob = [], bytearray()
     for c in clips:
         info, rows = cut(c)
+        if "feet" in c:
+            # Another blow's footwork under this one's trunk and arms, stage by stage.
+            n = 41
+            under = stages(*cut(named[c["feet"]]), n)
+            rows = stages(info, rows, n)
+            for q in (3, 7, 11):
+                rows[:, q:q + 4] *= np.where((rows[:, q:q + 4] * under[:, q:q + 4]).sum(1, keepdims=True) < 0, -1, 1)
+            rows[:, LEGS] = under[:, LEGS]
+            info.update(frames=n, marks=[0, 0.25, 0.5, 0.75, 1])
         assert rows.shape[1] == FIELDS, rows.shape
         assert np.abs(rows).max() * SCALE < 32767, (c["name"], np.abs(rows).max())
         info["at"] = len(blob) // 2
