@@ -159,13 +159,11 @@ pub struct Reach {
     pub slide: Option<(f32, f32)>,
 }
 
-/// The trunk before it helps: upright turn, joint offsets and the shoulders' place on it.
+/// The trunk before it helps: its turn, joint offsets and the shoulders' place on it.
 #[derive(Clone, Copy, Debug)]
 pub struct Stand {
     pub pelvis: Vec3,
-    /// Turn about the vertical, and the lean over it.
-    pub yaw: f32,
-    pub tilt: Quat,
+    pub base: Quat,
     pub fwd: Vec3,
     pub right: Vec3,
     pub chest: Vec3,
@@ -203,6 +201,9 @@ impl Default for Ease {
     }
 }
 
+/// The least from the shoulder to the fist.
+const CLOSE: f32 = 0.24;
+
 /// How far the trunk may go to help: turn, forward, aside.
 const HELP: [f32; 3] = [0.75, 0.3, 0.24];
 
@@ -211,8 +212,8 @@ impl Ease {
         let [turn, fore, aside] = self.trunk;
         let turn = Quat::from_axis_angle(s.right, -fore)
             * Quat::from_axis_angle(s.fwd, aside)
-            * s.tilt
-            * Quat::from_rotation_y(s.yaw + turn);
+            * Quat::from_rotation_y(turn)
+            * s.base;
         Trunk {
             turn,
             pelvis: s.pelvis,
@@ -262,7 +263,14 @@ impl Ease {
         let root = s.chest + s.shoulder * Vec3::new(side, 1.0, 1.0);
         let root = t.pelvis + s.push + t.turn * root;
         // The shoulder goes after its hand: forward and up a good way, back hardly.
-        let to = at - root;
+        let mut to = at - root;
+        // No fist gets into its own shoulder.
+        let near = t.turn * Vec3::new(0.15 * side, -0.35, -1.0).normalize();
+        let gap = to.length();
+        if gap < CLOSE {
+            to = (to + near * (CLOSE - gap)).normalize_or(near) * CLOSE;
+            at = root + to;
+        }
         let far = (to.length() - (UPPER_ARM + FOREARM + FIST) * 0.8).clamp(0.0, 0.11);
         let lift = (t.turn.inverse() * to).y.max(0.0) * 0.1;
         let root = root + to.normalize_or_zero() * far + t.turn * Vec3::Y * lift.min(0.05);

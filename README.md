@@ -345,7 +345,7 @@ cost with `--bench`, or turn on the frame counter in the options while playing.
 
 Ground, masonry and rock surfaces: Poly Haven (CC0). Combat sounds: Kenney's Impact Sounds,
 OpenGameArt's RPG Sound Pack and Battle Sound Effects, StumpyStrust's horn (all CC0). Fonts:
-Noto Serif (OFL). Figures: made in this repository on MakeHuman's base mesh and skin texture (CC0);
+Noto Serif (OFL). Figures: made in this repository on MakeHuman's base mesh and skin texture (CC0), moved by recordings of the CMU motion capture database (mocap.cs.cmu.edu, created with funding from NSF EIA-0196217) and Quaternius' Universal Animation Libraries (CC0);
 the horse's rig, gaits and tack: asset-tooling's greyhaven-mounts (CC0).
 
 ### Extending battle controls

@@ -222,6 +222,10 @@ pub fn palette(
     pos[belly] = pos[pelvis] + rot[pelvis] * (rest(belly) - rest(pelvis));
     pos[ribs] = pos[belly] + rot[belly] * (rest(ribs) - rest(belly));
     pos[chest] = j.chest;
+    // What the bend leaves over between hips and chest, each joint takes a part of.
+    let left = j.chest - (pos[ribs] + rot[ribs] * (rest(chest) - rest(ribs)));
+    pos[belly] += left * 0.33;
+    pos[ribs] += left * 0.67;
     pos[neck] = j.neck;
     pos[head] = pos[neck] + rot[neck] * (rest(head) - rest(neck));
 
@@ -260,9 +264,13 @@ pub fn palette(
         for (i, finger) in a.fingers.iter().enumerate() {
             let bends = match (i, holds) {
                 (0, true) => [0.25, 0.45, 0.5],
-                (0, false) => [0.05, 0.15, 0.15],
+                // An empty hand curls, the little finger most.
+                (0, false) => [0.3, 0.3, 0.3],
                 (_, true) => [0.95, 1.25, 0.65],
-                (_, false) => [0.25, 0.3, 0.2],
+                (n, false) => {
+                    let n = n as f32;
+                    [0.3 + 0.08 * n, 0.45 + 0.07 * n, 0.3 + 0.04 * n]
+                }
             };
             let mut turn = 0.0;
             let (mut up, mut at) = (a.hand, pos[a.hand]);

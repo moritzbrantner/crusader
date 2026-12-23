@@ -1,7 +1,7 @@
 //! Poses a soldier of the battle: from what he is doing to where every joint is. The weapon
 //! follows the blade the battle strikes with, so what is seen is what hits.
 
-use crate::body::{Body, Intent};
+use crate::body::{Body, Intent, Play};
 use crate::rig::{Cloth, Held, HeldBow, palette, seat, string_rest};
 use crate::{rotate_toward, smooth};
 use glam::{Mat4, Quat, Vec2, Vec3};
@@ -99,6 +99,8 @@ pub struct Puppet {
     aim: Vec3,
     draw: f32,
     fresh: bool,
+    /// The last blow, from which he recovers.
+    struck: Option<(Vec2, bool)>,
     /// How high he carries his arms before his own eyes, 0..1: for a view from inside the head,
     /// which the common stance leaves empty. The blows stay where they are.
     pub raised: f32,
@@ -117,6 +119,7 @@ impl Default for Puppet {
             aim: Vec3::NEG_Z,
             draw: 0.0,
             fresh: true,
+            struck: None,
             raised: 0.0,
         }
     }
@@ -188,11 +191,13 @@ impl Puppet {
             + Vec3::new(-0.06, 0.06, -0.09) * self.raised;
         let mut facing = Vec3::new(-0.42, 0.0, -0.9);
         let mut twist = 0.0;
-        let mut lean = (0.0, 0.05 + 0.07 * run);
-        let mut sink = 0.02;
+        let mut lean = (0.0, 0.0);
+        let mut sink = 0.0;
         let mut kick = 0.0;
         let mut fallen = false;
         let mut shift = 0.0;
+        let mut ready = 0.25;
+        let mut play = Play::Stand;
         let mut draw = if c.ranged == Some(true) && c.loaded {
             1.0
         } else {
@@ -220,17 +225,18 @@ impl Puppet {
                     hand = tip - b * c.length;
                     hand.z = hand.z.clamp(-0.2, 0.2);
                     blade = b;
-                    twist = -0.45;
                 } else {
                     let arm = Quat::from_axis_angle(axis(side), 0.62) * b;
                     hand = socket + arm * 0.37;
                     blade = b;
                     lead = axis(side).cross(b);
-                    twist = -side.x * 0.62;
-                    lean = (side.x * 0.06, -0.05);
                 }
-                sink = 0.08;
-                shift = -0.05;
+                play = Play::Blow {
+                    side,
+                    thrust,
+                    stage: 1.0,
+                };
+                lean = (0.0, 0.0);
                 (rate, spin) = (18.0, 16.0);
             }
             Show::Strike {
@@ -243,7 +249,7 @@ impl Puppet {
                 if thrust {
                     hand = tip - b * c.length;
                     blade = b;
-                    twist = 0.45;
+                    shift = 0.08;
                 } else {
                     // As the greybox swings: the hand leads the blade in and trails it out.
                     let front = 0.6;
@@ -258,20 +264,35 @@ impl Puppet {
                     hand = socket + arm * reach;
                     blade = (tip - hand).normalize_or(b);
                     lead = axis(side).cross(b);
-                    twist = -b.x * 0.75;
                 }
-                lean = (-b.x * 0.1, 0.26);
-                sink = 0.12;
-                shift = 0.12;
+                let front = 0.6;
+                let stage = if u < front {
+                    1.0 + u / front
+                } else {
+                    2.0 + (u - front) / (1.0 - front)
+                };
+                self.struck = Some((side, thrust));
+                play = Play::Blow {
+                    side,
+                    thrust,
+                    stage,
+                };
+                lean = (0.0, 0.0);
                 (rate, spin) = (60.0, 60.0);
             }
             Show::Recover { u } => {
                 (rate, spin) = (4.0 + 6.0 * u, 4.0 + 5.0 * u);
-                lean.1 = 0.12 * (1.0 - u);
+                if let Some((side, thrust)) = self.struck {
+                    play = Play::Blow {
+                        side,
+                        thrust,
+                        stage: 3.0 + 0.6 * u,
+                    };
+                }
             }
             Show::Guard { side } => {
-                lean = (0.0, 0.14);
-                sink = 0.1;
+                lean = (0.0, 0.04);
+                ready = 0.9;
                 if c.shield {
                     shield = Vec3::new(-0.04 + 0.17 * side.x, 1.24 + 0.24 * side.y, -0.45);
                     facing = Vec3::new(0.25 * side.x, 0.22 * side.y.max(0.0), -1.0);
@@ -463,7 +484,21 @@ impl Puppet {
             kick,
             air: (!c.grounded && !riding).then_some(c.vel.y),
             shift,
-            sway: [0.0; 2],
+            sway: if matches!(c.show, Show::Idle) && !riding {
+                [0.4; 2]
+            } else {
+                [0.0; 2]
+            },
+            loose: [
+                false,
+                !c.shield
+                    && c.hold != Hold::Two
+                    && c.ranged.is_none()
+                    && !riding
+                    && !matches!(c.show, Show::Guard { .. }),
+            ],
+            play,
+            ready,
             rising: None,
             fallen,
             ground: c.pos.y,
