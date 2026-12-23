@@ -773,7 +773,7 @@ dependencies = [
  "crusader-sim",
  "fontdue",
  "game-audio",
- "glam 0.34.3",
+ "glam 0.34.4",
  "image",
  "input-bindings-core",
  "kira",
@@ -794,7 +794,7 @@ name = "crusader-greybox"
 version = "0.4.0-beta.2"
 dependencies = [
  "crusader-melee",
- "glam 0.34.3",
+ "glam 0.34.4",
  "serde_json",
  "wasm-bindgen",
 ]
@@ -803,7 +803,7 @@ dependencies = [
 name = "crusader-melee"
 version = "0.4.0-beta.2"
 dependencies = [
- "glam 0.34.3",
+ "glam 0.34.4",
  "serde_json",
 ]
 
@@ -813,7 +813,7 @@ version = "0.4.0-beta.2"
 dependencies = [
  "crusader-sim",
  "game-server",
- "glam 0.34.3",
+ "glam 0.34.4",
  "tokio",
  "wtransport",
 ]
@@ -823,7 +823,7 @@ name = "crusader-sim"
 version = "0.4.0-beta.2"
 dependencies = [
  "bevy_ecs",
- "glam 0.34.3",
+ "glam 0.34.4",
  "hash-kernels",
  "libm",
  "noise-kernels",
@@ -837,7 +837,7 @@ version = "0.4.0-beta.2"
 dependencies = [
  "crusader-melee",
  "crusader-sim",
- "glam 0.34.3",
+ "glam 0.34.4",
  "serde_json",
  "wasm-bindgen",
 ]
@@ -1270,9 +1270,9 @@ dependencies = [
 
 [[package]]
 name = "glam"
-version = "0.34.3"
+version = "0.34.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "627003914c6057c9c8f0832ee4f870b5a4f599d0cfa83f4072675114860cd0ff"
+checksum = "b93da4f759d49f7398a60c73c09a2a417115ca8056950037a3a7a8fa236ae73c"
 dependencies = [
  "bytemuck",
  "libm",
@@ -1771,7 +1771,7 @@ checksum = "92df3bfdb0c2f061c5899695d1c1c8616b427005970f4b7fb129f587435b4644"
 dependencies = [
  "atomic-arena",
  "cpal",
- "glam 0.34.3",
+ "glam 0.34.4",
  "mint",
  "pastey",
  "rtrb",
@@ -2931,7 +2931,7 @@ dependencies = [
  "arrayvec",
  "bevy_mikktspace",
  "bytemuck",
- "glam 0.34.3",
+ "glam 0.34.4",
  "js-sys",
  "ktx2",
  "pollster",
