@@ -172,6 +172,139 @@ pub struct HeldBow {
     pub crossbow: bool,
 }
 
+/// A hand's fingers from the forefinger on, each joint's bend in degrees, and the thumb: how it
+/// turns at the wrist, about the ways of the fingers, the palm and the thumb's side, and how its
+/// two joints bend, radians.
+#[derive(Clone, Copy)]
+struct Clasp {
+    fingers: [[f32; 3]; 4],
+    thumb: [f32; 5],
+}
+
+/// Closed on a haft of 27 mm, by the haft's slant from square across the palm toward the
+/// fingers. Found on the hand's own surface: every finger bends until it touches, and the thumb
+/// comes round the other way onto the haft and the forefinger, short of a sword's guard.
+const CLASPS: [(f32, Clasp); 6] = [
+    clasp(
+        -0.1,
+        [
+            [80.0, 8.0, 62.0],
+            [75.0, 19.0, 75.0],
+            [58.0, 20.0, 71.0],
+            [21.0, 24.0, 38.0],
+        ],
+        [-0.98, -0.71, -0.17, 0.36, 0.66],
+    ),
+    clasp(
+        0.1,
+        [
+            [79.0, 6.0, 68.0],
+            [78.0, 17.0, 75.0],
+            [72.0, 8.0, 70.0],
+            [50.0, 11.0, 45.0],
+        ],
+        [-1.1, -0.5, -0.12, 0.22, 0.67],
+    ),
+    clasp(
+        0.3,
+        [
+            [65.0, 21.0, 66.0],
+            [80.0, 16.0, 73.0],
+            [84.0, 2.0, 61.0],
+            [79.0, 8.0, 35.0],
+        ],
+        [-1.0, -0.35, -0.13, 0.28, 0.56],
+    ),
+    clasp(
+        0.5,
+        [
+            [44.0, 40.0, 58.0],
+            [80.0, 20.0, 64.0],
+            [80.0, 20.0, 40.0],
+            [80.0, 20.0, 40.0],
+        ],
+        [-0.88, -0.25, -0.14, 0.37, 0.49],
+    ),
+    clasp(
+        0.7,
+        [
+            [17.0, 44.0, 62.0],
+            [78.0, 29.0, 50.0],
+            [78.0, 29.0, 40.0],
+            [78.0, 29.0, 40.0],
+        ],
+        [-0.78, -0.14, -0.18, 0.35, 0.52],
+    ),
+    clasp(
+        0.84,
+        [
+            [4.0, 27.0, 68.0],
+            [74.0, 41.0, 33.0],
+            [74.0, 41.0, 33.0],
+            [74.0, 41.0, 33.0],
+        ],
+        [-0.73, -0.02, -0.18, 0.29, 0.49],
+    ),
+];
+/// With nothing in it: half open, the little finger bent most, the thumb by the forefinger.
+const EASY: Clasp = Clasp {
+    fingers: [
+        [22.0, 30.0, 20.0],
+        [27.0, 34.0, 22.0],
+        [31.0, 38.0, 24.0],
+        [36.0, 42.0, 26.0],
+    ],
+    thumb: [-0.01, 0.18, -0.24, 0.11, 0.1],
+};
+/// What the thumb's joints bend about, toward the fingers, the palm and the thumb's side.
+const THUMB_BENDS: Vec3 = Vec3::new(-0.44, 0.82, 0.37);
+
+const fn clasp(slant: f32, fingers: [[f32; 3]; 4], thumb: [f32; 5]) -> (f32, Clasp) {
+    (slant, Clasp { fingers, thumb })
+}
+
+impl Clasp {
+    fn on(slant: f32) -> Self {
+        let n = CLASPS
+            .iter()
+            .rposition(|c| c.0 <= slant)
+            .unwrap_or(0)
+            .min(CLASPS.len() - 2);
+        let (a, b) = (&CLASPS[n], &CLASPS[n + 1]);
+        a.1.toward(&b.1, ((slant - a.0) / (b.0 - a.0)).clamp(0.0, 1.0))
+    }
+
+    fn toward(&self, o: &Self, t: f32) -> Self {
+        let mix = |a: f32, b: f32| a + (b - a) * t;
+        Self {
+            fingers: std::array::from_fn(|n| {
+                std::array::from_fn(|k| mix(self.fingers[n][k], o.fingers[n][k]))
+            }),
+            thumb: std::array::from_fn(|k| mix(self.thumb[k], o.thumb[k])),
+        }
+    }
+
+    /// How each joint of each finger, the thumb first, is turned from the open hand's.
+    fn turns(&self, a: &Arm) -> [[Quat; 3]; 5] {
+        let palm = a.grip.cross(a.finger) * a.close;
+        // The left hand is the right one in a mirror.
+        let way = |v: Vec3| (a.finger * v.x + palm * v.y + a.grip * v.z) * a.close;
+        let [x, y, z, first, second] = self.thumb;
+        let root = Quat::from_scaled_axis(way(Vec3::new(x, y, z)));
+        let axis = way(THUMB_BENDS).normalize();
+        let middle = root * Quat::from_axis_angle(axis, first);
+        let thumb = [root, middle, middle * Quat::from_axis_angle(axis, second)];
+        let finger = |n: usize| {
+            let mut turn = 0.0;
+            self.fingers[n].map(|bend| {
+                turn += bend.to_radians();
+                Quat::from_axis_angle(a.grip, a.close * turn)
+            })
+        };
+        [thumb, finger(0), finger(1), finger(2), finger(3)]
+    }
+}
+
 /// Every joint's matrix for this body, relative to `origin`.
 pub fn palette(body: &Body, held: &Held, cloth: &Cloth, origin: Vec3) -> Vec<Mat4> {
     let r = rig();
@@ -227,42 +360,13 @@ pub fn palette(body: &Body, held: &Held, cloth: &Cloth, origin: Vec3) -> Vec<Mat
         pos[a.fore] = e;
         pos[a.wrist] = w;
         pos[a.hand] = w;
-        let holds = if held.dropped {
-            false
-        } else if k == 0 {
-            held.weapon.is_some() || held.bow.is_some()
-        } else {
-            held.shield.is_some() || held.bow.is_some() || held.weapon.is_some()
-        };
-        for (i, finger) in a.fingers.iter().enumerate() {
-            let bends = match (i, holds) {
-                (0, true) => [0.25, 0.45, 0.5],
-                // An empty hand curls, the little finger most.
-                (0, false) => [0.3, 0.3, 0.3],
-                (_, true) => [0.95, 1.25, 0.65],
-                (n, false) => {
-                    let n = n as f32;
-                    [0.3 + 0.08 * n, 0.45 + 0.07 * n, 0.3 + 0.04 * n]
-                }
-            };
-            let mut turn = 0.0;
+        let holds = if held.dropped { 0.0 } else { body.clasp[k] };
+        let turns = EASY.toward(&Clasp::on(body.slant[k]), holds).turns(a);
+        for (finger, turns) in a.fingers.iter().zip(turns) {
             let (mut up, mut at) = (a.hand, pos[a.hand]);
-            for (b, &q) in finger.iter().enumerate() {
+            for (&q, turn) in finger.iter().zip(turns) {
                 at += rot[up] * (rest(q) - rest(up));
-                turn += bends[b];
-                let axis = if i == 0 {
-                    (a.grip * 0.5 + a.finger * 0.6).normalize()
-                } else {
-                    a.grip
-                };
-                let bent = Quat::from_axis_angle(axis, a.close * turn);
-                // With nothing to hold, the thumb lies along the forefinger.
-                let laid = if i == 0 && !holds {
-                    Quat::from_axis_angle(a.grip.cross(a.finger).normalize(), 0.55)
-                } else {
-                    Quat::IDENTITY
-                };
-                rot[q] = rot[a.hand] * laid * bent;
+                rot[q] = rot[a.hand] * turn;
                 pos[q] = at;
                 up = q;
             }
@@ -416,6 +520,34 @@ mod tests {
             (len("shin.r", "foot.r"), SHIN),
         ] {
             assert!((got - want).abs() < 0.004, "{got} {want}");
+        }
+    }
+
+    #[test]
+    fn a_closed_hand_goes_round_what_it_holds() {
+        let r = rig();
+        for a in &r.arms {
+            for slant in [-0.1f32, 0.0, 0.2, 0.4, 0.6, 0.84] {
+                let palm = a.grip.cross(a.finger) * a.close;
+                let haft = a.finger * slant.sin() + a.grip * slant.cos();
+                let middle = a.finger * FIST + palm * PALM;
+                let ends = Clasp::on(slant).turns(a).map(|t| t[1]);
+                let mut round = [Vec3::ZERO; 5];
+                for (n, (f, last)) in a.fingers.iter().zip(ends).enumerate() {
+                    let turns = Clasp::on(slant).turns(a)[n];
+                    let first = r.rest[f[0]] - r.rest[a.hand];
+                    let second = first + turns[0] * (r.rest[f[1]] - r.rest[f[0]]);
+                    let third = second + last * (r.rest[f[2]] - r.rest[f[1]]) - middle;
+                    let along = third.dot(haft);
+                    round[n] = third - haft * along;
+                    let far = round[n].length();
+                    assert!((0.014..0.045).contains(&far), "{slant} finger {n}: {far}");
+                    // A sword's guard is 6 cm up.
+                    assert!(n > 0 || along < 0.05, "{slant}: the thumb is at {along}");
+                }
+                // Over the palm's side of it, where the fingers come to meet it.
+                assert!(round[0].dot(palm) > 0.01, "{slant}: {}", round[0]);
+            }
         }
     }
 

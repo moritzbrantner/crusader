@@ -270,6 +270,9 @@ pub struct Body {
     /// The way what each hand holds points, and the leading edge of the right one's.
     pub point: [Vec3; 2],
     pub edge: Vec3,
+    /// How far each hand is closed on something, 0..1, and how that lies in the fist.
+    pub clasp: [f32; 2],
+    pub slant: [f32; 2],
     /// The last blow, and the joints a moment before the present ones: how he falls.
     blow: Blow,
     blow_age: f32,
@@ -628,8 +631,11 @@ impl Body {
         if self.swing.share > 0.0 {
             // A free hand covers the chest: ahead as he draws back, by the ribs as he strikes.
             let struck = smooth(1.0, 2.0, self.swing.stage) * smooth(4.0, 3.0, self.swing.stage);
+            // Where the sword arm is before the chest itself, it stays low by the ribs.
+            let across = (self.swing.from[1] + self.swing.from[2]).min(1.0);
+            let drawn = Vec3::new(-0.1, -0.25, -0.31).lerp(Vec3::new(0.03, -0.37, -0.17), across);
             for (k, side) in [1.0f32, -1.0].into_iter().enumerate() {
-                let kept = Vec3::new(-0.1, -0.25, -0.31).lerp(Vec3::new(0.0, -0.31, -0.15), struck);
+                let kept = drawn.lerp(Vec3::new(0.0, -0.31, -0.15), struck);
                 let kept = kept * Vec3::new(side, 1.0, 1.0);
                 pose.wrist[k] = pose.wrist[k].lerp(kept, self.swing.share);
             }
@@ -693,6 +699,11 @@ impl Body {
             },
             dt,
         );
+        for k in 0..2 {
+            let to = f32::from(i.holds[k].is_some());
+            self.clasp[k] = toward(self.clasp[k], to, 18.0, dt);
+            self.slant[k] = self.upper.at.arms[k].slant;
+        }
         let shape = self.upper.at.shape();
         let trunk = base * self.upper.at.trunk;
         let look = Quat::from_rotation_y(i.yaw) * Quat::from_rotation_x(i.pitch * 0.6);

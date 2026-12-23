@@ -317,7 +317,7 @@ impl Arm {
 }
 
 /// How the parts of a limb depend on its freedoms.
-#[derive(Clone, Copy, PartialEq, PartialOrd)]
+#[derive(Clone, Copy, Debug, PartialEq, PartialOrd)]
 enum Part {
     Elbow,
     Fore,
@@ -354,6 +354,74 @@ impl Limb {
         }
         d
     }
+}
+
+/// How thick upper arm, forearm and hand are in their sleeves, from the bone.
+const THICK: [f32; 3] = [0.055, 0.045, 0.042];
+/// Half a blade or a haft.
+const STEEL: f32 = 0.015;
+/// The room arms leave each other, metres.
+const APART: f32 = 0.02;
+/// How much an elbow above a low hand is minded.
+const LOW: f32 = 3.0;
+const EARLY: f32 = 0.09;
+
+/// Where two arms, right first, and what the right one holds come too near each other.
+#[derive(Clone, Copy, Debug)]
+struct Meet {
+    /// The part of the right arm, none for what it holds, and of the left.
+    parts: (Option<Part>, Part),
+    /// Where on either, the way from the left to the right one, and how far they are in each
+    /// other; less than nothing with room between them.
+    at: (Vec3, Vec3),
+    way: Vec3,
+    deep: f32,
+}
+
+/// Every place the arms could cross. Each arm is shoulder, elbow, wrist and fist.
+fn meets(arms: [[Vec3; 4]; 2], blade: Vec3, length: f32, haft: bool) -> impl Iterator<Item = Meet> {
+    let part = |n: usize| [Part::Elbow, Part::Fore, Part::Hand][n];
+    let [r, l] = arms;
+    // Past the knuckles.
+    let end = |a: [Vec3; 4], n: usize| {
+        if n == 2 {
+            a[3] + (a[3] - a[2]) * 0.2
+        } else {
+            a[n + 1]
+        }
+    };
+    (0..4usize)
+        .flat_map(|n| (0..3usize).map(move |m| (n, m)))
+        // Two fists on one haft are where they should be.
+        .filter(move |(n, m)| !haft || n + m < 3)
+        .filter(move |(n, _)| *n < 3 || length > 0.0)
+        .map(move |(n, m)| {
+            let (a, b, thick) = if n < 3 {
+                (r[n], end(r, n), THICK[n])
+            } else {
+                (r[3], r[3] + blade * length, STEEL)
+            };
+            let (c, d) = (l[m], end(l, m));
+            let (gap, u, v) = crate::nearest(a, b, c, d);
+            let at = (a.lerp(b, u), c.lerp(d, v));
+            Meet {
+                parts: ((n < 3).then(|| part(n)), part(m)),
+                at,
+                way: (at.0 - at.1).normalize_or(Vec3::NEG_Z),
+                deep: thick + THICK[m] - gap,
+            }
+        })
+}
+
+/// How far a body's arms are in each other, and what the right hand holds in the left arm, metres.
+pub fn crossed(j: &crate::body::Joints, blade: Vec3, length: f32, haft: bool) -> [f32; 2] {
+    let arms = [0, 1].map(|k| [j.shoulder[k], j.elbow[k], j.wrist[k], j.hand[k]]);
+    let mut most = [0.0f32; 2];
+    for m in meets(arms, blade, length, haft) {
+        let n = usize::from(m.parts.0.is_none());
+        most[n] = most[n].max(m.deep);
+    }
+    most
 }
 
 /// What a hand is to do, and how much it matters: a metre, a radian.
@@ -626,6 +694,7 @@ impl Upper {
             sum.all(&d, gap.clamp_length_max(0.8), 5.0);
         }
         self.keeps_clear(t, s, sum);
+        self.keeps_apart(t, s, sum);
         self.minds(t, s, sum);
     }
 
@@ -685,6 +754,38 @@ impl Upper {
         }
     }
 
+    /// The arms out of each other's way, and the left one out of the weapon's.
+    fn keeps_apart(&self, t: &Task, s: &Shape, sum: &mut Sum) {
+        let arms = [0, 1].map(|k| {
+            let l = &s.arms[k];
+            [l.shoulder, l.elbow, l.wrist, l.hand]
+        });
+        let (r, l) = (&s.arms[0], &s.arms[1]);
+        // A hand with nothing to do makes way; two that are busy share it.
+        let idle = t.errands[1].blade.is_none() && t.haft.is_none();
+        for m in meets(arms, r.blade, t.length, t.haft.is_some()) {
+            // An idle arm begins to give way before it is touched.
+            let (by, early) = (m.deep + APART, m.deep + EARLY);
+            if by <= 0.0 && !(idle && early > 0.0) {
+                continue;
+            }
+            let mut d = [(0usize, Vec3::ZERO); 2 * ARM];
+            let theirs = l.moves(m.parts.1, m.at.1);
+            let ours = r.moves(m.parts.0.unwrap_or(Part::Hand), m.at.0);
+            for n in 0..ARM {
+                let own = if idle { 0.0 } else { ours[n].dot(m.way) };
+                d[n] = (TRUNK + n, m.way * own);
+                d[ARM + n] = (TRUNK + ARM + n, -m.way * theirs[n].dot(m.way));
+            }
+            if by > 0.0 {
+                sum.all(&d, m.way * by.min(0.06), 40.0);
+            }
+            if idle {
+                sum.all(&d, m.way * early.min(0.1), 12.0);
+            }
+        }
+    }
+
     /// What is comfortable, and the ends of the joints' ranges.
     fn minds(&self, t: &Task, s: &Shape, sum: &mut Sum) {
         let stoop = stoop(self.trunk);
@@ -726,7 +827,7 @@ impl Upper {
                     TWIST => ease = -turned * side,
                     // An empty hand turns its palm in and down and hangs from the wrist.
                     ROLL if t.errands[k].blade.is_none() && t.haft.is_none() => ease += 0.5,
-                    BEND if t.errands[k].blade.is_none() && t.haft.is_none() => ease += 0.35,
+                    BEND if t.errands[k].blade.is_none() && t.haft.is_none() => ease += 0.15,
                     _ => {}
                 }
                 sum.one(at + n, ease, MINDS[n]);
@@ -736,6 +837,13 @@ impl Upper {
             let now = l.upper * Vec3::NEG_Y;
             let turns = |v: Vec3| [0, 1, 2].map(|n| (at + SWING + n, l.axes[SWING + n].cross(v)));
             sum.all(&turns(now), (hang - now) * 0.6, 0.42);
+            // An elbow over the shoulder is for a hand that is up there.
+            let low = t.errands[k].hand.map_or(0.0, |(at, _)| l.shoulder.y - at.y);
+            let up = (now.y + 0.1).max(0.0) * (low * 8.0).clamp(0.0, 1.0);
+            if up > 0.0 {
+                let d = turns(now).map(|(n, x)| (n, Vec3::Y * x.y));
+                sum.all(&d, Vec3::NEG_Y * up.min(0.3), LOW);
+            }
             for (way, by) in beyond(d, side) {
                 if by > -0.02 {
                     let way = self.trunk * way;
@@ -836,6 +944,7 @@ impl Upper {
         }
         let mut sum = Sum::new();
         self.keeps_clear(t, &s, &mut sum);
+        self.keeps_apart(t, &s, &mut sum);
         // What presses on him presses on something.
         c + sum.b.iter().map(|b| b.abs()).fold(0.0, f32::max) * 0.2
     }
@@ -847,28 +956,90 @@ pub struct Moving {
     pub at: Upper,
     speed: [f32; FREE],
     placed: bool,
+    /// How long what he holds has not been where he wants it, seconds, and the way of holding it
+    /// he unwinds to when he has got himself into a knot.
+    amiss: f32,
+    way_out: Option<Upper>,
+}
+
+/// Of a few ways to begin, the easiest.
+fn easiest(t: &Task, rounds: usize) -> Upper {
+    starts()
+        .into_iter()
+        .map(|mut u| {
+            u.settle(t, rounds);
+            u
+        })
+        .min_by(|a, b| a.cost(t).total_cmp(&b.cost(t)))
+        .unwrap_or_default()
 }
 
 impl Moving {
+    /// Going the shortest way can end with the elbow in the air and every joint at its end, the
+    /// blade upside down, and no small step better. Then he looks for another way to hold it.
+    fn unwind(&mut self, t: &Task, s: &Shape, dt: f32) {
+        let (r, e) = (&s.arms[0], &t.errands[0]);
+        let (Some((at, _)), Some((blade, firm))) = (e.hand, e.blade) else {
+            (self.amiss, self.way_out) = (0.0, None);
+            return;
+        };
+        let off = r.blade.angle_between(blade) > 0.6 || r.hand.distance(at) > 0.14;
+        if let Some(to) = &mut self.way_out {
+            to.settle(t, 1);
+            let left = self
+                .at
+                .to(to)
+                .into_iter()
+                .fold(0.0f32, |m, x| m.max(x.abs()));
+            self.amiss += dt;
+            if left < 0.35 || self.amiss > 0.5 {
+                (self.amiss, self.way_out) = (0.0, None);
+            }
+        } else if !off || firm < 5.0 {
+            self.amiss = (self.amiss - dt).clamp(-0.3, 0.0);
+        } else {
+            self.amiss += dt;
+            if self.amiss > 0.1 {
+                let best = easiest(t, 10);
+                // Not to be tried again at once if there is nothing better.
+                self.amiss = if best.cost(t) < self.at.cost(t) * 0.6 {
+                    self.way_out = Some(best);
+                    0.0
+                } else {
+                    -0.3
+                };
+            }
+        }
+    }
+
     /// One moment on.
     pub fn go(&mut self, t: &Task, dt: f32) {
         if !self.placed {
-            // Of a few ways to begin, the easiest.
-            let best = starts()
-                .into_iter()
-                .map(|mut u| {
-                    u.settle(t, 12);
-                    u
-                })
-                .min_by(|a, b| a.cost(t).total_cmp(&b.cost(t)));
-            self.at = best.unwrap_or_default();
+            self.at = easiest(t, 12);
             self.at.settle(t, 40);
             self.placed = true;
             return;
         }
         let s = self.at.shape();
         let mut sum = Sum::new();
-        self.at.asks(t, &s, &mut sum);
+        self.unwind(t, &s, dt);
+        if let Some(to) = &self.way_out {
+            // Joint by joint, whatever the hand does meanwhile.
+            let idly = Task {
+                errands: t.errands.map(|e| Errand {
+                    hand: e.hand.map(|(at, w)| (at, w * 0.15)),
+                    blade: e.blade.map(|(to, w)| (to, w * 0.15)),
+                    edge: None,
+                }),
+                ..*t
+            };
+            self.at.asks(&idly, &s, &mut sum);
+            for (n, by) in self.at.to(to).into_iter().enumerate() {
+                sum.one(n, by, 5.0);
+            }
+        } else {
+            self.at.asks(t, &s, &mut sum);
+        }
         let (mut low, mut high) = self.at.room(t);
         // What moves wants to go on moving.
         let slow = 1.0 / (dt * SNAP);

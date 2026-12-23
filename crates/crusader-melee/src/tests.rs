@@ -822,7 +822,7 @@ fn arms_stay_within_what_arms_can_do() {
         let men = vec![man(0, 1.4, 0.0), man(1, -1.4, std::f32::consts::PI)];
         let mut ring = Ring::new(men, Tuning::default());
         ring.revive = Some(0.1);
-        let (mut off, mut all) = (0.0, 0.0);
+        let (mut off, mut all, mut through, mut alive) = (0.0, 0.0, 0.0, 0.0);
         for _ in 0..(20.0 / TICK) as usize {
             ring.tick();
             let f = &ring.fighters[0];
@@ -830,6 +830,10 @@ fn arms_stay_within_what_arms_can_do() {
                 continue;
             }
             let (j, w) = (&f.body.joints, &f.body.frames);
+            let both = f.kit.two_handed();
+            let deep = upper::crossed(j, f.body.point[0], f.kit.blade, both);
+            through += f32::from(deep[0].max(deep[1]) > 0.02);
+            alive += 1.0;
             for (k, side) in [1.0, -1.0].into_iter().enumerate() {
                 let at = [j.shoulder[k], j.elbow[k], j.wrist[k]];
                 let arm = upper::Arm::read(side, w.trunk, j.chest, at, w.fingers[k], w.grip[k]);
@@ -845,6 +849,11 @@ fn arms_stay_within_what_arms_can_do() {
                 all += 1.0;
             }
         }
+        assert!(
+            through / alive < 0.015,
+            "{name}: his arms are in each other {:.3}",
+            through / alive
+        );
         assert!(
             off / all < 0.1,
             "{name}: the blade is astray {:.2}",

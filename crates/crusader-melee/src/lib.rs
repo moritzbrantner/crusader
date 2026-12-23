@@ -1174,11 +1174,11 @@ impl Fighter {
             });
             hold - self.blade * gap
         } else {
-            match self.act {
-                // The reins.
-                _ if self.rides() => Vec3::new(-0.06, 1.12, -0.3),
-                Act::Guard { .. } => hold - self.blade * 0.12 + Vec3::new(-0.05, 0.02, 0.05),
-                _ => Vec3::new(-0.26, 1.12, -0.2),
+            // The reins, or before his ribs.
+            if self.rides() {
+                Vec3::new(-0.06, 1.12, -0.3)
+            } else {
+                Vec3::new(-0.24, 1.14, -0.24)
             }
         };
         let mut lean = (0.0, 0.0);
@@ -1260,7 +1260,7 @@ impl Fighter {
         } else if self.kit.two_handed() {
             Some(self.blade)
         } else {
-            None
+            self.rides().then(|| Vec3::new(0.5, 0.6, -0.3).normalize())
         };
         let up = self.base() - self.pos;
         let intent = Intent {
