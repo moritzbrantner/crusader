@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Soldiers no longer stop dead walking uphill along a wall, a trunk or a rock.
+- Crates, barrels and weapon racks no longer stand so near a wall that soldiers catch between.
 - Replaced the Ranger figures with the game's own: a new skeleton and eleven classes with
   their own armour, clothes, arms and heraldry, posed around the blade the simulation
   strikes with. Both clients draw them. Blows reach as far as the weapons shown.
