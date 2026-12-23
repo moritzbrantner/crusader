@@ -95,7 +95,7 @@ fn new_battle(rules: &Rules, round: usize) -> Battle {
     // Nobody sits at this end of the wire: the "player" soldier is a bot like the rest.
     b.hour = rules.hour;
     b.autopilot = true;
-    b.humans[b.player] = true;
+    b.soldiers.at_mut(b.player).seat.human = true;
     b.release_human(b.player);
     b
 }
@@ -144,7 +144,7 @@ impl BattleHost {
         let on = |t: Team| {
             self.seats
                 .values()
-                .filter(|s| self.battle.soldiers[s.soldier].team == t)
+                .filter(|s| self.battle.soldiers.at(s.soldier).role.team == t)
                 .count()
         };
         if on(Team::Saracens) < on(Team::Crusaders) {
@@ -169,7 +169,7 @@ impl BattleHost {
         let sides: Vec<(PlayerId, Team)> = self
             .seats
             .iter()
-            .map(|(id, s)| (*id, self.battle.soldiers[s.soldier].team))
+            .map(|(id, s)| (*id, self.battle.soldiers.at(s.soldier).role.team))
             .collect();
         self.round += 1;
         self.battle = new_battle(&self.rules, self.round);
@@ -183,7 +183,7 @@ impl BattleHost {
                 Some(soldier) => {
                     let seat = self.seats.get_mut(&id).expect("a seated person");
                     seat.soldier = soldier;
-                    self.battle.soldiers[soldier].name = seat.name.clone();
+                    self.battle.soldiers.at_mut(soldier).persona.name = seat.name.clone();
                 }
                 None => {
                     self.seats.remove(&id);
@@ -200,14 +200,16 @@ impl BattleHost {
             .clone();
         let mut soldier = seat.soldier;
         // A change of side while waiting to deploy.
+        let now = self.battle.soldiers.at(soldier);
+        let respawn_at = now.vitals.respawn_at;
         if let Some(team) = input.team
-            && team != self.battle.soldiers[soldier].team
-            && !self.battle.soldiers[soldier].alive
+            && team != now.role.team
+            && !now.vitals.alive
         {
             // With every soldier over there taken he stays who he is.
             if let Some(s) = self.battle.claim_human(team) {
                 // The wait after a fall goes with the person.
-                self.battle.soldiers[s].respawn_at = self.battle.soldiers[soldier].respawn_at;
+                self.battle.soldiers.at_mut(s).vitals.respawn_at = respawn_at;
                 self.battle.release_human(soldier);
                 soldier = s;
             }
@@ -218,7 +220,7 @@ impl BattleHost {
         if let Some(name) = clean_name(&input.name) {
             seat.name = name;
         }
-        self.battle.soldiers[soldier].name = seat.name.clone();
+        self.battle.soldiers.at_mut(soldier).persona.name = seat.name.clone();
         if seat.kicks.is_some_and(|k| k != input.kicks) {
             seat.kick = true;
         }
@@ -232,7 +234,7 @@ impl BattleHost {
             _ => None,
         };
         seat.order = Some(input.order.map(|(n, _)| n).unwrap_or(0));
-        self.battle.human_controls[soldier] = input.controls;
+        self.battle.soldiers.at_mut(soldier).seat.controls = input.controls;
         if let Some(kind) = order {
             match kind {
                 OrderKind::FireEngine => self.battle.fire_engine(soldier, input.controls.yaw),
@@ -248,12 +250,12 @@ impl BattleHost {
             }
         }
         if let Some((class, choice)) = input.spawn {
-            let s = &self.battle.soldiers[soldier];
+            let s = self.battle.soldiers.at(soldier);
             // The same wait for everyone between falling and deploying again, and only the
             // classes of their own side.
-            if !s.alive
-                && crusader_sim::soldier::class_info(class).team == s.team
-                && self.battle.time >= s.respawn_at - 2.0
+            if !s.vitals.alive
+                && crusader_sim::soldier::class_info(class).team == s.role.team
+                && self.battle.time >= s.vitals.respawn_at - 2.0
             {
                 self.battle.spawn_as(soldier, class, choice as usize);
             }
@@ -286,7 +288,7 @@ impl GameSimulation for BattleHost {
             .or_else(|| self.battle.claim_human(side.enemy()))
             .ok_or_else(|| failed("every soldier is taken"))?;
         let name = format!("Soldier {player_id}");
-        self.battle.soldiers[soldier].name = name.clone();
+        self.battle.soldiers.at_mut(soldier).persona.name = name.clone();
         self.seats.insert(
             player_id,
             Seat {
@@ -329,7 +331,7 @@ impl GameSimulation for BattleHost {
             seat.silent = seat.silent.saturating_add(1);
             if seat.silent > SILENCE {
                 // Out of touch he stands where he is, whatever keys were down last.
-                let c = &mut self.battle.human_controls[seat.soldier];
+                let c = &mut self.battle.soldiers.at_mut(seat.soldier).seat.controls;
                 *c = Controls {
                     yaw: c.yaw,
                     pitch: c.pitch,
@@ -339,7 +341,7 @@ impl GameSimulation for BattleHost {
         }
         for k in 0..BATTLE_TICKS_PER_NET_TICK {
             for seat in self.seats.values_mut() {
-                let c = &mut self.battle.human_controls[seat.soldier];
+                let c = &mut self.battle.soldiers.at_mut(seat.soldier).seat.controls;
                 c.kick = k == 0 && std::mem::take(&mut seat.kick);
                 c.switch_weapon = k == 0 && std::mem::take(&mut seat.switch);
             }
@@ -407,10 +409,10 @@ mod tests {
         input.controls.yaw = delta.x.atan2(delta.z);
         input.spawn = None;
         input.order = Some((1, OrderKind::FireEngine));
-        host.battle.soldiers[i].pos = engine + glam::Vec3::X * 12.;
+        host.battle.soldiers.at_mut(i).motion.pos = engine + glam::Vec3::X * 12.;
         host.apply_command(9, 2, &encode_input(&input)).unwrap();
         assert!(host.battle.stone.is_none());
-        host.battle.soldiers[i].pos = engine;
+        host.battle.soldiers.at_mut(i).motion.pos = engine;
         input.order = Some((2, OrderKind::FireEngine));
         let bytes = encode_input(&input);
         host.apply_command(9, 3, &bytes).unwrap();
@@ -463,40 +465,43 @@ mod tests {
         let mut mirror = Battle::new(info.config());
         let applied = apply_snapshot(&mut mirror, &snapshot.payload, Some(a.player_id)).unwrap();
         assert_eq!(applied.humans.len(), 2);
-        let me = &mirror.soldiers[mirror.player];
-        assert!(me.is_player && me.alive, "deployed");
-        assert_eq!(me.team, Team::Crusaders);
-        assert_eq!(me.class, Class::Knight);
+        let me = mirror.player();
+        assert!(me.role.is_player && me.vitals.alive, "deployed");
+        assert_eq!(me.role.team, Team::Crusaders);
+        assert_eq!(me.role.class, Class::Knight);
         let theirs = applied
             .humans
             .iter()
             .find(|h| h.player_id == b.player_id)
             .unwrap();
         assert_eq!(
-            mirror.soldiers[theirs.soldier as usize].team,
+            mirror.soldiers.at(theirs.soldier as usize).role.team,
             Team::Saracens,
             "sides balance"
         );
 
         // Walking forward moves the soldier on the host.
-        let start = runtime.simulation().battle().soldiers[mirror.player].pos;
+        let on_host = |runtime: &MatchRuntime<BattleHost>| {
+            let s = runtime.simulation().battle().soldiers.at(mirror.player);
+            (s.motion.pos, s.persona.name.clone())
+        };
+        let (start, _) = on_host(&runtime);
         wants.controls = Controls {
             movement: glam::Vec2::Y,
-            yaw: me.yaw,
+            yaw: me.motion.yaw,
             ..Controls::default()
         };
         for _ in 0..40 {
             send(&mut runtime, &a, &wants);
             runtime.advance_tick().unwrap();
         }
-        let now = runtime.simulation().battle().soldiers[mirror.player].pos;
+        let (now, name) = on_host(&runtime);
         assert!(
             (now - start).length() > 3.0,
             "moved {:.1} m",
             (now - start).length()
         );
-        let host_name = &runtime.simulation().battle().soldiers[mirror.player].name;
-        assert_eq!(host_name, "Baldwin");
+        assert_eq!(name, "Baldwin");
 
         assert!(runtime.disconnect(a.player_id, a.connection_epoch));
     }
@@ -512,24 +517,26 @@ mod tests {
         };
         host.apply(9, input.clone()).unwrap();
         let fallen = host.seats[&9].soldier;
-        assert!(host.battle.soldiers[fallen].alive, "nobody waits to begin");
-        host.battle.soldiers[fallen].alive = false;
-        host.battle.soldiers[fallen].deaths = 1;
-        host.battle.soldiers[fallen].respawn_at = host.battle.time + 5.0;
+        let mut s = host.battle.soldiers.at_mut(fallen);
+        assert!(s.vitals.alive, "nobody waits to begin");
+        s.vitals.alive = false;
+        s.record.deaths = 1;
+        s.vitals.respawn_at = host.battle.time + 5.0;
         input.team = Some(Team::Saracens);
         input.spawn = Some((Class::Mamluk, 0));
         host.apply(9, input.clone()).unwrap();
         let soldier = host.seats[&9].soldier;
-        assert_eq!(host.battle.soldiers[soldier].team, Team::Saracens);
-        assert!(!host.battle.soldiers[soldier].alive, "he still waits");
+        let s = host.battle.soldiers.at(soldier);
+        assert_eq!(s.role.team, Team::Saracens);
+        assert!(!s.vitals.alive, "he still waits");
         let named = |h: &BattleHost| {
             let all = h.battle.soldiers.iter();
-            all.filter(|s| s.name == "Baldwin").count()
+            all.filter(|s| s.persona.name == "Baldwin").count()
         };
         assert_eq!(named(&host), 1);
         host.battle.time += 3.1;
         host.apply(9, input).unwrap();
-        assert!(host.battle.soldiers[soldier].alive);
+        assert!(host.battle.soldiers.at(soldier).vitals.alive);
         host.remove_player(9);
         assert_eq!(named(&host), 0);
     }
@@ -538,18 +545,18 @@ mod tests {
     fn a_full_side_leaves_a_person_the_soldier_he_has() {
         let mut host = BattleHost::new(small()).unwrap();
         host.add_player(9).unwrap();
-        for (s, human) in host.battle.soldiers.iter().zip(&mut host.battle.humans) {
-            *human |= s.team == Team::Saracens;
+        for mut s in &mut host.battle.soldiers {
+            s.seat.human |= s.role.team == Team::Saracens;
         }
         let soldier = host.seats[&9].soldier;
-        host.battle.soldiers[soldier].deaths = 4;
+        host.battle.soldiers.at_mut(soldier).record.deaths = 4;
         let input = Input {
             team: Some(Team::Saracens),
             ..Input::default()
         };
         host.apply(9, input).unwrap();
         assert_eq!(host.seats[&9].soldier, soldier);
-        assert_eq!(host.battle.soldiers[soldier].deaths, 4);
+        assert_eq!(host.battle.soldiers.at(soldier).record.deaths, 4);
     }
 
     #[test]
@@ -572,11 +579,12 @@ mod tests {
         for _ in 0..NET_TICK_HZ {
             host.advance_tick().unwrap();
         }
-        assert!(host.battle.human_controls[soldier].attack, "a short gap");
+        let controls = |h: &BattleHost| h.battle.soldiers.at(soldier).seat.controls;
+        assert!(controls(&host).attack, "a short gap");
         for _ in 0..NET_TICK_HZ {
             host.advance_tick().unwrap();
         }
-        let c = host.battle.human_controls[soldier];
+        let c = controls(&host);
         assert_eq!(
             (c.movement, c.sprint, c.attack),
             (glam::Vec2::ZERO, false, false)
@@ -592,7 +600,7 @@ mod tests {
         for _ in 0..NET_TICK_HZ * 15 {
             host.advance_tick().unwrap();
             for (seen, s) in seen.iter_mut().zip(&host.battle.soldiers) {
-                *seen |= s.alive;
+                *seen |= s.vitals.alive;
             }
         }
         assert!(seen.iter().all(|s| *s), "{seen:?}");
@@ -600,7 +608,7 @@ mod tests {
             host.battle
                 .soldiers
                 .iter()
-                .all(|s| !s.is_player && s.name != "You")
+                .all(|s| !s.role.is_player && s.persona.name != "You")
         );
     }
 
@@ -619,10 +627,10 @@ mod tests {
         assert_eq!(fields, vec![MapId::Arsuf, MapId::Hattin]);
         assert_eq!(host.people(), 1, "the person keeps a seat");
         let soldier = host.seats[&9].soldier;
-        assert!(host.battle.humans[soldier]);
+        assert!(host.battle.soldiers.at(soldier).seat.human);
         // Leaving hands the soldier back to a bot.
         assert!(host.remove_player(9));
-        assert!(!host.battle.humans[soldier]);
+        assert!(!host.battle.soldiers.at(soldier).seat.human);
         assert_eq!(host.people(), 0);
     }
 }

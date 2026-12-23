@@ -17,6 +17,7 @@ use physics_engine::approximate::{
 };
 
 use crate::layout::Layout;
+use crate::march::Step;
 use crate::terrain::Terrain;
 
 /// Static scenery: terrain, walls and trunks.
@@ -178,7 +179,7 @@ impl Physics {
 
     /// Moves every listed soldier by its desired displacement in one batch; returns the
     /// outcomes in the same order.
-    pub fn move_soldiers(&mut self, moves: &[(u32, Vec3, bool)], out: &mut Vec<MoveOutcome>) {
+    pub fn move_soldiers(&mut self, moves: &[Step], out: &mut Vec<MoveOutcome>) {
         self.batch.clear();
         self.order.clear();
         out.clear();
@@ -190,13 +191,13 @@ impl Physics {
                 moved: Vec3::ZERO,
             },
         );
-        for (slot, &(id, desired, step)) in moves.iter().enumerate() {
-            if let Some(&body) = self.soldiers.get(&id) {
+        for (slot, step) in moves.iter().enumerate() {
+            if let Some(&body) = self.soldiers.get(&step.id) {
                 self.batch.push(CharacterMove {
                     body,
-                    desired: vector(desired),
+                    desired: vector(step.desired),
                     exclude: None,
-                    autostep: step.then_some(Autostep {
+                    autostep: step.grounded.then_some(Autostep {
                         max_height: 0.45,
                         min_width: 0.2,
                     }),

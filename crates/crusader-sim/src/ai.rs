@@ -7,14 +7,16 @@
 //! A brain only produces [`Controls`]; the battle applies them by the same rules as the
 //! player's.
 
+use bevy_ecs::component::Component;
 use glam::{Vec2, Vec3};
 
 use crate::Team;
+use crate::army::{Fighter, Soldier};
 use crate::battle::{Battle, POINT_RADIUS, team_index};
 use crate::rng::Rng;
 use crate::soldier::*;
 
-#[derive(Clone, Debug)]
+#[derive(Component, Clone, Debug)]
 pub struct Brain {
     pub skill: f32,
     /// The banner it fights for (index into `points`), or the camp (`points.len()`).
@@ -123,17 +125,16 @@ fn turn_toward(current: f32, target: f32, max: f32) -> f32 {
     current + d.clamp(-max, max)
 }
 
-/// Picks a new objective for soldier `i`.
-fn choose_objective(b: &mut Battle, i: usize) -> usize {
-    let s = &b.soldiers[i];
-    let team = s.team;
+/// Picks a new objective for soldier `s`.
+fn choose_objective(b: &Battle, s: Soldier<'_>, rng: &mut Rng) -> usize {
+    let team = s.role.team;
     let ti = team_index(team);
-    let pos = Vec2::new(s.pos.x, s.pos.z);
+    let pos = Vec2::new(s.motion.pos.x, s.motion.pos.z);
     // How many of the team already go to each banner.
     let mut assigned = vec![0usize; b.points.len() + 1];
-    for (k, other) in b.soldiers.iter().enumerate() {
-        if other.alive && other.team == team && k != i {
-            assigned[b.brains[k].objective.min(b.points.len())] += 1;
+    for other in &b.soldiers {
+        if other.vitals.alive && other.role.team == team && other.role.id != s.role.id {
+            assigned[other.brain.objective.min(b.points.len())] += 1;
         }
     }
     let army = b.config.army_size as f32;
@@ -159,7 +160,7 @@ fn choose_objective(b: &mut Battle, i: usize) -> usize {
             .distance(p.field, pos)
             .unwrap_or_else(|| (Vec2::new(p.pos.x, p.pos.z) - pos).length() * 1.5);
         let crowd = 1.0 + (assigned[k] as f32 / fair).powi(2) * 0.6;
-        let score = want / (1.0 + dist / 140.0) / crowd * b.rng.range(0.8, 1.2);
+        let score = want / (1.0 + dist / 140.0) / crowd * rng.range(0.8, 1.2);
         if score > best.1 {
             best = (k, score);
         }
@@ -167,72 +168,69 @@ fn choose_objective(b: &mut Battle, i: usize) -> usize {
     best.0
 }
 
-/// Soldier `i`'s controls for this tick.
-pub(crate) fn think(b: &mut Battle, i: usize) -> Controls {
-    let mut brain = b.brains[i].clone();
-    let controls = think_with(b, i, &mut brain);
-    b.brains[i] = brain;
-    controls
-}
-
-fn think_with(b: &mut Battle, i: usize, brain: &mut Brain) -> Controls {
-    let me = &b.soldiers[i];
+/// What soldier `me` makes of this tick: its brain afterwards, and its controls.
+pub(crate) fn think(b: &Battle, me: Soldier<'_>, rng: &mut Rng) -> (Brain, Controls) {
+    let mut thinker = me.brain.clone();
+    let brain = &mut thinker;
+    let i = me.role.id as usize;
     let info = me.info();
     let stats = me.melee();
     let mut c = Controls {
-        yaw: me.yaw,
-        pitch: me.pitch,
+        yaw: me.motion.yaw,
+        pitch: me.motion.pitch,
         ..Controls::default()
     };
     if brain.yaw.is_nan() {
-        brain.yaw = me.yaw;
+        brain.yaw = me.motion.yaw;
     }
     let skill = brain.skill;
-    let ti = team_index(me.team);
+    let team = me.role.team;
+    let ti = team_index(team);
 
     // Objective.
     brain.objective_t -= DT;
     if brain.objective_t <= 0.0 || brain.objective >= b.points.len() {
-        brain.objective = choose_objective(b, i);
-        brain.objective_t = b.rng.range(12.0, 25.0);
+        brain.objective = choose_objective(b, me, rng);
+        brain.objective_t = rng.range(12.0, 25.0);
     } else if let Some(p) = b.points.get(brain.objective) {
         // A taken banner with no enemy near frees most of its takers.
-        if p.owner == Some(me.team)
+        if p.owner == Some(team)
             && p.counts[1 - ti] == 0
             && brain.objective_t > 4.0
-            && b.rng.chance(0.01)
+            && rng.chance(0.01)
         {
             brain.objective_t = 0.0;
         }
     }
 
-    let me = &b.soldiers[i];
+    let (pos, action, wield) = (me.motion.pos, me.hands.action, me.hands.wield);
     // Targets.
     brain.retarget_t -= DT;
-    let ranged = info.ranged.is_some() && me.ammo + me.loaded as u32 > 0;
+    let ranged = info.ranged.is_some() && me.quiver.ammo + me.quiver.loaded as u32 > 0;
     let sight = match brain.order {
         Some(Order::Charge) => 160.0,
         Some(Order::Hold(_)) if !ranged => 14.0,
         _ if ranged => 95.0,
-        _ if me.mount.is_some() => 70.0,
+        _ if me.saddle.mount.is_some() => 70.0,
         _ => 28.0,
     };
     if let Some(t) = brain.target {
-        let ts = &b.soldiers[t];
-        if !ts.alive || (ts.pos - me.pos).length() > sight * 1.3 {
+        let ts = b.soldiers.fighter(t);
+        if !ts.vitals.alive || (ts.motion.pos - pos).length() > sight * 1.3 {
             brain.target = None;
         }
     }
     if brain.retarget_t <= 0.0 {
-        brain.retarget_t = b.rng.range(0.4, 0.9);
+        brain.retarget_t = rng.range(0.4, 0.9);
         let mut best: Option<(usize, f32)> = None;
-        let eye = me.eye();
-        b.grid.near(me.pos, sight, |j| {
-            let o = &b.soldiers[j];
-            if !o.alive || o.team == me.team {
+        let eye = me.fighter().eye();
+        // Nobody falls while the soldiers decide, so whoever stands in the grid is alive.
+        b.grid.near(pos, sight, |o| {
+            if o.role.team == team {
                 return;
             }
-            let d = (o.pos - me.pos).length();
+            let j = o.id();
+            let d = (o.pos - pos).length();
             if d > sight {
                 return;
             }
@@ -240,14 +238,14 @@ fn think_with(b: &mut Battle, i: usize, brain: &mut Brain) -> Controls {
             #[cfg(test)]
             assert_eq!(
                 load,
-                b.brains
+                b.soldiers
                     .iter()
                     .enumerate()
-                    .filter(|(k, br)| *k != i && br.target == Some(j) && b.soldiers[*k].alive)
+                    .filter(|(k, s)| *k != i && s.brain.target == Some(j) && s.vitals.alive)
                     .count()
             );
             let mut score = d + load as f32 * if ranged { 2.0 } else { 3.5 };
-            if o.is_player {
+            if o.role.is_player {
                 score -= 3.0;
             }
             if brain.target == Some(j) {
@@ -265,21 +263,22 @@ fn think_with(b: &mut Battle, i: usize, brain: &mut Brain) -> Controls {
     // Threats: the nearest enemy winding up or striking at me.
     let mut threat: Option<(usize, AttackDir, f32)> = None;
     {
-        let soldiers = &b.soldiers;
-        b.grid.near(me.pos, 4.0, |j| {
-            let o = &soldiers[j];
-            if !o.alive || o.team == me.team {
+        b.grid.near(pos, 4.0, |o| {
+            if o.role.team == team {
                 return;
             }
-            let Some(dir) = o.action.attacking() else {
+            let d = pos - o.pos;
+            let dist = d.length();
+            if dist > o.role.melee().reach + 1.2 {
+                return;
+            }
+            let j = o.id();
+            let o = b.soldiers.fighter(j);
+            let Some(dir) = o.hands.action.attacking() else {
                 return;
             };
-            let d = me.pos - o.pos;
-            let dist = d.length();
-            if dist > o.melee().reach + 1.2 {
-                return;
-            }
-            if o.forward()
+            if o.motion
+                .forward()
                 .dot(Vec3::new(d.x, 0.0, d.z).normalize_or_zero())
                 < 0.6
             {
@@ -294,19 +293,19 @@ fn think_with(b: &mut Battle, i: usize, brain: &mut Brain) -> Controls {
         Some((j, _, _)) if brain.threat != Some(j) => {
             brain.threat = Some(j);
             brain.threat_t = 0.0;
-            let base = 0.2 + 0.7 * skill + if me.has_shield() { 0.12 } else { 0.0 };
-            brain.will_block = b.rng.chance(base.min(0.93));
+            let base = 0.2 + 0.7 * skill + if me.fighter().has_shield() { 0.12 } else { 0.0 };
+            brain.will_block = rng.chance(base.min(0.93));
             let (_, dir, _) = threat.unwrap();
-            brain.block_dir = if b.rng.chance(0.25 + 0.7 * skill) {
+            brain.block_dir = if rng.chance(0.25 + 0.7 * skill) {
                 dir.mirrored()
             } else {
-                *b.rng.pick(&AttackDir::ALL)
+                *rng.pick(&AttackDir::ALL)
             };
         }
         Some((_, dir, _)) => {
             brain.threat_t += DT;
             // A good fighter follows a feint into the real blow.
-            if brain.threat_t > 0.3 && b.rng.chance(skill * 0.05) {
+            if brain.threat_t > 0.3 && rng.chance(skill * 0.05) {
                 brain.block_dir = dir.mirrored();
             }
         }
@@ -318,7 +317,7 @@ fn think_with(b: &mut Battle, i: usize, brain: &mut Brain) -> Controls {
     let blocking = brain.threat.is_some()
         && brain.will_block
         && brain.threat_t > reaction
-        && me.wield == Wield::Melee;
+        && wield == Wield::Melee;
     if blocking {
         brain.block_hold = 0.2 + 0.2 * skill;
     } else {
@@ -330,33 +329,30 @@ fn think_with(b: &mut Battle, i: usize, brain: &mut Brain) -> Controls {
     let mut want = Vec2::ZERO;
     let mut face: Option<f32> = None;
     let mut face_pitch = 0.0;
-    let pos2 = Vec2::new(me.pos.x, me.pos.z);
+    let pos2 = Vec2::new(pos.x, pos.z);
 
-    let target = brain.target.map(|t| (t, &b.soldiers[t]));
+    let target = brain.target.map(|t| b.soldiers.fighter(t));
     let mut fighting = false;
-    if let (Some((_, t)), Some(m)) = (&target, me.mount) {
+    if let (Some(t), Some(m)) = (target, me.saddle.mount) {
         fighting = ride(
-            &mut b.rng,
+            rng,
             brain,
-            me,
-            t,
+            &me,
+            &t,
             m,
             &mut c,
             &mut want,
             &mut face,
             &mut face_pitch,
         );
-    } else if let Some((tj, t)) = &target {
-        let to = t.pos - me.pos;
+    } else if let Some(t) = target {
+        let to = t.motion.pos - pos;
         let dist = Vec2::new(to.x, to.z).length();
         let use_bow = ranged && dist > 9.0;
-        if use_bow != (me.wield == Wield::Ranged)
-            && !matches!(me.action, Action::Switch { .. })
-            && matches!(me.action, Action::Idle)
-        {
+        if use_bow != (wield == Wield::Ranged) && matches!(action, Action::Idle) {
             c.switch_weapon = true;
         }
-        if me.wield == Wield::Ranged && use_bow {
+        if wield == Wield::Ranged && use_bow {
             fighting = true;
             // Shoot while advancing on the objective; close in if too far, step back if too
             // close.
@@ -367,7 +363,6 @@ fn think_with(b: &mut Battle, i: usize, brain: &mut Brain) -> Controls {
             } else if brain.objective < b.points.len() && brain.order.is_none() {
                 let p = &b.points[brain.objective];
                 let goal = Vec2::new(p.pos.x, p.pos.z) + brain.slot;
-                let pos2 = Vec2::new(me.pos.x, me.pos.z);
                 if (goal - pos2).length() > POINT_RADIUS * 0.7 && dist > 22.0 {
                     let way = b
                         .nav
@@ -379,35 +374,35 @@ fn think_with(b: &mut Battle, i: usize, brain: &mut Brain) -> Controls {
             let r = ranged_stats(info.ranged.unwrap_or(RangedWeapon::CompositeBow));
             if brain.aim.is_none() {
                 let err = (1.0 - skill) * 0.035 + dist * 0.00012;
-                brain.aim = Some((b.rng.normal() * err, b.rng.normal() * err * 0.7));
-                brain.aim_hold = r.draw + b.rng.range(0.05, 0.6);
+                brain.aim = Some((rng.normal() * err, rng.normal() * err * 0.7));
+                brain.aim_hold = r.draw + rng.range(0.05, 0.6);
             }
             let (ey, ep) = brain.aim.unwrap_or((0.0, 0.0));
-            let aim_point = t.pos + Vec3::Y * 1.2;
-            let eye = me.eye();
+            let aim_point = t.motion.pos + Vec3::Y * 1.2;
+            let eye = me.fighter().eye();
             let flight = dist / r.speed;
-            let lead = aim_point + t.vel * flight * (0.4 + 0.6 * skill);
+            let lead = aim_point + t.motion.vel * flight * (0.4 + 0.6 * skill);
             let d = lead - eye;
             let dx = Vec2::new(d.x, d.z).length();
             let pitch = ballistic(r.speed, dx, d.y, 9.81).unwrap_or(0.6);
             face = Some(angle_to(eye, lead) + ey);
             face_pitch = pitch + ep;
-            let aligned = wrap(face.unwrap_or(0.0) - me.yaw).abs() < 0.06;
-            match me.action {
+            let aligned = wrap(face.unwrap_or(0.0) - me.motion.yaw).abs() < 0.06;
+            match action {
                 Action::Aim { t: held } => {
                     c.attack = held < brain.aim_hold;
                     if !c.attack {
                         brain.aim = None;
                     }
                 }
-                Action::Idle => c.attack = aligned && me.loaded,
+                Action::Idle => c.attack = aligned && me.quiver.loaded,
                 _ => {}
             }
-        } else if me.wield == Wield::Melee {
+        } else if wield == Wield::Melee {
             fighting = dist < 24.0;
             let reach = stats.reach;
             let ideal = reach * 0.78;
-            face = Some(angle_to(me.pos, t.pos));
+            face = Some(angle_to(pos, t.motion.pos));
             let dir2 = Vec2::new(to.x, to.z).normalize_or_zero();
             if dist > ideal + 0.35 {
                 let rush = if dist > 6.0 { 1.0 } else { 0.85 };
@@ -418,8 +413,8 @@ fn think_with(b: &mut Battle, i: usize, brain: &mut Brain) -> Controls {
             // Circle the foe.
             brain.strafe_t -= DT;
             if brain.strafe_t <= 0.0 {
-                brain.strafe_t = b.rng.range(0.8, 2.6);
-                brain.strafe = match b.rng.below(3) {
+                brain.strafe_t = rng.range(0.8, 2.6);
+                brain.strafe = match rng.below(3) {
                     0 => 0.0,
                     1 => 1.0,
                     _ => -1.0,
@@ -430,18 +425,17 @@ fn think_with(b: &mut Battle, i: usize, brain: &mut Brain) -> Controls {
             }
             // Blows.
             let in_reach = dist < reach + 0.25 && to.y.abs() < 1.4;
-            match me.action {
-                Action::Ready { dir, t: held } => {
+            match action {
+                Action::Ready { t: held, .. } => {
                     let hold = brain.windup.map(|(_, h)| h).unwrap_or(stats.windup);
                     c.attack = held < hold && !(blocking && held < stats.windup * 0.8);
                     if blocking && held < stats.windup * 0.8 {
                         c.block = true;
                         c.block_dir = Some(brain.block_dir);
                     }
-                    let _ = dir;
                     if !c.attack {
                         brain.windup = None;
-                        brain.attack_cool = b.rng.range(0.35, 1.5) * (1.35 - skill);
+                        brain.attack_cool = rng.range(0.35, 1.5) * (1.35 - skill);
                     }
                 }
                 Action::Idle | Action::Block { .. } if !blocking && brain.block_hold <= 0.0 => {
@@ -452,20 +446,20 @@ fn think_with(b: &mut Battle, i: usize, brain: &mut Brain) -> Controls {
                             .collect();
                         let dir = if stats.damage[AttackDir::Thrust.index()]
                             > stats.damage[AttackDir::Left.index()]
-                            && b.rng.chance(0.7)
+                            && rng.chance(0.7)
                         {
                             AttackDir::Thrust
                         } else {
-                            *b.rng.pick(&dirs)
+                            *rng.pick(&dirs)
                         };
-                        let hold = stats.windup + b.rng.range(0.0, 0.45) * (1.2 - skill);
+                        let hold = stats.windup + rng.range(0.0, 0.45) * (1.2 - skill);
                         brain.windup = Some((dir, hold));
                         c.attack = true;
                         c.attack_dir = Some(dir);
                     } else if in_reach
                         && brain.kick_cool <= 0.0
-                        && matches!(t.action, Action::Block { t: bt, .. } if bt > 0.7)
-                        && b.rng.chance(0.02 + 0.04 * skill)
+                        && matches!(t.hands.action, Action::Block { t: bt, .. } if bt > 0.7)
+                        && rng.chance(0.02 + 0.04 * skill)
                     {
                         c.kick = true;
                         brain.kick_cool = 4.0;
@@ -473,35 +467,27 @@ fn think_with(b: &mut Battle, i: usize, brain: &mut Brain) -> Controls {
                 }
                 _ => {}
             }
-            if (blocking || brain.block_hold > 0.0) && !matches!(me.action, Action::Ready { .. }) {
+            if (blocking || brain.block_hold > 0.0) && !matches!(action, Action::Ready { .. }) {
                 c.block = true;
                 c.block_dir = Some(brain.block_dir);
                 c.attack = false;
             }
-            let _ = tj;
         }
     }
 
     if !fighting {
         // Make for the objective.
         brain.aim = None;
-        if ranged
-            && me.wield == Wield::Melee
-            && matches!(me.action, Action::Idle)
-            && b.rng.chance(0.02)
-        {
+        if ranged && wield == Wield::Melee && matches!(action, Action::Idle) && rng.chance(0.02) {
             c.switch_weapon = true;
         }
-        let leader = b.soldiers[brain.leader].pos;
         let (field, goal) = if let Some(Order::FollowMe) = brain.order {
             // Close about the player, a few paces behind.
-            let back = Vec2::new(
-                b.soldiers[brain.leader].yaw.sin(),
-                b.soldiers[brain.leader].yaw.cos(),
-            );
+            let leader = b.soldiers.at(brain.leader).motion;
+            let back = Vec2::new(leader.yaw.sin(), leader.yaw.cos());
             (
                 usize::MAX,
-                Vec2::new(leader.x, leader.z) + back * 4.0 + brain.slot * 0.5,
+                Vec2::new(leader.pos.x, leader.pos.z) + back * 4.0 + brain.slot * 0.5,
             )
         } else if let Some(Order::Hold(at)) = brain.order {
             (usize::MAX, at + brain.slot * 0.4)
@@ -517,19 +503,16 @@ fn think_with(b: &mut Battle, i: usize, brain: &mut Brain) -> Controls {
             // Hold the ground: mill about a little, watch the likely approach.
             brain.wander_t -= DT;
             if brain.wander_t <= 0.0 {
-                brain.wander_t = b.rng.range(2.0, 6.0);
-                brain.wander = if b.rng.chance(0.4) {
-                    Vec2::new(b.rng.range(-1.0, 1.0), b.rng.range(-1.0, 1.0)) * 0.3
+                brain.wander_t = rng.range(2.0, 6.0);
+                brain.wander = if rng.chance(0.4) {
+                    Vec2::new(rng.range(-1.0, 1.0), rng.range(-1.0, 1.0)) * 0.3
                 } else {
                     Vec2::ZERO
                 };
             }
             want = brain.wander;
             let enemy_base = b.spec.bases[1 - ti];
-            face = Some(angle_to(
-                me.pos,
-                Vec3::new(enemy_base.x, me.pos.y, enemy_base.y),
-            ));
+            face = Some(angle_to(pos, Vec3::new(enemy_base.x, pos.y, enemy_base.y)));
         } else {
             let near_goal = (Vec2::new(goal.x, goal.y) - pos2).length() < POINT_RADIUS + 4.0;
             let dir = if near_goal {
@@ -554,17 +537,12 @@ fn think_with(b: &mut Battle, i: usize, brain: &mut Brain) -> Controls {
 
     // Keep a little room from friends.
     {
-        let soldiers = &b.soldiers;
         let mut push = Vec2::ZERO;
-        b.grid.near(me.pos, 1.5, |j| {
-            if j == i {
+        b.grid.near(pos, 1.5, |o| {
+            if o.id() == i || o.role.team != team {
                 return;
             }
-            let o = &soldiers[j];
-            if !o.alive || o.team != me.team {
-                return;
-            }
-            let d = Vec2::new(me.pos.x - o.pos.x, me.pos.z - o.pos.z);
+            let d = Vec2::new(pos.x - o.pos.x, pos.z - o.pos.z);
             let l = d.length();
             if l < 1.1 && l > 1e-3 {
                 push += d / l * (1.1 - l);
@@ -575,7 +553,7 @@ fn think_with(b: &mut Battle, i: usize, brain: &mut Brain) -> Controls {
 
     // Unstick.
     if want.length() > 0.3 {
-        let moved = (me.pos - brain.last_pos).length();
+        let moved = (pos - brain.last_pos).length();
         if moved < 0.01 {
             brain.stuck_t += DT;
         } else {
@@ -584,12 +562,12 @@ fn think_with(b: &mut Battle, i: usize, brain: &mut Brain) -> Controls {
         if brain.stuck_t > 0.8 {
             brain.stuck_t = 0.0;
             brain.unstick_t = 0.9;
-            let side = if b.rng.chance(0.5) { 1.0 } else { -1.0 };
+            let side = if rng.chance(0.5) { 1.0 } else { -1.0 };
             brain.unstick = want.normalize_or_zero().perp() * side;
-            c.jump = b.rng.chance(0.3);
+            c.jump = rng.chance(0.3);
         }
     }
-    brain.last_pos = me.pos;
+    brain.last_pos = pos;
     if brain.unstick_t > 0.0 {
         brain.unstick_t -= DT;
         want = brain.unstick + want * 0.3;
@@ -611,7 +589,7 @@ fn think_with(b: &mut Battle, i: usize, brain: &mut Brain) -> Controls {
         want
     };
     c.movement = Vec2::new(w.dot(right), w.dot(fwd));
-    if let Some(m) = me.mount {
+    if let Some(m) = me.saddle.mount {
         // A horse is steered, not walked: rein toward the wanted way, pace by how far off it is.
         let moving = want.length() > 0.15;
         let desired = if moving {
@@ -634,7 +612,7 @@ fn think_with(b: &mut Battle, i: usize, brain: &mut Brain) -> Controls {
         }
         c.jump = false;
     }
-    c
+    (thinker, c)
 }
 
 /// The launch elevation that carries a missile at `speed` over horizontal distance `dx` to a
@@ -655,8 +633,8 @@ pub fn ballistic(speed: f32, dx: f32, dy: f32, g: f32) -> Option<f32> {
 fn ride(
     rng: &mut Rng,
     brain: &mut Brain,
-    me: &Soldier,
-    t: &Soldier,
+    me: &Soldier<'_>,
+    t: &Fighter<'_>,
     m: Mount,
     c: &mut Controls,
     want: &mut Vec2,
@@ -665,14 +643,15 @@ fn ride(
 ) -> bool {
     let info = me.info();
     let stats = me.melee();
-    let to = t.pos - me.pos;
+    let (action, wield) = (me.hands.action, me.hands.wield);
+    let to = t.motion.pos - me.motion.pos;
     let dist = Vec2::new(to.x, to.z).length();
     let dir2 = Vec2::new(to.x, to.z).normalize_or_zero();
     let heading = Vec2::new(-m.heading.sin(), -m.heading.cos());
     let skill = brain.skill;
-    let archer = info.ranged.is_some() && me.ammo + me.loaded as u32 > 0;
+    let archer = info.ranged.is_some() && me.quiver.ammo + me.quiver.loaded as u32 > 0;
     if archer {
-        if me.wield != Wield::Ranged && matches!(me.action, Action::Idle) {
+        if wield != Wield::Ranged && matches!(action, Action::Idle) {
             c.switch_weapon = true;
         }
         // Circle at a bowshot: away when pressed, closer when far, around otherwise.
@@ -690,7 +669,7 @@ fn ride(
             brain.strafe_t = rng.range(5.0, 12.0);
             brain.strafe = if rng.chance(0.5) { 1.0 } else { -1.0 };
         }
-        if me.wield == Wield::Ranged && dist < 75.0 {
+        if wield == Wield::Ranged && dist < 75.0 {
             let r = ranged_stats(info.ranged.unwrap_or(RangedWeapon::CompositeBow));
             if brain.aim.is_none() {
                 let err = (1.0 - skill) * 0.04 + dist * 0.00015 + 0.01;
@@ -698,22 +677,23 @@ fn ride(
                 brain.aim_hold = r.draw + rng.range(0.05, 0.4);
             }
             let (ey, ep) = brain.aim.unwrap_or((0.0, 0.0));
-            let eye = me.eye();
-            let aim_point = t.pos + Vec3::Y * (1.2 + t.rise());
-            let lead = aim_point + (t.vel - me.vel) * (dist / r.speed) * (0.4 + 0.6 * skill);
+            let eye = me.fighter().eye();
+            let aim_point = t.motion.pos + Vec3::Y * (1.2 + t.saddle.rise());
+            let closing = t.motion.vel - me.motion.vel;
+            let lead = aim_point + closing * (dist / r.speed) * (0.4 + 0.6 * skill);
             let d = lead - eye;
             let pitch = ballistic(r.speed, Vec2::new(d.x, d.z).length(), d.y, 9.81).unwrap_or(0.5);
             *face = Some(angle_to(eye, lead) + ey);
             *face_pitch = pitch + ep;
-            let aligned = wrap(face.unwrap_or(0.0) - me.yaw).abs() < 0.08;
-            match me.action {
+            let aligned = wrap(face.unwrap_or(0.0) - me.motion.yaw).abs() < 0.08;
+            match action {
                 Action::Aim { t: held } => {
                     c.attack = held < brain.aim_hold;
                     if !c.attack {
                         brain.aim = None;
                     }
                 }
-                Action::Idle => c.attack = aligned && me.loaded,
+                Action::Idle => c.attack = aligned && me.quiver.loaded,
                 _ => {}
             }
         } else {
@@ -722,7 +702,7 @@ fn ride(
         return true;
     }
     // Shock: ride at the foe, through and beyond, then wheel about.
-    if me.wield != Wield::Melee && matches!(me.action, Action::Idle) {
+    if wield != Wield::Melee && matches!(action, Action::Idle) {
         c.switch_weapon = true;
     }
     brain.pass_t -= DT;
@@ -734,16 +714,17 @@ fn ride(
         *want = heading;
         c.sprint = true;
     } else {
-        let lead = Vec2::new(t.vel.x, t.vel.z) * (dist / m.speed.max(3.0)).min(1.0) * 0.5;
+        let vel = t.motion.vel;
+        let lead = Vec2::new(vel.x, vel.z) * (dist / m.speed.max(3.0)).min(1.0) * 0.5;
         *want = (dir2 * dist + lead).normalize_or_zero();
         c.sprint = dist > 6.0 || stats.reach > 2.0;
     }
-    *face = Some(angle_to(me.pos, t.pos));
+    *face = Some(angle_to(me.motion.pos, t.motion.pos));
     if info.melee == MeleeWeapon::Lance {
         // Couch the lance for the charge; it strikes by itself at the gallop.
         let charging = dist < 26.0 && ahead > 0.3 && brain.pass_t <= 0.0;
         c.attack =
-            charging && m.speed > 3.5 && matches!(me.action, Action::Idle | Action::Ready { .. });
+            charging && m.speed > 3.5 && matches!(action, Action::Idle | Action::Ready { .. });
         c.attack_dir = Some(AttackDir::Thrust);
         *face = Some(m.heading);
     } else {
@@ -754,7 +735,7 @@ fn ride(
         } else {
             AttackDir::Right
         };
-        match me.action {
+        match action {
             Action::Idle if dist < 7.0 && ahead > 0.0 && brain.attack_cool <= 0.0 => {
                 c.attack = true;
                 c.attack_dir = Some(dir);

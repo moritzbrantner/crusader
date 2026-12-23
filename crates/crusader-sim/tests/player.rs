@@ -15,36 +15,35 @@ fn duel(player: Class, enemy: Class) -> (Battle, usize) {
         seed: 1,
         ..BattleConfig::default()
     });
-    for s in &mut b.soldiers {
-        if s.alive {
-            b.physics.remove_soldier(s.id);
+    for mut s in &mut b.soldiers {
+        if s.vitals.alive {
+            b.physics.remove_soldier(s.role.id);
         }
-        s.alive = false;
-        s.respawn_at = f32::MAX;
-        s.deaths = 1;
+        s.vitals.alive = false;
+        s.vitals.respawn_at = f32::MAX;
+        s.record.deaths = 1;
     }
     let at = b.points[2].pos;
     assert!(b.spawn_player(player, b.points.len()));
     let p = b.player;
     let feet = Vec3::new(at.x, b.terrain.height(at.x, at.z) + 0.05, at.z);
-    b.soldiers[p].pos = feet;
-    b.soldiers[p].prev_pos = feet;
-    b.physics.place_soldier(b.soldiers[p].id, feet);
+    let mut you = b.soldiers.at_mut(p);
+    you.motion.pos = feet;
+    you.motion.prev_pos = feet;
+    b.physics.place_soldier(you.role.id, feet);
     let e = b.config.army_size;
     let efeet = Vec3::new(at.x, b.terrain.height(at.x, at.z - 1.1) + 0.05, at.z - 1.1);
-    {
-        let s = &mut b.soldiers[e];
-        s.class = enemy;
-        s.alive = true;
-        s.dummy = true;
-        s.health = 100.0;
-        s.pos = efeet;
-        s.prev_pos = efeet;
-        s.yaw = std::f32::consts::PI;
-        s.action = Action::Idle;
-        s.wield = Wield::Melee;
-    }
-    b.physics.add_soldier(b.soldiers[e].id, efeet);
+    let mut s = b.soldiers.at_mut(e);
+    s.role.class = enemy;
+    s.role.dummy = true;
+    s.vitals.alive = true;
+    s.vitals.health = 100.0;
+    s.motion.pos = efeet;
+    s.motion.prev_pos = efeet;
+    s.motion.yaw = std::f32::consts::PI;
+    s.hands.action = Action::Idle;
+    s.hands.wield = Wield::Melee;
+    b.physics.add_soldier(s.role.id, efeet);
     b.tickets = [1000, 1000];
     (b, e)
 }
@@ -70,9 +69,9 @@ fn blow(b: &mut Battle, dir: AttackDir) -> Vec<Event> {
         &mut events,
     );
     assert!(
-        matches!(b.player().action, Action::Ready { dir: d, .. } if d == dir),
+        matches!(b.player().hands.action, Action::Ready { dir: d, .. } if d == dir),
         "{:?}",
-        b.player().action
+        b.player().hands.action
     );
     run(b, 40, Controls::default(), &mut events);
     events
@@ -87,17 +86,15 @@ fn blows_from_every_side_land() {
             events.iter().any(|ev| matches!(ev, Event::Hit { attacker, victim, .. } if *attacker == b.player && *victim == e)),
             "{dir:?}: {events:?}"
         );
-        assert!(
-            b.soldiers[e].health < 85.0 || !b.soldiers[e].alive,
-            "{dir:?}"
-        );
+        let struck = b.soldiers.at(e).vitals;
+        assert!(struck.health < 85.0 || !struck.alive, "{dir:?}");
     }
 }
 
 #[test]
 fn a_raised_shield_stops_a_blow() {
     let (mut b, e) = duel(Class::Knight, Class::Knight);
-    b.soldiers[e].action = Action::Block {
+    b.soldiers.at_mut(e).hands.action = Action::Block {
         dir: AttackDir::Overhead,
         t: 0.5,
     };
@@ -108,10 +105,11 @@ fn a_raised_shield_stops_a_blow() {
             .any(|ev| matches!(ev, Event::Blocked { shield: true, .. })),
         "{events:?}"
     );
-    assert!(b.soldiers[e].health >= 100.0, "the shield took the blow");
+    let left = b.soldiers.at(e).vitals.health;
+    assert!(left >= 100.0, "the shield took the blow");
     assert!(
         matches!(
-            b.player().action,
+            b.player().hands.action,
             Action::Recover { bounced: true, .. } | Action::Idle
         ),
         "the blow rebounds"
@@ -122,7 +120,7 @@ fn a_raised_shield_stops_a_blow() {
 fn a_parry_must_match_the_blow() {
     // Without a shield, a block toward the wrong side does not stop the blow.
     let (mut b, e) = duel(Class::Knight, Class::Ghulam);
-    b.soldiers[e].action = Action::Block {
+    b.soldiers.at_mut(e).hands.action = Action::Block {
         dir: AttackDir::Overhead,
         t: 0.5,
     };
@@ -138,7 +136,7 @@ fn a_parry_must_match_the_blow() {
 #[test]
 fn a_kick_staggers() {
     let (mut b, e) = duel(Class::Knight, Class::Knight);
-    b.soldiers[e].action = Action::Block {
+    b.soldiers.at_mut(e).hands.action = Action::Block {
         dir: AttackDir::Overhead,
         t: 0.5,
     };
@@ -165,12 +163,13 @@ fn a_kick_staggers() {
 fn a_crossbow_bolt_flies_where_the_soldier_looks() {
     let (mut b, e) = duel(Class::Crossbowman, Class::Archer);
     // Step the dummy back out of reach, then aim at its chest and loose.
-    let back = b.soldiers[e].pos - Vec3::Z * 14.0;
+    let back = b.soldiers.at(e).motion.pos - Vec3::Z * 14.0;
     let back = Vec3::new(back.x, b.terrain.height(back.x, back.z) + 0.05, back.z);
-    b.soldiers[e].pos = back;
-    b.physics.place_soldier(b.soldiers[e].id, back);
+    let mut dummy = b.soldiers.at_mut(e);
+    dummy.motion.pos = back;
+    b.physics.place_soldier(dummy.role.id, back);
     let mut events = Vec::new();
-    let eye = b.player().eye();
+    let eye = b.player().fighter().eye();
     let chest = back + Vec3::Y * 1.2;
     let d = chest - eye;
     let pitch = (d.y / d.length()).asin() + 0.01;
@@ -212,7 +211,7 @@ fn a_parry_toward_the_side_the_blow_comes_from_stops_it() {
     // The player swings from his right; the blow arrives on the defender's left, and a parry
     // to the left stops it (no shield).
     let (mut b, e) = duel(Class::Knight, Class::Ghulam);
-    b.soldiers[e].action = Action::Block {
+    b.soldiers.at_mut(e).hands.action = Action::Block {
         dir: AttackDir::Left,
         t: 0.5,
     };
@@ -234,10 +233,10 @@ fn a_parry_toward_the_side_the_blow_comes_from_stops_it() {
 #[test]
 fn an_axe_splinters_a_shield() {
     let (mut b, e) = duel(Class::Ghulam, Class::Knight);
-    b.soldiers[e].health = 1000.0;
+    b.soldiers.at_mut(e).vitals.health = 1000.0;
     let mut broke = false;
     for _ in 0..8 {
-        b.soldiers[e].action = Action::Block {
+        b.soldiers.at_mut(e).hands.action = Action::Block {
             dir: AttackDir::Overhead,
             t: 0.5,
         };
@@ -253,9 +252,9 @@ fn an_axe_splinters_a_shield() {
     assert!(
         broke,
         "the shield gave way: {} left",
-        b.soldiers[e].shield_hp
+        b.soldiers.at(e).vitals.shield_hp
     );
-    assert!(!b.soldiers[e].has_shield());
+    assert!(!b.soldiers.fighter(e).has_shield());
 }
 
 #[test]
@@ -274,11 +273,11 @@ fn a_fresh_directional_guard_opens_a_counterattack() {
             &mut events,
         );
         run(&mut b, 6, Controls::default(), &mut events);
-        b.soldiers[e].action = Action::Block {
+        b.soldiers.at_mut(e).hands.action = Action::Block {
             dir: AttackDir::Overhead,
             t: 0.05,
         };
-        let hp = b.soldiers[e].shield_hp;
+        let hp = b.soldiers.at(e).vitals.shield_hp;
         for _ in 0..25 {
             run(&mut b, 1, Controls::default(), &mut events);
             if events.iter().any(|ev| matches!(ev, Event::Blocked { .. })) {
@@ -286,21 +285,22 @@ fn a_fresh_directional_guard_opens_a_counterattack() {
             }
         }
         assert!(
-            matches!(b.player().action, Action::Recover { bounced:true, dur, .. } if dur > 0.8),
+            matches!(b.player().hands.action, Action::Recover { bounced:true, dur, .. } if dur > 0.8),
             "{class:?} {events:?}"
         );
-        assert!(matches!(b.soldiers[e].action, Action::Block { .. }));
-        assert_eq!(b.soldiers[e].shield_hp, hp);
+        let guard = b.soldiers.at(e);
+        assert!(matches!(guard.hands.action, Action::Block { .. }));
+        assert_eq!(guard.vitals.shield_hp, hp);
     }
 }
 
 #[test]
 fn switch_to_melee_interrupts_reloading() {
     let (mut b, _) = duel(Class::Crossbowman, Class::Ghulam);
-    b.soldiers[b.player].loaded = false;
+    b.soldiers.at_mut(b.player).quiver.loaded = false;
     let mut events = Vec::new();
     run(&mut b, 2, Controls::default(), &mut events);
-    assert!(matches!(b.player().action, Action::Reload { .. }));
+    assert!(matches!(b.player().hands.action, Action::Reload { .. }));
     run(
         &mut b,
         1,
@@ -311,26 +311,26 @@ fn switch_to_melee_interrupts_reloading() {
         &mut events,
     );
     run(&mut b, 40, Controls::default(), &mut events);
-    assert_eq!(b.player().wield, Wield::Melee);
-    assert!(!b.player().loaded);
+    assert_eq!(b.player().hands.wield, Wield::Melee);
+    assert!(!b.player().quiver.loaded);
 }
 
 #[test]
 fn only_secure_banners_replenish_ammunition() {
     for class in [Class::Crossbowman, Class::Archer] {
         let (mut b, e) = duel(class, Class::Ghulam);
-        let team = b.player().team;
-        let capacity = b.player().ammo;
+        let team = b.player().role.team;
+        let capacity = b.player().quiver.ammo;
         b.points[2].owner = Some(team);
         b.points[2].progress = 1.0;
-        b.soldiers[b.player].ammo -= 1;
+        b.soldiers.at_mut(b.player).quiver.ammo -= 1;
         let mut events = Vec::new();
         run(&mut b, 250, Controls::default(), &mut events);
-        assert_eq!(b.player().ammo, capacity - 1);
-        b.soldiers[e].alive = false;
-        b.physics.remove_soldier(b.soldiers[e].id);
+        assert_eq!(b.player().quiver.ammo, capacity - 1);
+        b.soldiers.at_mut(e).vitals.alive = false;
+        b.physics.remove_soldier(e as u32);
         run(&mut b, 500, Controls::default(), &mut events);
-        assert_eq!(b.player().ammo, capacity);
+        assert_eq!(b.player().quiver.ammo, capacity);
     }
 }
 

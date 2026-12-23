@@ -83,20 +83,19 @@ impl Battery {
         &self,
         time: f32,
         points: &[CapturePoint],
-        operator: &crate::soldier::Soldier,
+        operator: crate::army::Soldier<'_>,
         yaw: f32,
     ) -> Option<Aim> {
-        if !operator.alive
-            || operator.mount.is_some()
-            || operator.team != self.team
+        if !operator.vitals.alive
+            || operator.saddle.mount.is_some()
+            || operator.role.team != self.team
             || !points[self.camp].secure_for(self.team)
         {
             return None;
         }
+        let at = operator.motion.pos;
         let distance = |(from, heavy): &(Vec3, bool)| {
-            operator
-                .pos
-                .distance_squared(*from - Vec3::Y * if *heavy { 6. } else { 3. })
+            at.distance_squared(*from - Vec3::Y * if *heavy { 6. } else { 3. })
         };
         let &(from, heavy) = self
             .engines
@@ -108,15 +107,7 @@ impl Battery {
             .iter()
             .enumerate()
             .filter(|(_, p)| in_range(from, heavy, p.pos) && p.owner != Some(self.team))
-            .map(|(i, p)| {
-                (
-                    i,
-                    (p.pos - operator.pos)
-                        .with_y(0.)
-                        .normalize_or_zero()
-                        .dot(forward),
-                )
-            })
+            .map(|(i, p)| (i, (p.pos - at).with_y(0.).normalize_or_zero().dot(forward)))
             .filter(|(_, dot)| *dot > 0.85)
             .max_by(|a, b| a.1.total_cmp(&b.1))?;
         Some(Aim {

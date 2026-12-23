@@ -37,7 +37,7 @@ impl Round {
     pub(crate) fn deploy(self, b: &mut Battle) {
         b.player_class = self.fighter;
         for i in 0..b.soldiers.len() {
-            let friendly = b.soldiers[i].team == b.config.player_team;
+            let friendly = b.soldiers.at(i).role.team == b.config.player_team;
             let count = if friendly {
                 self.allies + 1
             } else {
@@ -51,18 +51,19 @@ impl Round {
             let x = (slot as f32 - (count - 1) as f32 * 0.5) * 2.2;
             let z = side * self.distance * 0.5;
             let at = Vec3::new(x, b.terrain.height(x, z) + 0.04, z);
-            b.soldiers[i].class = if friendly {
+            b.soldiers.at_mut(i).role.class = if friendly {
                 self.fighter
             } else {
                 self.opponent
             };
             b.spawn(i, at);
-            let s = &mut b.soldiers[i];
-            s.dummy = !friendly && self.passive;
-            s.yaw = if friendly { 0. } else { std::f32::consts::PI };
-            s.prev_yaw = s.yaw;
-            if let Some(m) = &mut s.mount {
-                m.heading = s.yaw;
+            let yaw = if friendly { 0. } else { std::f32::consts::PI };
+            let mut s = b.soldiers.at_mut(i);
+            s.role.dummy = !friendly && self.passive;
+            s.motion.yaw = yaw;
+            s.motion.prev_yaw = yaw;
+            if let Some(m) = &mut s.saddle.mount {
+                m.heading = yaw;
             }
         }
     }
@@ -125,7 +126,7 @@ fn rounds_deploy_only_requested_sides_and_finish_without_reinforcing() {
             passive: false,
         };
         let mut b = round.start(BattleConfig::default()).unwrap();
-        let team = b.player().team;
+        let team = b.player().role.team;
         assert_eq!(b.alive_count(team), 2);
         assert_eq!(b.alive_count(team.enemy()), 3);
         b.autopilot = true;

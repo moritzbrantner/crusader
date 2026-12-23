@@ -256,7 +256,7 @@ fn headless(args: &Args, path: &str) {
             let _ = game.take_cues();
             if let Screen::Battle(s) = &mut game.screen {
                 s.mode = CameraMode::Shoulder;
-                if !s.battle.player().alive {
+                if !s.battle.player().vitals.alive {
                     let (class, choice) = (s.class_choice, s.spawn_choice);
                     game::request_spawn(s, class, choice);
                 }
@@ -268,9 +268,13 @@ fn headless(args: &Args, path: &str) {
             Screen::Battle(s) => eprintln!(
                 "lan: joined as soldier {} ({}), alive {}, {} people",
                 s.battle.player,
-                s.battle.player().name,
-                s.battle.player().alive,
-                s.battle.soldiers.iter().filter(|o| o.is_player).count()
+                s.battle.player().persona.name,
+                s.battle.player().vitals.alive,
+                s.battle
+                    .soldiers
+                    .iter()
+                    .filter(|o| o.role.is_player)
+                    .count()
             ),
             _ => eprintln!("lan: not in a battle: {:?}", game.net_error),
         }
@@ -847,8 +851,8 @@ fn lineup(s: &mut game::Session, pose: &str, close: Option<crusader_sim::soldier
         Class::HorseArcher,
         Class::CamelArcher,
     ];
-    for s in &mut b.soldiers {
-        s.alive = false;
+    for mut s in &mut b.soldiers {
+        s.vitals.alive = false;
     }
     b.corpses.clear();
     for (k, class) in classes.into_iter().enumerate() {
@@ -859,17 +863,20 @@ fn lineup(s: &mut game::Session, pose: &str, close: Option<crusader_sim::soldier
         };
         let x = (k as f32 - 5.0) * 2.0;
         let p = glam::Vec3::new(at.x + x, b.terrain.height(at.x + x, at.z) + 0.02, at.z);
-        let sol = &mut b.soldiers[i];
-        sol.alive = true;
-        sol.class = class;
-        sol.pos = p;
-        sol.prev_pos = p;
-        sol.vel = glam::Vec3::ZERO;
-        sol.yaw = 0.0;
-        sol.prev_yaw = 0.0;
-        sol.pitch = 0.0;
-        sol.grounded = true;
-        sol.mount = class.mounted().then_some(crusader_sim::soldier::Mount {
+        let mut sol = b.soldiers.at_mut(i);
+        sol.vitals.alive = true;
+        sol.role.class = class;
+        *sol.motion = crusader_sim::army::Motion {
+            pos: p,
+            prev_pos: p,
+            vel: glam::Vec3::ZERO,
+            yaw: 0.0,
+            prev_yaw: 0.0,
+            pitch: 0.0,
+            grounded: true,
+            ..*sol.motion
+        };
+        sol.saddle.mount = class.mounted().then_some(crusader_sim::soldier::Mount {
             health: 100.0,
             heading: 0.0,
             speed: if pose == "ride" { 7.5 } else { 0.0 },
@@ -877,7 +884,7 @@ fn lineup(s: &mut game::Session, pose: &str, close: Option<crusader_sim::soldier
             gait: 0.0,
         });
         let info = class_info(class);
-        sol.wield = if info.ranged.is_some() && pose == "aim" {
+        sol.hands.wield = if info.ranged.is_some() && pose == "aim" {
             Wield::Ranged
         } else {
             Wield::Melee
@@ -888,7 +895,7 @@ fn lineup(s: &mut game::Session, pose: &str, close: Option<crusader_sim::soldier
             AttackDir::Overhead,
             AttackDir::Thrust,
         ];
-        sol.action = match pose {
+        sol.hands.action = match pose {
             "ready" => Action::Ready {
                 dir: dirs[k % 4],
                 t: 1.0,
@@ -907,23 +914,22 @@ fn lineup(s: &mut game::Session, pose: &str, close: Option<crusader_sim::soldier
         };
     }
     if pose == "dead" {
-        for i in 0..b.soldiers.len() {
-            let sol = &mut b.soldiers[i];
-            if !std::mem::take(&mut sol.alive) {
+        for mut sol in &mut b.soldiers {
+            if !std::mem::take(&mut sol.vitals.alive) {
                 continue;
             }
             let body = crusader_sim::battle::Corpse {
-                team: sol.team,
-                class: sol.class,
-                look: sol.look,
-                pos: sol.pos,
-                yaw: sol.yaw,
+                team: sol.role.team,
+                class: sol.role.class,
+                look: sol.persona.look,
+                pos: sol.motion.pos,
+                yaw: sol.motion.yaw,
                 fall: glam::Vec3::new(0.4, 0.0, -0.9),
                 died_at: b.time - 9.0,
                 horse: false,
             };
             b.corpses.push(body);
-            if sol.mount.is_some() {
+            if sol.saddle.mount.is_some() {
                 b.corpses.push(crusader_sim::battle::Corpse {
                     horse: true,
                     ..body
@@ -977,29 +983,30 @@ fn scripted(
         };
         let b = &s.battle;
         let me = b.player();
-        if !me.alive {
+        let here = me.motion.pos;
+        if !me.vitals.alive {
             input.pressed.push(KeyCode::Space);
         } else {
             // The nearest enemy.
             let target = b
                 .soldiers
                 .iter()
-                .filter(|o| o.alive && o.team != me.team)
+                .filter(|o| o.vitals.alive && o.role.team != me.role.team)
                 .min_by(|a, c| {
-                    (a.pos - me.pos)
-                        .length()
-                        .total_cmp(&(c.pos - me.pos).length())
+                    let away = |o: &crusader_sim::army::Soldier| (o.motion.pos - here).length();
+                    away(a).total_cmp(&away(c))
                 });
             if let Some(t) = target {
-                let to = t.pos - me.pos;
+                let to = t.motion.pos - here;
                 // Follow the field's routes out of camp until a foe is within sight.
                 let dist = to.length();
-                let close = dist < 35.0 && b.physics.line_of_sight(me.eye(), t.eye());
-                let field = b.base_fields[crusader_sim::battle::team_index(t.team)];
+                let (eye, theirs) = (me.fighter().eye(), t.fighter().eye());
+                let close = dist < 35.0 && b.physics.line_of_sight(eye, theirs);
+                let field = b.base_fields[crusader_sim::battle::team_index(t.role.team)];
                 let direction = if close {
                     None
                 } else {
-                    b.nav.direction(field, Vec2::new(me.pos.x, me.pos.z))
+                    b.nav.direction(field, Vec2::new(here.x, here.z))
                 }
                 .unwrap_or(Vec2::new(to.x, to.z));
                 let want = (-direction.x).atan2(-direction.y);
@@ -1046,7 +1053,7 @@ fn scripted(
         previous = held;
         let frame = game.frame(world, &input, dt, size);
         if let Screen::Battle(s) = &game.screen {
-            hits = s.battle.player().kills;
+            hits = s.battle.player().record.kills;
         }
         if f + 1 == frames {
             viewport.set_cloud_shadows(frame.clouds);
@@ -1060,7 +1067,7 @@ fn scripted(
         let me = s.battle.player();
         println!(
             "scripted: {swings} blows wound, {hits} kills, {} deaths, alive {}, class {:?}",
-            me.deaths, me.alive, me.class
+            me.record.deaths, me.vitals.alive, me.role.class
         );
     }
 }
@@ -1070,13 +1077,13 @@ fn duel(s: &mut game::Session) {
     use crusader_sim::soldier::{Action, Class, Wield};
     let b = &mut s.battle;
     let at = b.points[1].pos;
-    for sol in &mut b.soldiers {
-        if sol.alive {
-            b.physics.remove_soldier(sol.id);
+    for mut sol in &mut b.soldiers {
+        if sol.vitals.alive {
+            b.physics.remove_soldier(sol.role.id);
         }
-        sol.alive = false;
-        sol.respawn_at = f32::MAX;
-        sol.deaths = 1;
+        sol.vitals.alive = false;
+        sol.vitals.respawn_at = f32::MAX;
+        sol.record.deaths = 1;
     }
     b.corpses.clear();
     b.tickets = [10_000, 10_000];
@@ -1089,21 +1096,22 @@ fn duel(s: &mut game::Session) {
     {
         let z = at.z + if k == 0 { 1.0 } else { -1.0 };
         let p = glam::Vec3::new(at.x, b.terrain.height(at.x, z) + 0.02, z);
-        let sol = &mut b.soldiers[i];
-        sol.alive = true;
-        sol.class = class;
-        sol.health = 300.0;
-        sol.pos = p;
-        sol.prev_pos = p;
-        sol.yaw = if k == 0 { 0.0 } else { std::f32::consts::PI };
-        sol.prev_yaw = sol.yaw;
-        sol.action = Action::Idle;
-        sol.wield = Wield::Melee;
-        sol.mount = None;
+        let yaw = if k == 0 { 0.0 } else { std::f32::consts::PI };
+        let mut sol = b.soldiers.at_mut(i);
+        sol.vitals.alive = true;
+        sol.vitals.health = 300.0;
+        sol.role.class = class;
+        sol.motion.pos = p;
+        sol.motion.prev_pos = p;
+        sol.motion.yaw = yaw;
+        sol.motion.prev_yaw = yaw;
+        sol.hands.action = Action::Idle;
+        sol.hands.wield = Wield::Melee;
+        sol.saddle.mount = None;
+        sol.brain.reset();
         b.physics
-            .set_soldier_radius(sol.id, crusader_sim::physics::SOLDIER_RADIUS);
-        b.physics.add_soldier(sol.id, p);
-        b.brains[i].reset();
+            .set_soldier_radius(sol.role.id, crusader_sim::physics::SOLDIER_RADIUS);
+        b.physics.add_soldier(sol.role.id, p);
     }
     b.player = b.config.army_size + 7;
     s.hide_hud = true;

@@ -207,7 +207,7 @@ impl Game {
             3 => {
                 b.order(Order::Charge);
             }
-            4 => b.fire_engine(b.player, b.player().yaw),
+            4 => b.fire_engine(b.player, b.player().motion.yaw),
             _ => {}
         }
     }
@@ -229,11 +229,15 @@ impl Game {
             sprint: flags & 16 != 0,
             jump: flags & 32 != 0,
         };
-        if !self.arena && !b.player().alive && b.time >= b.player().respawn_at && b.winner.is_none()
-        {
+        let you = b.player().vitals;
+        if !self.arena && !you.alive && b.time >= you.respawn_at && b.winner.is_none() {
             b.spawn_player(b.player_class, b.points.len());
         }
         b.tick();
+        let soldiers = &b.soldiers;
+        let between = |from: usize, to: usize| {
+            (soldiers.at(to).motion.pos - soldiers.at(from).motion.pos).normalize_or_zero()
+        };
         for e in b.events.drain(..) {
             match e {
                 Event::Hit {
@@ -243,23 +247,20 @@ impl Game {
                     part,
                     ..
                 } if part != BodyPart::Horse => {
-                    let way =
-                        (b.soldiers[victim].pos - b.soldiers[attacker].pos).normalize_or_zero();
+                    let way = between(attacker, victim);
                     self.figures.jolt(victim, way * (damage * 0.045).min(2.2));
                 }
                 Event::Blocked {
                     attacker, defender, ..
                 } => {
-                    let way =
-                        (b.soldiers[defender].pos - b.soldiers[attacker].pos).normalize_or_zero();
+                    let way = between(attacker, defender);
                     self.figures.jolt(defender, way * 0.8);
                     self.figures.jolt(attacker, way * -0.7);
                 }
                 Event::Kick {
                     attacker, victim, ..
                 } => {
-                    let way =
-                        (b.soldiers[victim].pos - b.soldiers[attacker].pos).normalize_or_zero();
+                    let way = between(attacker, victim);
                     self.figures.jolt(victim, way * 1.6);
                 }
                 _ => {}
@@ -336,10 +337,11 @@ impl Game {
 
     pub fn frame(&mut self) -> String {
         let b = &self.battle;
-        let actors=b.soldiers.iter().enumerate().map(|(i,s)| {
-            if !s.alive {return Value::Null;}
+        let actors=b.soldiers.iter().map(|s| {
+            let (info,m,v)=(s.info(),s.motion,s.vitals);
+            if !v.alive {return Value::Null;}
             let stats=s.melee();
-            let (action,dir,phase)=match s.action {
+            let (action,dir,phase)=match s.hands.action {
                 Action::Ready{dir,t}=>("wind",dir.index(),t/stats.windup),
                 Action::Swing{dir,t,..}=>("strike",dir.index(),t/stats.swing),
                 Action::Recover{dir,t,dur,..}=>("recover",dir.index(),t/dur),
@@ -350,10 +352,10 @@ impl Game {
                 Action::Reload{t,dur}=>("reload",0,t/dur),
                 _=>("idle",0,0.)
             };
-            json!({"p":s.pos.to_array(),"yaw":s.yaw,"pitch":s.pitch,"team":team_index(s.team),"class":s.info().name,
-                "weapon":format!("{:?}",s.info().melee),"hp":s.health,"max":s.info().health,"shield":s.shield_hp,"ranged":s.wield==Wield::Ranged,"ammo":s.ammo,
-                "speed":s.vel.length(),"mount":s.mount.map(|m|m.heading),"tip":s.lance_world().map(|(_,t)|t.to_array()),
-                "action":action,"phase":phase.min(1.),"dir":dir,"commanded":b.brains[i].order.is_some() && b.brains[i].leader==b.player})
+            json!({"p":m.pos.to_array(),"yaw":m.yaw,"pitch":m.pitch,"team":team_index(s.role.team),"class":info.name,
+                "weapon":format!("{:?}",info.melee),"hp":v.health,"max":info.health,"shield":v.shield_hp,"ranged":s.hands.wield==Wield::Ranged,"ammo":s.quiver.ammo,
+                "speed":m.vel.length(),"mount":s.saddle.mount.map(|m|m.heading),"tip":s.fighter().lance_world().map(|(_,t)|t.to_array()),
+                "action":action,"phase":phase.min(1.),"dir":dir,"commanded":s.brain.order.is_some() && s.brain.leader==b.player})
         }).collect::<Vec<_>>();
         let points = b
             .points
@@ -374,8 +376,8 @@ impl Game {
             .map(|p| json!([p.pos.to_array(), p.vel.to_array()]))
             .collect::<Vec<_>>();
         let events = std::mem::take(&mut self.events);
-        json!({"time":b.time,"remaining":MATCH_SECONDS-b.time,"me":b.player,"team":team_index(b.player().team),
-            "kills":b.player().kills,"rank":b.player().command().title,"command":b.following().map_or(0,|(_,n)|n),
+        json!({"time":b.time,"remaining":MATCH_SECONDS-b.time,"me":b.player,"team":team_index(b.player().role.team),
+            "kills":b.player().record.kills,"rank":b.player().command().title,"command":b.following().map_or(0,|(_,n)|n),
             "tickets":b.tickets,"alive":[b.alive_count(Team::Crusaders),b.alive_count(Team::Saracens)],
             "winner":b.winner.map(team_index),"actors":actors,"points":points,"arrows":arrows,"stone":b.stone.map(|s|s.position(b.time).to_array()),"events":events}).to_string()
     }

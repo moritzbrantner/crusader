@@ -8,6 +8,7 @@ use render_engine::scene::*;
 use render_engine::world::{Appearance, Instance, MeshId, ShadowCasting, World};
 use winit::keyboard::KeyCode;
 
+use crusader_sim::army::{Motion, Soldier};
 use crusader_sim::battle::{Event, TICK, team_index};
 use crusader_sim::maps::{self, Hour, Lighting, MapId};
 use crusader_sim::soldier::*;
@@ -485,7 +486,7 @@ impl Game {
         remote.next_battle = None;
         session.options = self.options;
         let me = session.battle.player();
-        session.class_choice = crusader_sim::soldier::classes(me.team)[0];
+        session.class_choice = crusader_sim::soldier::classes(me.role.team)[0];
         session.spawn_choice = session.battle.points.len();
         let spec = &session.battle.spec;
         session.messages.push(Message {
@@ -494,7 +495,7 @@ impl Game {
                 spec.name,
                 spec.date,
                 remote.address,
-                me.team.name()
+                me.role.team.name()
             ),
             color: Vec4::new(0.95, 0.88, 0.7, 1.0),
             t: 0.0,
@@ -522,7 +523,7 @@ impl Game {
             let class = crusader_sim::soldier::classes(team)[0];
             let ground = crusader_sim::training::prepare(&mut s.battle, class);
             s.class_choice = class;
-            s.yaw = s.battle.player().yaw;
+            s.yaw = s.battle.player().motion.yaw;
             s.pitch = -0.08;
             s.messages.clear();
             s.drill = Some(crate::training::Drill::new(ground, team));
@@ -815,7 +816,7 @@ impl Game {
                 if dt > 0.0 {
                     s.fps += (1.0 / dt - s.fps) * (dt * 2.0).min(1.0);
                 }
-                self.capture_mouse = s.battle.player().alive
+                self.capture_mouse = s.battle.player().vitals.alive
                     && !s.paused
                     && s.battle.winner.is_none()
                     && !s.autopilot
@@ -944,7 +945,7 @@ fn battle_frame(
     now: f32,
 ) -> bool {
     let sensitivity = s.options.sensitivity
-        * if matches!(s.battle.player().action, Action::Aim { .. }) {
+        * if matches!(s.battle.player().hands.action, Action::Aim { .. }) {
             s.options.aim_scale as f32 / 100.
         } else {
             1.
@@ -964,7 +965,7 @@ fn battle_frame(
         }
     }
     use crate::bindings::Context;
-    let alive = s.battle.player().alive;
+    let alive = s.battle.player().vitals.alive;
     let context = if s.paused || s.autopilot || s.battle.winner.is_some() {
         Context::Inactive
     } else if alive {
@@ -1064,7 +1065,7 @@ fn battle_frame(
     // A solo battle waits for the first deployment. Network hosts keep ticking.
     if s.remote.is_none()
         && !alive
-        && s.battle.player().deaths == 0
+        && s.battle.player().record.deaths == 0
         && !s.autopilot
         && s.drill.is_none()
     {
@@ -1116,9 +1117,9 @@ fn battle_frame(
         s.acc = 0.0;
     }
     // Keep the camera's yaw on the body when a brain drives it.
-    if s.autopilot && s.battle.player().alive {
-        s.yaw = s.battle.player().yaw;
-        s.pitch = s.battle.player().pitch;
+    if s.autopilot && s.battle.player().vitals.alive {
+        s.yaw = s.battle.player().motion.yaw;
+        s.pitch = s.battle.player().motion.pitch;
     }
     s.hit_marker = (s.hit_marker - dt).max(0.0);
     s.hurt_flash = (s.hurt_flash - dt * 1.5).max(0.0);
@@ -1126,13 +1127,13 @@ fn battle_frame(
         m.t += dt;
     }
     s.messages.retain(|m| m.t < 5.0);
-    if !s.battle.player().alive {
+    if !s.battle.player().vitals.alive {
         s.death_t += dt;
         // A soldier fighting by his own brain goes back in by himself.
         if s.autopilot && s.death_t > 4.0 && s.battle.winner.is_none() {
             let class = s.class_choice;
             if s.battle.spawn_player(class, s.spawn_choice) {
-                s.yaw = s.battle.player().yaw;
+                s.yaw = s.battle.player().motion.yaw;
                 s.pitch = 0.0;
             }
         }
@@ -1156,17 +1157,17 @@ fn battle_frame(
     // The blow coming at the player, for the HUD's warning.
     s.incoming = None;
     let me = s.battle.player();
-    if me.alive {
+    if me.vitals.alive {
         for o in &s.battle.soldiers {
-            if !o.alive || o.team == me.team {
+            if !o.vitals.alive || o.role.team == me.role.team {
                 continue;
             }
-            if let Some(dir) = o.action.attacking() {
-                let d = me.pos - o.pos;
+            if let Some(dir) = o.hands.action.attacking() {
+                let d = me.motion.pos - o.motion.pos;
                 if d.length() < o.melee().reach + 1.0
-                    && o.forward().dot(d.normalize_or_zero()) > 0.6
+                    && o.motion.forward().dot(d.normalize_or_zero()) > 0.6
                 {
-                    let k = match o.action {
+                    let k = match o.hands.action {
                         Action::Ready { t, .. } => (t / o.melee().windup).min(1.0) * 0.6,
                         _ => 1.0,
                     };
@@ -1188,8 +1189,9 @@ fn handle_events(s: &mut Session, assets: &mut Assets, world: &mut World) {
         if let Some(d) = &mut s.drill {
             d.observe(&s.battle, &e);
         }
+        let soldier = |i: usize| s.battle.soldiers.at(i);
         let away = |from: usize, to: usize| {
-            (s.battle.soldiers[to].pos - s.battle.soldiers[from].pos).normalize_or_zero()
+            (soldier(to).motion.pos - soldier(from).motion.pos).normalize_or_zero()
         };
         match e {
             Event::Hit {
@@ -1208,10 +1210,10 @@ fn handle_events(s: &mut Session, assets: &mut Assets, world: &mut World) {
                 Effects::burst(world, assets.fx.blood, (damage * 0.6) as u32 + 6, pos);
                 if attacker == player {
                     s.hit_marker = 0.25;
-                    s.hit_kill = !s.battle.soldiers[victim].alive;
+                    s.hit_kill = !soldier(victim).vitals.alive;
                 }
                 if victim == player {
-                    s.hit_from = s.battle.soldiers[attacker].pos - s.battle.player().pos;
+                    s.hit_from = soldier(attacker).motion.pos - soldier(player).motion.pos;
                     s.hurt_flash = (s.hurt_flash + damage / 60.0).min(1.0);
                 }
                 s.cues.push(if ranged {
@@ -1284,7 +1286,7 @@ fn handle_events(s: &mut Session, assets: &mut Assets, world: &mut World) {
                 if victim == player {
                     s.death_t = 0.0;
                     let by = killer
-                        .map(|k| s.battle.soldiers[k].name.clone())
+                        .map(|k| soldier(k).persona.name.clone())
                         .unwrap_or_else(|| "the battle".into());
                     s.messages.push(Message {
                         text: format!("Slain by {by}"),
@@ -1294,7 +1296,7 @@ fn handle_events(s: &mut Session, assets: &mut Assets, world: &mut World) {
                     s.spawn_choice = s.battle.points.len();
                 }
                 if killer == Some(player) {
-                    let name = s.battle.soldiers[victim].name.clone();
+                    let name = soldier(victim).persona.name.clone();
                     s.messages.push(Message {
                         text: format!("You slew {name}"),
                         color: Vec4::new(0.95, 0.85, 0.6, 1.0),
@@ -1304,7 +1306,7 @@ fn handle_events(s: &mut Session, assets: &mut Assets, world: &mut World) {
             }
             Event::Captured { point, team } => {
                 let name = s.battle.points[point].name;
-                let me = s.battle.player().team;
+                let me = s.battle.player().role.team;
                 let (text, color) = match team {
                     Some(t) if t == me => (format!("{name} taken"), Vec4::new(0.6, 0.9, 0.55, 1.0)),
                     Some(_) => (
@@ -1324,12 +1326,13 @@ fn handle_events(s: &mut Session, assets: &mut Assets, world: &mut World) {
                 s.cues.push(Cue::Captured(team == Some(me)));
             }
             Event::Wave { team } => {
-                if team == s.battle.player().team {
+                if team == s.battle.player().role.team {
                     s.cues.push(Cue::Horn);
                 }
             }
             Event::Victory { team } => {
-                s.cues.push(Cue::Victory(team == s.battle.player().team));
+                s.cues
+                    .push(Cue::Victory(team == s.battle.player().role.team));
             }
             Event::ShieldBroken { soldier, pos } => {
                 Effects::burst(world, assets.fx.dust, 10, pos);
@@ -1361,7 +1364,7 @@ fn handle_events(s: &mut Session, assets: &mut Assets, world: &mut World) {
             }
             Event::Spawn { soldier } if soldier == player => {
                 // Look where the soldier faces as he takes the field.
-                s.yaw = s.battle.soldiers[soldier].yaw;
+                s.yaw = s.battle.soldiers.at(soldier).motion.yaw;
                 s.pitch = 0.0;
             }
             Event::Jump { .. } | Event::Spawn { .. } => {}
@@ -1376,16 +1379,18 @@ fn camera(s: &mut Session, alpha: f32, now: f32) -> (Vec3, Vec3) {
     }
     let b = &s.battle;
     let me = b.player();
-    if me.alive {
-        let feet = me.prev_pos.lerp(me.pos, alpha);
+    if me.vitals.alive {
+        let motion = me.motion;
+        let feet = motion.prev_pos.lerp(motion.pos, alpha);
         let look = Vec3::new(
             -s.yaw.sin() * s.pitch.cos(),
             s.pitch.sin(),
             -s.yaw.cos() * s.pitch.cos(),
         );
-        let speed = Vec2::new(me.vel.x, me.vel.z).length();
-        let bob = (me.gait * std::f32::consts::TAU * 2.0).sin() * 0.025 * (speed / 4.0).min(1.0);
-        let eye = feet + Vec3::Y * (EYE_HEIGHT + me.rise() + bob);
+        let speed = Vec2::new(motion.vel.x, motion.vel.z).length();
+        let stride = (motion.gait * std::f32::consts::TAU * 2.0).sin();
+        let bob = stride * 0.025 * (speed / 4.0).min(1.0);
+        let eye = feet + Vec3::Y * (EYE_HEIGHT + me.saddle.rise() + bob);
         match s.mode {
             CameraMode::FirstPerson => {
                 // A blow taken jolts the view.
@@ -1397,7 +1402,7 @@ fn camera(s: &mut Session, alpha: f32, now: f32) -> (Vec3, Vec3) {
             CameraMode::Front => {
                 let f = Vec3::new(-s.yaw.sin(), 0.0, -s.yaw.cos());
                 let r = Vec3::new(s.yaw.cos(), 0.0, -s.yaw.sin());
-                if me.mount.is_some() {
+                if me.saddle.mount.is_some() {
                     let cam = feet + f * 3.65 + r * 2.7 + Vec3::Y * 1.95;
                     return (cam, feet + Vec3::Y * 1.42);
                 }
@@ -1406,7 +1411,7 @@ fn camera(s: &mut Session, alpha: f32, now: f32) -> (Vec3, Vec3) {
             }
             CameraMode::Shoulder => {
                 let right = Vec3::new(s.yaw.cos(), 0.0, -s.yaw.sin());
-                let (distance, lift) = if me.mount.is_some() {
+                let (distance, lift) = if me.saddle.mount.is_some() {
                     (4.5, 0.72)
                 } else {
                     (3.1, 0.38)
@@ -1422,7 +1427,7 @@ fn camera(s: &mut Session, alpha: f32, now: f32) -> (Vec3, Vec3) {
         }
     } else {
         // Dead: a slow overview turning above the chosen spawn.
-        let options = b.spawn_options(me.team);
+        let options = b.spawn_options(me.role.team);
         let at = options
             .iter()
             .find(|o| o.0 == s.spawn_choice)
@@ -1433,7 +1438,7 @@ fn camera(s: &mut Session, alpha: f32, now: f32) -> (Vec3, Vec3) {
                 .corpses
                 .iter()
                 .rev()
-                .find(|c| c.team == me.team && (c.pos - me.pos).length() < 0.5)
+                .find(|c| c.team == me.role.team && (c.pos - me.motion.pos).length() < 0.5)
         {
             let a = now * 0.3;
             let eye = c.pos + Vec3::new(a.cos() * 3.5, 2.4 + s.death_t * 0.8, a.sin() * 3.5);
@@ -1535,33 +1540,31 @@ fn build_frame(
     })
     .to_radians()
         + b.player()
+            .saddle
             .mount
             .map_or(0.0, |m| (m.speed - 5.0).max(0.0) * 0.012);
     let player = b.player();
-    let focus = player.prev_pos.lerp(player.pos, alpha) + Vec3::Y * (1.4 + player.rise());
-    let shown = |i: usize, sol: &Soldier| {
+    let between = |m: &Motion| m.prev_pos.lerp(m.pos, alpha);
+    let focus = between(player.motion) + Vec3::Y * (1.4 + player.saddle.rise());
+    let shown = |i: usize, sol: Soldier| {
         if i == b.player
-            || sol.team != player.team
-            || !player.alive
+            || sol.role.team != player.role.team
+            || !player.vitals.alive
             || s.fixed_camera.is_some()
             || s.mode == CameraMode::FirstPerson
-            || sol.pos.distance_squared(eye) > 49.
+            || sol.motion.pos.distance_squared(eye) > 49.
         {
             return 1.0;
         }
-        ally_visibility(
-            eye,
-            focus,
-            sol.prev_pos.lerp(sol.pos, alpha),
-            sol.mount.is_some(),
-        )
+        let mounted = sol.saddle.mount.is_some();
+        ally_visibility(eye, focus, between(sol.motion), mounted)
     };
     for (i, sol) in b.soldiers.iter().enumerate() {
-        if sol.alive
-            && sol.class == Class::CamelArcher
-            && let Some(m) = sol.mount
+        if sol.vitals.alive
+            && sol.role.class == Class::CamelArcher
+            && let Some(m) = sol.saddle.mount
         {
-            let pos = sol.prev_pos.lerp(sol.pos, alpha);
+            let pos = between(sol.motion);
             if pos.distance_squared(eye) < 220. * 220. {
                 let root = Mat4::from_translation(pos)
                     * Mat4::from_rotation_y(m.heading + std::f32::consts::PI);
@@ -1698,14 +1701,15 @@ fn build_frame(
     }
     // Dust thrown up by galloping horses.
     for (i, sol) in b.soldiers.iter().enumerate() {
-        if let (true, Some(m)) = (sol.alive, sol.mount)
+        let pos = sol.motion.pos;
+        if let (true, Some(m)) = (sol.vitals.alive, sol.saddle.mount)
             && m.speed > 4.0
-            && (sol.pos - eye).length() < 80.0
+            && (pos - eye).length() < 80.0
             && ((now * 5.0 + i as f32 * 0.37) % 1.0) < frame_dt * 5.0
         {
-            Effects::burst(world, assets.fx.dust, 2, sol.pos + Vec3::Y * 0.15);
-            if (sol.pos - eye).length() < 30.0 {
-                s.cues.push(Cue::Hoof(sol.pos));
+            Effects::burst(world, assets.fx.dust, 2, pos + Vec3::Y * 0.15);
+            if (pos - eye).length() < 30.0 {
+                s.cues.push(Cue::Hoof(pos));
             }
         }
     }
@@ -1997,8 +2001,9 @@ fn record(settings: &mut crate::settings::Settings, s: &Session) {
         let c = settings.campaign();
         if c.next == index {
             let me = s.battle.player();
-            let won = winner == me.team;
-            settings.set_campaign(crate::campaign::after_battle(c, won, me.kills, me.deaths));
+            let won = winner == me.role.team;
+            let (kills, deaths) = (me.record.kills, me.record.deaths);
+            settings.set_campaign(crate::campaign::after_battle(c, won, kills, deaths));
         }
     }
 }
@@ -2012,7 +2017,7 @@ pub fn request_spawn(s: &mut Session, class: Class, choice: usize) {
         return;
     }
     if s.battle.spawn_player(class, choice) {
-        s.yaw = s.battle.player().yaw;
+        s.yaw = s.battle.player().motion.yaw;
         s.pitch = 0.0;
         s.cues.push(Cue::Click);
     }

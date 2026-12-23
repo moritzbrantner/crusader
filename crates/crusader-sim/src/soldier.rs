@@ -7,9 +7,11 @@
 //! soldiers' hit volumes, and the client poses the striking arm along the same arc, so what
 //! is seen is what hits.
 
+use bevy_ecs::component::Component;
 use glam::{Quat, Vec2, Vec3};
 
 use crate::Team;
+use crate::army::{Fighter, Motion, Role, Saddle, Soldier};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum AttackDir {
@@ -194,7 +196,7 @@ pub fn melee_stats(w: MeleeWeapon) -> MeleeStats {
 #[derive(Clone, Copy, Debug)]
 pub struct Mount {
     pub health: f32,
-    /// Where the horse faces (the rider may look elsewhere), radians like `Soldier::yaw`.
+    /// Where the horse faces (the rider may look elsewhere), radians like `Motion::yaw`.
     pub heading: f32,
     /// Forward speed along the heading, m/s.
     pub speed: f32,
@@ -594,7 +596,7 @@ impl Action {
 }
 
 /// A soldier's intent for one tick, from the player's input or a brain.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Component, Clone, Copy, Debug, Default)]
 pub struct Controls {
     /// Local: x strafes right, y forward; length up to 1.
     pub movement: Vec2,
@@ -618,61 +620,53 @@ pub enum Wield {
     Ranged,
 }
 
-#[derive(Clone, Debug)]
-pub struct Soldier {
-    pub id: u32,
-    pub team: Team,
-    pub class: Class,
-    pub name: String,
-    pub alive: bool,
-    /// When a dead soldier may come back (battle time).
-    pub respawn_at: f32,
-    /// Feet position.
-    pub pos: Vec3,
-    pub prev_pos: Vec3,
-    pub vel: Vec3,
-    pub yaw: f32,
-    pub prev_yaw: f32,
-    pub pitch: f32,
-    pub grounded: bool,
-    pub health: f32,
-    pub action: Action,
-    pub wield: Wield,
-    pub ammo: u32,
-    pub loaded: bool,
-    /// Gait phase in cycles, advanced by distance walked.
-    pub gait: f32,
-    /// The latest controls applied.
-    pub controls: Controls,
-    pub is_player: bool,
-    /// Battle statistics.
-    pub kills: u32,
-    pub deaths: u32,
-    pub captures: u16,
-    /// Variation for looks (beard, colours).
-    pub look: u32,
-    /// Seconds since this soldier last took damage (for the client's flinch).
-    pub hurt_t: f32,
-    /// What is left of the shield; it splinters at zero.
-    pub shield_hp: f32,
-    /// The horse a mounted soldier rides.
-    pub mount: Option<Mount>,
-    /// A training dummy: no brain, it stands and holds whatever action it is given.
-    pub dummy: bool,
-    /// Seconds since spawning.
-    pub age: f32,
-}
-
 pub struct Command {
     pub title: &'static str,
     pub capacity: usize,
     pub range: f32,
 }
 
-impl Soldier {
+impl Role {
+    pub fn info(&self) -> ClassInfo {
+        class_info(self.class)
+    }
+
+    pub fn melee(&self) -> MeleeStats {
+        melee_stats(self.info().melee)
+    }
+}
+
+impl Motion {
+    pub fn rotation(&self) -> Quat {
+        Quat::from_rotation_y(self.yaw)
+    }
+
+    pub fn forward(&self) -> Vec3 {
+        Vec3::new(-self.yaw.sin(), 0.0, -self.yaw.cos())
+    }
+
+    pub fn right(&self) -> Vec3 {
+        Vec3::new(self.yaw.cos(), 0.0, -self.yaw.sin())
+    }
+
+    /// Where the soldier looks, including pitch.
+    pub fn look_dir(&self) -> Vec3 {
+        let (sp, cp) = self.pitch.sin_cos();
+        Vec3::new(-self.yaw.sin() * cp, sp, -self.yaw.cos() * cp)
+    }
+}
+
+impl Saddle {
+    /// How high the soldier sits above its feet's standing height: a rider's seat.
+    pub fn rise(&self) -> f32 {
+        if self.mount.is_some() { SEAT_RISE } else { 0.0 }
+    }
+}
+
+impl Soldier<'_> {
     /// Rank lasts for this battle, including redeployments.
     pub fn command(&self) -> Command {
-        match self.kills + 3 * u32::from(self.captures) {
+        match self.record.kills + 3 * u32::from(self.record.captures) {
             0..=2 => Command {
                 title: "Corporal",
                 capacity: 6,
@@ -692,63 +686,47 @@ impl Soldier {
     }
 
     pub fn info(&self) -> ClassInfo {
-        class_info(self.class)
+        self.role.info()
     }
 
     pub fn melee(&self) -> MeleeStats {
-        melee_stats(self.info().melee)
+        self.role.melee()
     }
+}
 
-    pub fn rotation(&self) -> Quat {
-        Quat::from_rotation_y(self.yaw)
-    }
-
+impl Fighter<'_> {
     /// Plant a spear by standing still under guard long enough to settle it.
     pub fn braced(&self) -> bool {
-        self.mount.is_none()
-            && self.grounded
-            && self.vel.length_squared() < 0.25
-            && matches!(self.action, Action::Block{t,..} if t>=0.45)
-            && self.info().melee == MeleeWeapon::Spear
-    }
-
-    pub fn forward(&self) -> Vec3 {
-        Vec3::new(-self.yaw.sin(), 0.0, -self.yaw.cos())
-    }
-
-    pub fn right(&self) -> Vec3 {
-        Vec3::new(self.yaw.cos(), 0.0, -self.yaw.sin())
+        self.saddle.mount.is_none()
+            && self.motion.grounded
+            && self.motion.vel.length_squared() < 0.25
+            && matches!(self.hands.action, Action::Block{t,..} if t>=0.45)
+            && self.role.info().melee == MeleeWeapon::Spear
     }
 
     pub fn eye(&self) -> Vec3 {
-        self.pos + Vec3::Y * (EYE_HEIGHT + self.rise())
-    }
-
-    /// Where the soldier looks, including pitch.
-    pub fn look_dir(&self) -> Vec3 {
-        let (sp, cp) = self.pitch.sin_cos();
-        Vec3::new(-self.yaw.sin() * cp, sp, -self.yaw.cos() * cp)
+        self.motion.pos + Vec3::Y * (EYE_HEIGHT + self.saddle.rise())
     }
 
     pub fn has_shield(&self) -> bool {
-        self.info().shield.is_some()
-            && self.shield_hp > 0.0
-            && self.wield == Wield::Melee
-            && !self.melee().two_handed
+        self.role.info().shield.is_some()
+            && self.vitals.shield_hp > 0.0
+            && self.hands.wield == Wield::Melee
+            && !self.role.melee().two_handed
     }
 
     /// The blade's hilt and point in world space now, if a blow is being wound or struck.
     pub fn blade_world(&self) -> Option<(Vec3, Vec3)> {
-        let stats = self.melee();
-        let (dir, phase) = match self.action {
+        let stats = self.role.melee();
+        let (dir, phase) = match self.hands.action {
             Action::Ready { dir, t } => (dir, BladePhase::Ready((t / stats.windup).min(1.0))),
             Action::Swing { dir, t, .. } => (dir, BladePhase::Swing((t / stats.swing).min(1.0))),
             _ => return None,
         };
         let (h, p) = blade(dir, phase, stats.reach);
-        let r = self.rotation();
-        let lift = Vec3::Y * self.rise();
-        Some((self.pos + lift + r * h, self.pos + lift + r * p))
+        let r = self.motion.rotation();
+        let feet = self.motion.pos + Vec3::Y * self.saddle.rise();
+        Some((feet + r * h, feet + r * p))
     }
 }
 
@@ -830,8 +808,8 @@ pub enum BodyPart {
 }
 
 /// A soldier's hit volumes in world space: (part, segment start, end, radius).
-pub fn hit_volumes(s: &Soldier) -> [(BodyPart, Vec3, Vec3, f32); 3] {
-    let p = s.pos + Vec3::Y * s.rise();
+pub fn hit_volumes(s: &Motion, saddle: &Saddle) -> [(BodyPart, Vec3, Vec3, f32); 3] {
+    let p = s.pos + Vec3::Y * saddle.rise();
     let f = s.forward() * 0.05;
     [
         (
@@ -989,23 +967,21 @@ pub const SARACEN_PLACES: &[&str] = &[
     "ibn Talal",
 ];
 
-impl Soldier {
-    /// How high the soldier sits above its feet's standing height: a rider's seat.
-    pub fn rise(&self) -> f32 {
-        if self.mount.is_some() { SEAT_RISE } else { 0.0 }
-    }
-
+impl Fighter<'_> {
     /// Where the horse faces: the mount's heading, or the soldier's own yaw afoot.
     pub fn heading(&self) -> f32 {
-        self.mount.map(|m| m.heading).unwrap_or(self.yaw)
+        self.saddle
+            .mount
+            .map(|m| m.heading)
+            .unwrap_or(self.motion.yaw)
     }
 
     /// Whether a rider holds the lance couched: wound up at speed with a lance.
     pub fn couched(&self) -> bool {
-        self.mount.is_some_and(|m| m.speed > 4.0)
-            && self.info().melee == MeleeWeapon::Lance
-            && self.wield == Wield::Melee
-            && matches!(self.action, Action::Ready { .. })
+        self.saddle.mount.is_some_and(|m| m.speed > 4.0)
+            && self.role.info().melee == MeleeWeapon::Lance
+            && self.hands.wield == Wield::Melee
+            && matches!(self.hands.action, Action::Ready { .. })
     }
 
     /// The couched lance's butt and point in world space.
@@ -1016,7 +992,7 @@ impl Soldier {
         let h = self.heading();
         let fwd = Vec3::new(-h.sin(), 0.0, -h.cos());
         let right = Vec3::new(h.cos(), 0.0, -h.sin());
-        let grip = self.pos + Vec3::Y * (1.25 + SEAT_RISE) + right * 0.22;
+        let grip = self.motion.pos + Vec3::Y * (1.25 + SEAT_RISE) + right * 0.22;
         let dir = (fwd - Vec3::Y * 0.12 - right * 0.06).normalize();
         Some((grip - dir * 0.6, grip + dir * 3.0))
     }
@@ -1024,8 +1000,8 @@ impl Soldier {
 
 /// A rider's horse as hit volumes (segment start, end, radius): its barrel along the heading,
 /// its neck and head forward and up.
-pub fn horse_volumes(s: &Soldier) -> Option<[(Vec3, Vec3, f32); 2]> {
-    let m = s.mount?;
+pub fn horse_volumes(s: &Motion, saddle: &Saddle) -> Option<[(Vec3, Vec3, f32); 2]> {
+    let m = saddle.mount?;
     let fwd = Vec3::new(-m.heading.sin(), 0.0, -m.heading.cos());
     let p = s.pos;
     Some([
@@ -1043,9 +1019,9 @@ pub fn horse_volumes(s: &Soldier) -> Option<[(Vec3, Vec3, f32); 2]> {
 }
 
 /// Every volume a blow or missile can strike: the soldier's, and its horse's.
-pub fn all_volumes(s: &Soldier) -> Vec<(BodyPart, Vec3, Vec3, f32)> {
-    let mut v: Vec<_> = hit_volumes(s).to_vec();
-    if let Some(h) = horse_volumes(s) {
+pub fn all_volumes(s: &Motion, saddle: &Saddle) -> Vec<(BodyPart, Vec3, Vec3, f32)> {
+    let mut v: Vec<_> = hit_volumes(s, saddle).to_vec();
+    if let Some(h) = horse_volumes(s, saddle) {
         v.extend(h.into_iter().map(|(a, b, r)| (BodyPart::Horse, a, b, r)));
     }
     v

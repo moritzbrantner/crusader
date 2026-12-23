@@ -15,6 +15,7 @@
 
 use glam::{Vec2, Vec3};
 
+use crate::army::Record;
 use crate::battle::{Corpse, Event, KillEntry, Projectile, TeamStats, team_index};
 use crate::maps::MapId;
 use crate::soldier::{
@@ -800,49 +801,50 @@ pub fn encode_snapshot(b: &Battle, tick: u64, humans: &[Human], events: &[Event]
         w.u16(h.soldier);
     }
     w.u16(b.soldiers.len() as u16);
-    for (s, brain) in b.soldiers.iter().zip(&b.brains) {
+    for s in &b.soldiers {
         use crate::ai::Order;
-        let order = match brain.order {
+        let (motion, vitals) = (s.motion, s.vitals);
+        let order = match s.brain.order {
             None => 0,
             Some(Order::FollowMe) => 1,
             Some(Order::Hold(_)) => 2,
             Some(Order::Charge) => 3,
         };
-        let flags = (s.alive as u8)
-            | (s.mount.is_some() as u8) << 1
-            | (s.grounded as u8) << 2
-            | (s.is_player as u8) << 3
-            | ((s.wield == Wield::Ranged) as u8) << 4
-            | (s.loaded as u8) << 5
+        let flags = (vitals.alive as u8)
+            | (s.saddle.mount.is_some() as u8) << 1
+            | (motion.grounded as u8) << 2
+            | (s.role.is_player as u8) << 3
+            | ((s.hands.wield == Wield::Ranged) as u8) << 4
+            | (s.quiver.loaded as u8) << 5
             | order << 6;
         w.u8(flags);
-        w.u8(class_code(s.class));
-        w.u16(s.kills.min(65535) as u16);
-        w.u16(s.deaths.min(65535) as u16);
-        if s.is_player {
-            w.u16(s.captures);
+        w.u8(class_code(s.role.class));
+        w.u16(s.record.kills.min(65535) as u16);
+        w.u16(s.record.deaths.min(65535) as u16);
+        if s.role.is_player {
+            w.u16(s.record.captures);
         }
         if order != 0 {
-            w.u16(brain.leader as u16);
-            if let Some(Order::Hold(at)) = brain.order {
+            w.u16(s.brain.leader as u16);
+            if let Some(Order::Hold(at)) = s.brain.order {
                 w.f32(at.x);
                 w.f32(at.y);
             }
         }
-        if !s.alive {
+        if !vitals.alive {
             continue;
         }
-        w.vec3(s.pos);
-        w.vec3_small(s.vel);
-        w.f32(s.yaw);
-        w.i16((s.pitch.clamp(-3.2, 3.2) * 10000.0) as i16);
-        w.u16((s.health.max(0.0) * 10.0).min(65535.0) as u16);
-        put_action(&mut w, &s.action);
-        w.u8(s.ammo.min(255) as u8);
-        w.u16((s.gait.fract() * 65535.0) as u16);
-        w.u8((s.hurt_t * 20.0).clamp(0.0, 255.0) as u8);
-        w.u16(s.shield_hp.clamp(0.0, 65535.0) as u16);
-        if let Some(m) = s.mount {
+        w.vec3(motion.pos);
+        w.vec3_small(motion.vel);
+        w.f32(motion.yaw);
+        w.i16((motion.pitch.clamp(-3.2, 3.2) * 10000.0) as i16);
+        w.u16((vitals.health.max(0.0) * 10.0).min(65535.0) as u16);
+        put_action(&mut w, &s.hands.action);
+        w.u8(s.quiver.ammo.min(255) as u8);
+        w.u16((motion.gait.fract() * 65535.0) as u16);
+        w.u8((vitals.hurt_t * 20.0).clamp(0.0, 255.0) as u8);
+        w.u16(vitals.shield_hp.clamp(0.0, 65535.0) as u16);
+        if let Some(m) = s.saddle.mount {
             w.f32(m.heading);
             w.i16((m.speed * 100.0).clamp(-32767.0, 32767.0) as i16);
             w.u16(m.health.clamp(0.0, 65535.0) as u16);
@@ -887,8 +889,8 @@ pub fn encode_snapshot(b: &Battle, tick: u64, humans: &[Human], events: &[Event]
     }
     if slow {
         for s in &b.soldiers {
-            w.str(&s.name);
-            w.u32(s.look);
+            w.str(&s.persona.name);
+            w.u32(s.persona.look);
         }
         let start = b.corpses.len().saturating_sub(MAX_CORPSES_SENT);
         w.u16((b.corpses.len() - start) as u16);
@@ -963,72 +965,76 @@ pub fn apply_snapshot(b: &mut Battle, bytes: &[u8], me: Option<u32>) -> Result<A
     {
         b.player = h.soldier as usize;
     }
-    for (s, brain) in b.soldiers.iter_mut().zip(&mut b.brains) {
+    for mut s in &mut b.soldiers {
         use crate::ai::Order;
         let flags = r.u8()?;
         let class = class_of(r.u8()?)?;
         let kills = r.u16()? as u32;
         let deaths = r.u16()? as u32;
-        if class_info(class).team != s.team {
+        if class_info(class).team != s.role.team {
             return Err(WireError::Bad("class of the other side"));
         }
-        s.class = class;
-        s.kills = kills;
-        s.deaths = deaths;
-        s.is_player = flags & 8 != 0;
-        s.captures = if s.is_player { r.u16()? } else { 0 };
+        s.role.class = class;
+        s.role.is_player = flags & 8 != 0;
+        *s.record = Record {
+            kills,
+            deaths,
+            captures: if s.role.is_player { r.u16()? } else { 0 },
+        };
         let order = flags >> 6;
         if order != 0 {
-            brain.leader = r.u16()? as usize;
-            if brain.leader >= n {
+            s.brain.leader = r.u16()? as usize;
+            if s.brain.leader >= n {
                 return Err(WireError::Bad("order leader"));
             }
         }
-        brain.order = match order {
+        s.brain.order = match order {
             1 => Some(Order::FollowMe),
             2 => Some(Order::Hold(Vec2::new(r.f32()?, r.f32()?))),
             3 => Some(Order::Charge),
             _ => None,
         };
-        s.alive = flags & 1 != 0;
-        if !s.alive {
-            s.mount = None;
+        s.vitals.alive = flags & 1 != 0;
+        if !s.vitals.alive {
+            s.saddle.mount = None;
             continue;
         }
         let pos = r.vec3()?;
         let vel = r.vec3_small()?;
         let yaw = r.f32()?;
-        s.prev_pos = if s.age > 0.0 { s.pos } else { pos };
-        s.prev_yaw = if s.age > 0.0 { s.yaw } else { yaw };
+        let m = &mut *s.motion;
+        let seen = s.vitals.age > 0.0;
+        m.prev_pos = if seen { m.pos } else { pos };
+        m.prev_yaw = if seen { m.yaw } else { yaw };
         // Teleports (deploying) are not interpolated.
-        if (s.prev_pos - pos).length() > 6.0 {
-            s.prev_pos = pos;
-            s.prev_yaw = yaw;
+        if (m.prev_pos - pos).length() > 6.0 {
+            m.prev_pos = pos;
+            m.prev_yaw = yaw;
         }
-        s.pos = pos;
-        s.vel = vel;
-        s.yaw = yaw;
-        s.age = s.age.max(0.001);
-        s.pitch = r.i16()? as f32 / 10000.0;
-        s.health = r.u16()? as f32 / 10.0;
-        s.action = get_action(&mut r)?;
-        s.ammo = r.u8()? as u32;
-        s.gait = advance_phase(s.gait, r.u16()? as f32 / 65535.0);
-        s.hurt_t = r.u8()? as f32 / 20.0;
-        s.shield_hp = r.u16()? as f32;
-        s.grounded = flags & 4 != 0;
-        s.wield = if flags & 16 != 0 {
+        m.pos = pos;
+        m.vel = vel;
+        m.yaw = yaw;
+        m.grounded = flags & 4 != 0;
+        m.pitch = r.i16()? as f32 / 10000.0;
+        s.vitals.age = s.vitals.age.max(0.001);
+        s.vitals.health = r.u16()? as f32 / 10.0;
+        s.hands.action = get_action(&mut r)?;
+        s.quiver.ammo = r.u8()? as u32;
+        m.gait = advance_phase(m.gait, r.u16()? as f32 / 65535.0);
+        s.vitals.hurt_t = r.u8()? as f32 / 20.0;
+        s.vitals.shield_hp = r.u16()? as f32;
+        s.hands.wield = if flags & 16 != 0 {
             Wield::Ranged
         } else {
             Wield::Melee
         };
-        s.loaded = flags & 32 != 0;
-        s.mount = if flags & 2 != 0 {
+        s.quiver.loaded = flags & 32 != 0;
+        s.saddle.mount = if flags & 2 != 0 {
             let heading = r.f32()?;
             let speed = r.i16()? as f32 / 100.0;
             let health = r.u16()? as f32;
             let gait = r.u16()? as f32 / 65535.0;
-            let old = s.mount.map(|m| (m.gait, m.trample_t));
+            let old = s.saddle.mount.map(|m| (m.gait, m.trample_t));
             let (before, trample_t) = old.unwrap_or((0.0, 0.0));
             Some(Mount {
                 health,
@@ -1070,7 +1076,7 @@ pub fn apply_snapshot(b: &mut Battle, bytes: &[u8], me: Option<u32>) -> Result<A
             pos,
             vel,
             owner,
-            team: b.soldiers[owner].team,
+            team: b.soldiers.at(owner).role.team,
             damage: 0.0,
             launch_speed: vel.length(),
             bolt,
@@ -1079,8 +1085,7 @@ pub fn apply_snapshot(b: &mut Battle, bytes: &[u8], me: Option<u32>) -> Result<A
     }
     let nfeed = r.u8()? as usize;
     let mut feed = Vec::with_capacity(nfeed);
-    let local = b.player;
-    let local_name = b.soldiers[local].name.clone();
+    let local_name = b.player().persona.name.clone();
     for _ in 0..nfeed {
         let killer = match team_of(r.u8()?)? {
             Some(team) => Some((r.str()?.to_string(), team)),
@@ -1108,12 +1113,12 @@ pub fn apply_snapshot(b: &mut Battle, bytes: &[u8], me: Option<u32>) -> Result<A
         events.push(get_event(&mut r, n, np)?);
     }
     if slow {
-        for s in &mut b.soldiers {
+        for mut s in &mut b.soldiers {
             let name = r.str()?;
-            if s.name != name {
-                s.name = name.to_string();
+            if s.persona.name != name {
+                s.persona.name = name.to_string();
             }
-            s.look = r.u32()?;
+            s.persona.look = r.u32()?;
         }
         let nc = r.u16()? as usize;
         let mut corpses = Vec::with_capacity(nc);
@@ -1256,17 +1261,18 @@ mod tests {
         assert_eq!(mirror.player, 3);
         assert_eq!(mirror.tickets, host.tickets);
         for (a, b) in mirror.soldiers.iter().zip(&host.soldiers) {
-            assert_eq!(a.alive, b.alive);
-            assert_eq!(a.class, b.class);
-            if a.alive {
-                assert!((a.pos - b.pos).length() < 1e-4);
+            assert_eq!(a.vitals.alive, b.vitals.alive);
+            assert_eq!(a.role.class, b.role.class);
+            if a.vitals.alive {
+                assert!((a.motion.pos - b.motion.pos).length() < 1e-4);
             }
         }
         for (a, b) in mirror.points.iter().zip(&host.points) {
             assert_eq!(a.owner, b.owner);
         }
         // Tick 200 is slow: names and the fallen came along.
-        assert_eq!(mirror.soldiers[0].name, host.soldiers[0].name);
+        let name = |b: &Battle| b.soldiers.at(0).persona.name.clone();
+        assert_eq!(name(&mirror), name(&host));
         assert_eq!(
             mirror.corpses.len(),
             host.corpses.len().min(MAX_CORPSES_SENT)
@@ -1286,7 +1292,7 @@ fn new_mounts_and_siege_fire_reach_the_mirror() {
     let i = b
         .soldiers
         .iter()
-        .position(|s| s.class == Class::CamelArcher)
+        .position(|s| s.role.class == Class::CamelArcher)
         .unwrap();
     let stone = crate::siege::Stone {
         from: Vec3::Y,
@@ -1297,12 +1303,12 @@ fn new_mounts_and_siege_fire_reach_the_mirror() {
     b.stone = Some(stone);
     let bytes = encode_snapshot(&b, 1, &[], &[Event::StoneImpact { pos: Vec3::ZERO }]);
     b.stone = None;
-    b.soldiers[i].class = Class::Archer;
+    b.soldiers.at_mut(i).role.class = Class::Archer;
     let applied = apply_snapshot(&mut b, &bytes, None).unwrap();
     assert_eq!(b.stone, Some(stone));
-    assert_eq!(b.soldiers[i].class, Class::CamelArcher);
+    assert_eq!(b.soldiers.at(i).role.class, Class::CamelArcher);
     assert_eq!(
-        b.soldiers[i].mount.unwrap().health,
+        b.soldiers.at(i).saddle.mount.unwrap().health,
         Class::CamelArcher.mount_health()
     );
     assert!(matches!(
@@ -1319,16 +1325,16 @@ fn command_and_light_reach_late_joiners_and_orders_clear() {
     let mut mirror = Battle::new(host.config);
     host.hour = Hour::Cycle;
     host.time = 950.;
-    host.soldiers[host.player].captures = 3;
-    host.soldiers[1].alive = true;
-    host.brains[1].leader = host.player;
+    host.soldiers.at_mut(host.player).record.captures = 3;
+    host.soldiers.at_mut(1).vitals.alive = true;
+    host.soldiers.at_mut(1).brain.leader = host.player;
     for order in [
         Some(Order::Hold(Vec2::new(1., -8.))),
         Some(Order::Charge),
         Some(Order::FollowMe),
         None,
     ] {
-        host.brains[1].order = order;
+        host.soldiers.at_mut(1).brain.order = order;
         let bytes = encode_snapshot(&host, 1, &[], &[]);
         apply_snapshot(&mut mirror, &bytes, None).unwrap();
         assert_eq!(mirror.hour, Hour::Cycle);

@@ -707,9 +707,10 @@ pub fn roster(ui: &mut Ui, world: &mut World, fonts: &mut Fonts, s: &crate::game
         },
     );
     let mut y = 86.;
-    for team in [b.player().team, b.player().team.enemy()] {
-        let army = || b.soldiers.iter().filter(|o| o.team == team);
-        let humans = || army().filter(|o| o.is_player);
+    let own = b.player().role.team;
+    for team in [own, own.enemy()] {
+        let army = || b.soldiers.iter().filter(|o| o.role.team == team);
+        let humans = || army().filter(|o| o.role.is_player);
         let n = humans().count();
         let caption = format!(
             "{}   ·   {} {}   ·   {} bots",
@@ -730,8 +731,8 @@ pub fn roster(ui: &mut Ui, world: &mut World, fonts: &mut Fonts, s: &crate::game
         );
         y += 27.;
         for player in humans().take(3) {
-            let name: String = player.name.chars().take(19).collect();
-            let status = if player.alive {
+            let name: String = player.persona.name.chars().take(19).collect();
+            let status = if player.vitals.alive {
                 "In battle"
             } else {
                 "Deploying"

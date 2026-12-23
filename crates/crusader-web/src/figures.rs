@@ -3,6 +3,7 @@
 use crusader_melee::puppet::{Cue, Hold, Puppet, Show};
 use crusader_melee::rig::rig;
 use crusader_sim::Battle;
+use crusader_sim::army::Fighter;
 use crusader_sim::soldier::*;
 use glam::{Quat, Vec2, Vec3};
 
@@ -48,14 +49,14 @@ fn hold(w: MeleeWeapon) -> (Hold, f32) {
     }
 }
 
-fn show(s: &Soldier) -> Show {
-    let stats = s.melee();
-    let back = Quat::from_rotation_y(-s.yaw);
-    let own = |p: Vec3| back * (p - s.pos) - Vec3::Y * s.rise();
+fn show(s: Fighter<'_>) -> Show {
+    let stats = s.role.melee();
+    let back = Quat::from_rotation_y(-s.motion.yaw);
+    let own = |p: Vec3| back * (p - s.motion.pos) - Vec3::Y * s.saddle.rise();
     if let Some((_, tip)) = s.lance_world() {
         return Show::Couched { tip: own(tip) };
     }
-    match s.action {
+    match s.hands.action {
         Action::Ready { dir, .. } | Action::Swing { dir, .. } => {
             let Some((hilt, tip)) = s.blade_world() else {
                 return Show::Idle;
@@ -63,7 +64,7 @@ fn show(s: &Soldier) -> Show {
             let (side, thrust) = side(dir);
             let (hilt, tip) = (own(hilt), own(tip));
             let blade = (tip - hilt).normalize_or(Vec3::NEG_Z);
-            match s.action {
+            match s.hands.action {
                 Action::Swing { t, .. } => Show::Strike {
                     side,
                     thrust,
@@ -87,6 +88,7 @@ fn show(s: &Soldier) -> Show {
         Action::Stagger { t, dur } => Show::Stagger { u: t / dur },
         Action::Aim { t } => Show::Aim {
             draw: s
+                .role
                 .info()
                 .ranged
                 .map_or(1.0, |r| (t / ranged_stats(r).draw).min(1.0)),
@@ -116,16 +118,18 @@ impl Figures {
             .zip(&mut self.all)
             .zip(out.chunks_exact_mut(block))
         {
-            let reborn = s.alive && f.fallen.is_some();
-            if reborn || f.class != Some(s.class) || (s.mount.is_some() && !f.mounted) {
+            let (class, motion, vitals) = (s.role.class, s.motion, s.vitals);
+            let mounted = s.saddle.mount.is_some();
+            let reborn = vitals.alive && f.fallen.is_some();
+            if reborn || f.class != Some(class) || (mounted && !f.mounted) {
                 *f = Figure {
-                    class: Some(s.class),
+                    class: Some(class),
                     ..Figure::default()
                 };
             }
-            f.mounted = s.mount.is_some();
-            if !s.alive {
-                if s.age == 0.0 {
+            f.mounted = mounted;
+            if !vitals.alive {
+                if vitals.age == 0.0 {
                     continue; // never took the field
                 }
                 let t = f.fallen.map_or(0.0, |x| x.0 + dt);
@@ -134,42 +138,43 @@ impl Figures {
                         b.corpses
                             .iter()
                             .rev()
-                            .find(|c| !c.horse && c.pos.distance_squared(s.pos) < 0.01)
+                            .find(|c| !c.horse && c.pos.distance_squared(motion.pos) < 0.01)
                             .map_or(Vec3::X, |c| c.fall)
                     },
                     |x| x.1,
                 );
                 f.fallen = Some((t, fall));
             }
-            if s.pos.distance_squared(eye) > far * far {
+            if motion.pos.distance_squared(eye) > far * far {
                 f.puppet.body.lift();
                 continue;
             }
-            let (hold, length) = hold(s.info().melee);
-            let ranged =
-                (s.wield == Wield::Ranged).then(|| s.info().ranged == Some(RangedWeapon::Crossbow));
+            let info = s.info();
+            let (hold, length) = hold(info.melee);
+            let ranged = (s.hands.wield == Wield::Ranged)
+                .then(|| info.ranged == Some(RangedWeapon::Crossbow));
             let cue = Cue {
-                pos: s.pos,
-                vel: s.vel,
-                yaw: s.yaw,
-                pitch: s.pitch,
-                grounded: s.grounded,
+                pos: motion.pos,
+                vel: motion.vel,
+                yaw: motion.yaw,
+                pitch: motion.pitch,
+                grounded: motion.grounded,
                 hold,
                 length,
-                shield: s.info().shield.is_some() && s.shield_hp > 0.0,
+                shield: info.shield.is_some() && vitals.shield_hp > 0.0,
                 ranged,
-                loaded: s.loaded,
-                mount: s.mount.map(|m| (m.heading, m.speed, m.gait)),
+                loaded: s.quiver.loaded,
+                mount: s.saddle.mount.map(|m| (m.heading, m.speed, m.gait)),
                 show: match f.fallen {
                     Some((t, fall)) => Show::Dead { t, fall },
-                    None => show(s),
+                    None => show(s.fighter()),
                 },
             };
             let m = f.puppet.update(&cue, dt);
             out[0] = 1.0;
-            out[1..4].copy_from_slice(&s.pos.to_array());
+            out[1..4].copy_from_slice(&motion.pos.to_array());
             out[4] = (f.puppet.body.steps % 4096) as f32;
-            out[5..8].copy_from_slice(&(f.puppet.body.joints.neck - s.pos).to_array());
+            out[5..8].copy_from_slice(&(f.puppet.body.joints.neck - motion.pos).to_array());
             for (m, o) in m.iter().zip(out[HEAD..].as_chunks_mut::<16>().0) {
                 o.copy_from_slice(&m.to_cols_array());
             }

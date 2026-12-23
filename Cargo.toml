@@ -25,6 +25,8 @@ settings-core = { git = "https://github.com/moritzbrantner/settings", branch = "
 input-bindings-core = { git = "https://github.com/moritzbrantner/input-bindings", branch = "main" }
 # Server-authoritative multiplayer: hosted matches over WebTransport, the wire frames, reconnects.
 game-server = { git = "https://github.com/moritzbrantner/game-server", branch = "main", default-features = false }
+# The soldiers' storage, used alone: nothing else of Bevy comes with it.
+bevy_ecs = { version = "0.20.1", default-features = false, features = ["std"] }
 glam = "0.34.1"
 
 [workspace.lints.rust]

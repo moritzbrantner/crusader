@@ -120,7 +120,7 @@ impl Remote {
         }
         self.input.controls = c;
         // Deployed: stop asking.
-        if battle.player().alive && battle.player().is_player {
+        if battle.player().vitals.alive && battle.player().role.is_player {
             self.input.spawn = None;
         }
         self.send_t += dt;
