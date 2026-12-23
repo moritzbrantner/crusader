@@ -3,12 +3,14 @@ import init, { Greybox, choices } from "wasm";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { audio } from "./noise.js";
 import { Joints, Steed, dress, embody, shaftGeometry } from "../fighters.js";
+import { Screen } from "../screen.js";
 
 const $ = (id) => document.getElementById(id);
 const vec = (a) => new T.Vector3(...a);
 const canvas = $("view"),
   dial = $("dial").getContext("2d");
-const renderer = new T.WebGLRenderer({ canvas, antialias: true });
+const renderer = new T.WebGLRenderer({ canvas, antialias: false }),
+  screen = new Screen(renderer);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = T.PCFShadowMap;
 /** The bare yard, and what is on screen: the yard or a battlefield from the game. */
@@ -1459,7 +1461,7 @@ function draw(dt) {
   sparkMesh.count = n;
   sparkMesh.instanceMatrix.needsUpdate = true;
   if (sparkMesh.instanceColor) sparkMesh.instanceColor.needsUpdate = true;
-  renderer.render(scene, camera);
+  screen.render(scene, camera);
   for (let i = pops.length; i--; ) {
     const p = pops[i];
     p.age += Math.max(dt, 0.004);

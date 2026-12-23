@@ -2,6 +2,7 @@ import * as T from "three";
 import init, { Game, options } from "./wasm/crusader_web.js";
 import { Soundscape } from "./audio.js";
 import { arsenal } from "./fighters.js";
+import { Screen } from "./screen.js";
 import { Field, ready as sceneryReady } from "./world.js";
 
 const $ = (id) => document.getElementById(id);
@@ -9,7 +10,7 @@ const canvas = $("field"),
   camera = new T.PerspectiveCamera(54, 1, 0.05, 900);
 const keys = new Set(),
   motion = new T.Vector2();
-let game, world, assets, renderer, state, choices, config;
+let game, world, assets, renderer, screen, state, choices, config;
 let menu = true,
   paused = false,
   watch = false,
@@ -843,7 +844,7 @@ function loop(t) {
       audio.listen(camera.position, camera.getWorldDirection(ahead));
       audio.time(speed);
     }
-    renderer.render(world.scene, camera);
+    screen.render(world.scene, camera);
     if (!menu && !hidden) hud();
     if (state.winner !== null) {
       ended += dt;
@@ -874,9 +875,10 @@ async function start() {
   restoreSetup();
   renderer = new T.WebGLRenderer({
     canvas,
-    antialias: true,
+    antialias: false,
     powerPreference: "high-performance",
   });
+  screen = new Screen(renderer);
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = T.PCFShadowMap;
   renderer.toneMapping = T.ACESFilmicToneMapping;
