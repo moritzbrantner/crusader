@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Rebuilds every figure and its materials: art/figures/pack.sh
+# Garments that were cut anew have to fall first: drape.sh.
 # Needs Blender 5.3, Python with numpy and Pillow, and gltf-transform (npm i -g @gltf-transform/cli).
 set -euo pipefail
 cd "$(dirname "$0")"

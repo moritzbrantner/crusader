@@ -26,7 +26,7 @@ Built on the owner's stack:
 | Rendering | [render-engine](https://github.com/moritzbrantner/render-engine) | PBR with cascaded sun shadows, the physical sky, distance fog, drifting cloud shadows, softly blended ground textures, GPU-generated grass with irregular patches, the sea's water material, foliage wind and translucency, GPU skinning, GPU particles (blood, sparks, dust, smoke), the HUD overlay |
 | Kits | render-engine-kits | asset-tooling kits read into the engine: KTX2 (Basis) textures, LOD chains, foliage presets |
 | Assets | [asset-tooling](https://github.com/moritzbrantner/asset-tooling) | the warhorse's rig, gaits and tack (greyhaven-mounts), greyhaven oaks, woodland bushes and limestone rocks (through render-engine-kits, with LOD chains and the foliage treatment), the sandstone kit's wall, window, door and corner modules for the houses, Poly Haven ground and masonry surfaces |
-| Made here | `art/` | soldiers, armour, arms and horse in Blender (`art/figures`, on MakeHuman's CC0 body), the browser's scenery (`art/scenery`) and the sounds, mixed from CC0 recordings (`art/audio`) |
+| Made here | `art/` | soldiers, armour, arms and horse in Blender (`art/figures`, on MakeHuman's CC0 body, their clothes draped by the NeDO cloth solver), what they move by, cut from recordings (`art/motion`), the browser's scenery (`art/scenery`) and the sounds, mixed from CC0 recordings (`art/audio`) |
 | Figures | [art/figures](art/figures) | the game's own soldiers, arms, armour and skeleton, one model a class at three levels of detail, and the warhorse's body; posed by `crusader-melee` around the blade the simulation strikes with |
 | Procedural | [rust-kernels](https://github.com/moritzbrantner/rust-kernels) | `noise-kernels` simplex fields and `hash-kernels` keys shaping each battlefield |
 | Audio | [game-audio](https://github.com/moritzbrantner/game-audio) | the spatial sound director on kira, its volume buses for the options |
@@ -265,6 +265,7 @@ crates/crusader-client  the game: window and input, menus and HUD, the campaign,
 crates/crusader-melee   the skeleton and the puppets: where every joint of a soldier is for what
                         he is doing, in the browser and on the desktop
 art/figures             builds the soldiers' and horse's models, textures and skeleton
+art/motion              cuts recorded motion into what the figures play (motion.bin)
 scripts/                fetch-kits.sh (asset-tooling releases), import-textures.py (Poly Haven
                         sets from asset-tooling's canonical sources)
 ```

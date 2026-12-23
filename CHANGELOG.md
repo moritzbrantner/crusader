@@ -9,9 +9,15 @@
   strikes with. Both clients draw them. Blows reach as far as the weapons shown.
 - Gave every figure arms that move as arms can: the weapon leads, fists stay on the haft, and
   elbows, wrists and trunk settle where they are at ease. Blows twist the body, and the dead
-  fall as active ragdolls with soft joint limits, dropping what they held. Legs step at a
-  human pace with hips and arms going along. Riders are thrown from a falling horse, men
-  bowled over by one, and both get up again.
+  fall as active ragdolls with soft joint limits, dropping what they held. Riders are thrown
+  from a falling horse, men bowled over by one, and both get up again.
+- Bodies move by recorded motion: walking, jogging, running, sidesteps, steps back, stances,
+  footwork and body of every cut and thrust, and getting up off the ground come from motion
+  capture and a CC0 animation library, blended by speed and by the side the blade comes from.
+  Feet stay where they stand, and the hands still go where the weapon is steered.
+- Coats, robes and cloaks are cloth. Each garment was cut roomy and fell once on its wearer in
+  a simulation, which gives it its folds; in the fight it swings, opens at its slits, drapes
+  over the saddle and settles on the ground. Mail collars lie on the shoulders.
 - Rebuilt the browser's battlefields: camps, palisades, stone towns, vegetation, ground,
   sky and effects. First person shows your own arms and weapon.
 - Replaced every sound with layered CC0 recordings and gave the browser a spatial mixer.
