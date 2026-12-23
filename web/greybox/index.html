@@ -244,6 +244,74 @@
         transform: translate(-50%, -50%);
         text-shadow: 0 0 4px #fff;
       }
+      /* The slash viewer. */
+      #studyNames span {
+        position: fixed;
+        color: #fff;
+        font-weight: 600;
+        text-shadow:
+          0 0 2px #1b1712,
+          0 1px 4px #1b1712;
+        pointer-events: none;
+      }
+      #study {
+        position: fixed;
+        left: 50%;
+        top: 50%;
+        transform: translate(-50%, -50%);
+        width: 196px;
+        padding: 10px 12px;
+        background: var(--panel);
+        border-radius: 8px;
+        text-align: center;
+      }
+      #study.aside {
+        left: auto;
+        right: 12px;
+        transform: translate(0, -50%);
+      }
+      #studyDial {
+        display: block;
+        width: 148px;
+        height: 148px;
+        margin: 0 auto 4px;
+        cursor: grab;
+        touch-action: none;
+      }
+      #studySide {
+        font-weight: 600;
+        font-variant-numeric: tabular-nums;
+      }
+      #study label {
+        margin: 6px 0;
+        text-align: left;
+      }
+      #study label.row {
+        grid-template-columns: 1fr 112px;
+      }
+      @media (width < 700px) {
+        #study,
+        #study.aside {
+          inset: auto 0 0;
+          transform: none;
+          width: auto;
+          display: grid;
+          grid-template-columns: 132px 1fr;
+          column-gap: 14px;
+          border-radius: 0;
+        }
+        #studyDial {
+          width: 132px;
+          height: 132px;
+          grid-row: span 7;
+        }
+        #study .buttons {
+          grid-column: 1 / -1;
+        }
+        body:has(#study:not([hidden])) #hint {
+          display: none;
+        }
+      }
       #hint {
         position: fixed;
         right: 16px;
@@ -274,6 +342,67 @@
     <div id="score"></div>
     <div id="coach"></div>
     <div id="hint"></div>
+    <div id="studyNames" hidden></div>
+    <section id="study" aria-label="Slash viewer" hidden>
+      <svg id="studyDial" viewBox="-60 -60 120 120" aria-hidden="true">
+        <circle r="50" fill="#fff" stroke="#b9bfc3" />
+        <path
+          d="M0-50V-44M50 0H44M0 50V44M-50 0H-44M35.4-35.4 31.1-31.1M35.4 35.4 31.1 31.1M-35.4 35.4-31.1 31.1M-35.4-35.4-31.1-31.1"
+          stroke="#5d666d"
+        />
+        <circle r="2.5" fill="#1f2428" />
+        <g id="studyHand">
+          <path
+            d="M0-46V34M-7 25 0 35 7 25"
+            fill="none"
+            stroke="#2f6fb3"
+            stroke-width="4"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+          <circle cy="-46" r="8" fill="#2f6fb3" />
+        </g>
+      </svg>
+      <div id="studySide"></div>
+      <label
+        >Side it comes from
+        <input id="studyAngle" type="range" min="0" max="359" step="1"
+      /></label>
+      <label class="check"
+        ><input id="studyRound" type="checkbox" /> Go round the circle</label
+      >
+      <label class="check"
+        ><input id="studyStab" type="checkbox" /> Stab instead</label
+      >
+      <label class="row"
+        >Weapon
+        <select id="studyKit"></select
+      ></label>
+      <label class="row"
+        >Speed
+        <select id="studySpeed">
+          <option value="1">Full</option>
+          <option value="0.5">Half</option>
+          <option value="0.25" selected>Quarter</option>
+          <option value="0.1">Tenth</option>
+        </select></label
+      >
+      <label class="row"
+        >View
+        <select id="studyViews">
+          <option value="four">Four at once</option>
+          <option value="front">Front</option>
+          <option value="right">His right</option>
+          <option value="back">Behind</option>
+          <option value="left">His left</option>
+          <option value="above">Above</option>
+        </select></label
+      >
+      <div class="buttons">
+        <button id="studyPause">Pause</button
+        ><button id="studyClose">Menu</button>
+      </div>
+    </section>
     <section id="panel">
       <h1>Combat greybox</h1>
       <p>Stick figures, real rules. Change anything, then fight.</p>
@@ -342,6 +471,9 @@
       <div class="buttons"><button class="main" id="fight">Fight</button></div>
       <div class="buttons">
         <button id="watch">Watch the bots fight</button>
+      </div>
+      <div class="buttons">
+        <button id="open">Look at slashes from every side</button>
       </div>
       <h2>How to fight</h2>
       <dl>

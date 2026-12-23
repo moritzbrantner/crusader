@@ -23,6 +23,10 @@
   however the weapon lies in the fist. Arms no longer pass through each other or the blade
   through the free arm, an arm that has got itself into a knot unwinds, and chest and hips turn
   no further in a blow than a spine allows.
+- The greybox has a slash viewer (`greybox.html?study`): turn a slash to any side round the
+  circle and see it from four sides at once, in slow motion, with every weapon.
+- Slashes from below are drawn back to a low guard a wrist can hold. They hit from every
+  distance a sword reaches.
 - Coats, robes and cloaks are cloth. Each garment was cut roomy and fell once on its wearer in
   a simulation, which gives it its folds; in the fight it swings, opens at its slits, drapes
   over the saddle and settles on the ground. Mail collars lie on the shoulders.

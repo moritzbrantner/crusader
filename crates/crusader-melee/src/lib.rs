@@ -473,11 +473,17 @@ impl Fighter {
             return (hand, (at - hand).normalize());
         }
         let s = self.tilt() * self.side.extend(0.0);
-        let back = (105.0 - 38.0 * (-self.side.y).max(0.0)).to_radians();
+        let back = (105.0 - 25.0 * (-self.side.y).max(0.0)).to_radians();
         let blade = f * back.cos() + s * back.sin();
         let axis = s.cross(f).normalize();
         let arm = Quat::from_axis_angle(axis, 0.78) * blade;
-        (self.socket() + arm * 0.4, blade)
+        (self.socket() + arm * 0.4 + self.low(), blade)
+    }
+
+    /// A blow that rises is drawn back to a low guard: the fist beside and ahead of the hip, where
+    /// a wrist can hold the blade down and back.
+    fn low(&self) -> Vec3 {
+        Vec3::new(0.02, -0.08, -0.25) * (-self.side.y).max(0.0)
     }
 
     /// Hand and blade covering the dial's side: the blade stands across the line from the
@@ -968,7 +974,13 @@ impl Fighter {
         self.hand += go.clamp_length_max(HASTE * dt);
         // Quick at first, easing onto the line.
         let gap = self.blade.angle_between(blade);
-        self.blade = rotate_toward(self.blade, blade, turn * dt * (gap * 3.0).clamp(0.15, 1.0));
+        // From point up to point down it goes forward, not over his head and through his back.
+        let way = if gap > 2.0 && blade.y < -0.5 {
+            Vec3::new(0.25, -0.2, -0.95).normalize()
+        } else {
+            blade
+        };
+        self.blade = rotate_toward(self.blade, way, turn * dt * (gap * 3.0).clamp(0.15, 1.0));
     }
 
     /// A cut: the blade turns about the shoulder, the hand leading it early and trailing late.
@@ -1007,7 +1019,8 @@ impl Fighter {
         let past = cut.swept - cut.front;
         let (lead, stretch) = arm_at(past, cut.front);
         let arm = Quat::from_axis_angle(cut.axis, lead) * self.blade;
-        let hand = self.socket() + arm * stretch;
+        let low = self.low() * (1.0 - smooth(cut.swept / cut.front));
+        let hand = self.socket() + arm * stretch + low;
         self.hand += (hand - self.hand) * (1.0 - (-60.0 * dt).exp());
         past >= FOLLOW
     }
@@ -1379,7 +1392,9 @@ impl Fighter {
                 let go = (whole - done).max(0.0) * k as f32 / 20.0;
                 let blade = Quat::from_axis_angle(axis, go) * blade;
                 let (lead, stretch) = arm_at(done + go - front, front);
-                let hand = self.socket() + Quat::from_axis_angle(axis, lead) * blade * stretch;
+                let low = self.low() * (1.0 - smooth((done + go) / front));
+                let hand =
+                    self.socket() + Quat::from_axis_angle(axis, lead) * blade * stretch + low;
                 self.base() + self.turn() * (hand + blade * self.kit.blade)
             })
             .collect()

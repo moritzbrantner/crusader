@@ -38,7 +38,7 @@ pub fn choices() -> String {
 impl Greybox {
     /// `setup` is JSON: kit, friend_kit and foe_kit (indices, or null for mixed arms), mode, skill, allies,
     /// foes, horse (the player rides), foe_horse (so do his foes), all (everyone for himself), watch (a mind in the player's place as well), rounds
-    /// (the fallen stay down until one side stands), seed. With `army` the sides are drawn up in
+    /// (the fallen stay down until one side stands), alone (nobody to fight), seed. With `army` the sides are drawn up in
     /// ranks, `archers` of every hundred men shoot and `riders` ride, and mixed arms are each host's own.
     #[wasm_bindgen(constructor)]
     pub fn new(setup: &str) -> Self {
@@ -98,7 +98,11 @@ impl Greybox {
             KITS[own.unwrap_or((k * 5 + seed as usize * 3) % KITS.len()) % KITS.len()]
         };
         let ours = 1 + count("allies").min(9);
-        let theirs = count("foes").clamp(1, 10);
+        let theirs = if yes("alone") {
+            0
+        } else {
+            count("foes").clamp(1, 10)
+        };
         let n = ours + theirs;
         let mounted = yes("horse")
             || yes("foe_horse")
