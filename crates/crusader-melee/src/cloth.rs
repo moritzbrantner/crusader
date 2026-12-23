@@ -257,13 +257,18 @@ impl Cloth {
                     self.at[i][k] += by;
                 }
                 if let Some(o) = beside(i) {
-                    let (least, most) = if slit(i) { (0.15, 3.5) } else { (0.6, 1.45) };
                     for k in 1..NODES {
+                        // A slit opens more the further down, and gives way to the wind.
+                        let (least, most, firm) = if slit(i) {
+                            (0.15, 1.0 + 0.5 * k as f32, 0.1)
+                        } else {
+                            (0.6, 1.45, 0.5)
+                        };
                         let wide = c.rest[i][k].distance(c.rest[o][k]);
                         let d = self.at[o][k] - self.at[i][k];
                         let now = d.length().max(1e-5);
                         let want = now.clamp(wide * least, wide * most);
-                        let by = d * ((now - want) / now * 0.5);
+                        let by = d * ((now - want) / now * firm);
                         self.at[i][k] += by;
                         self.at[o][k] -= by;
                     }
@@ -409,13 +414,23 @@ mod tests {
     }
 
     #[test]
-    fn a_runner_s_coat_streams_behind_him() {
-        let (body, cloth) = wears(Vec3::new(0.0, 0.0, -5.2), None, 2.0);
-        let behind = |i: usize| cloth.fall(i)[3].z - body.joints.pelvis.z;
-        let both = behind(3).min(behind(4));
+    fn a_runner_s_coat_streams_behind_him_and_closes_when_he_stands() {
+        let gone = |speed: f32| {
+            let mut all = 0.0;
+            for frames in 100..150 {
+                let vel = Vec3::new(0.0, 0.0, -speed);
+                let (body, cloth) = wears(vel, None, frames as f32 / 60.0);
+                all += cloth.fall(3)[3].z + cloth.fall(4)[3].z - 2.0 * body.joints.pelvis.z;
+            }
+            all / 100.0
+        };
+        let (still, running) = (gone(0.0), gone(5.2));
         assert!(
-            both > 0.22,
-            "standing it hangs 0.13 m behind him, now {both:.2}"
+            running > still + 0.08,
+            "standing it hangs {still:.2} m behind him, running {running:.2}"
         );
+        let (_, cloth) = wears(Vec3::ZERO, None, 3.0);
+        let gape = cloth.fall(0)[3].distance(cloth.fall(SKIRTS - 1)[3]);
+        assert!(gape < 0.4, "standing the coat gapes {gape:.2} m");
     }
 }
