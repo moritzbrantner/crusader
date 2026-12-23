@@ -32,9 +32,6 @@ pub const FAR: f32 = 55.0;
 pub const STRIDE: u32 = 4;
 /// An enemy this close ends the strides, metres.
 pub const CONTACT: f32 = 6.0;
-/// A soldier who has just taken the field may stand in somebody else until the physics parts
-/// them; he strides once that is over, seconds.
-pub const SETTLED: f32 = 1.0;
 /// How far open ground keeps from walls, steps and great rocks, metres: the longest stride (a
 /// gallop's 0.6), a rider's girth and the rounding to a navigation cell. A trunk or a crate does
 /// not close the ground: the sweep stops at it or slides round, and the glide cuts that corner
@@ -195,12 +192,12 @@ mod tests {
         })
     }
 
-    /// Everyone who has settled in the field: id, feet, the way of the last tick, ticks left of
+    /// Everyone alive: id, feet, the way of the last tick, ticks left of
     /// its stride, mounted.
     fn living(b: &mut Battle) -> Vec<(u32, Vec3, Vec3, u32, bool)> {
         b.soldiers
             .marchers()
-            .filter(|s| s.vitals.alive && s.vitals.age > SETTLED)
+            .filter(|s| s.vitals.alive)
             .map(|s| {
                 let (m, mounted) = (&*s.motion, s.saddle.mount.is_some());
                 (s.role.id, m.pos, m.pos - m.prev_pos, s.stride.left, mounted)

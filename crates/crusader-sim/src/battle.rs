@@ -13,7 +13,7 @@ use crate::maps::{self, MapId, MapSpec};
 use crate::march::Batch;
 use crate::maths::Exact;
 use crate::nav::Nav;
-use crate::physics::Physics;
+use crate::physics::{Physics, RIDER_RADIUS, SOLDIER_RADIUS};
 use crate::rng::Rng;
 use crate::soldier::*;
 use crate::stride::Open;
@@ -467,7 +467,7 @@ impl Battle {
             if i != battle.player {
                 let role = *battle.soldiers.at(i).role;
                 let camp = role.class.mounted().then_some(battle.points.len());
-                let spot = battle.pick_spawn(role.team, camp);
+                let spot = battle.pick_spawn(role.team, camp, role.class.mounted());
                 battle.spawn(i, spot);
             }
         }
@@ -498,7 +498,7 @@ impl Battle {
         out
     }
 
-    fn pick_spawn(&mut self, team: Team, choice: Option<usize>) -> Vec3 {
+    fn pick_spawn(&mut self, team: Team, choice: Option<usize>, mounted: bool) -> Vec3 {
         let options = self.spawn_options(team);
         let (_, at, _) = match choice.and_then(|c| options.iter().find(|o| o.0 == c)) {
             Some(o) => *o,
@@ -513,7 +513,51 @@ impl Battle {
         };
         let jitter = Vec2::new(self.rng.range(-7.0, 7.0), self.rng.range(-7.0, 7.0));
         let p = self.nav.nearest_walkable(Vec2::new(at.x, at.z) + jitter);
-        Vec3::new(p.x, self.terrain.height(p.x, p.y) + 0.05, p.y)
+        self.free_ground(
+            p,
+            if mounted {
+                RIDER_RADIUS
+            } else {
+                SOLDIER_RADIUS
+            },
+        )
+    }
+
+    /// The nearest place to `p` where somebody of `radius` can stand and walk away from.
+    fn free_ground(&self, p: Vec2, radius: f32) -> Vec3 {
+        // On a slope the round foot of a capsule touches uphill of its middle.
+        let feet = |p: Vec2| {
+            let slope = self.terrain.normal(p.x, p.y).y.max(0.5);
+            let clear = radius * (1.0 / slope - 1.0) + 0.03;
+            Vec3::new(p.x, self.terrain.height(p.x, p.y) + clear, p.y)
+        };
+        let free = |p: Vec2| {
+            // Every banner and camp can be reached from one another, a walled-in yard cannot.
+            // The field's edge would put him back inside on his first step.
+            p.abs().max_element() < self.spec.play_half
+                && self.nav.is_walkable(p)
+                && self.nav.distance(self.base_fields[0], p).is_some()
+                && self.physics.is_free(feet(p), radius)
+                // In mid-stride a soldier is still behind his capsule.
+                && self.soldiers.stands().all(|s| {
+                    let theirs = if s.role.class.mounted() { RIDER_RADIUS } else { SOLDIER_RADIUS };
+                    let apart = s.motion.pos - feet(p);
+                    !s.vitals.alive
+                        || apart.y.abs() > crate::physics::SOLDIER_HEIGHT
+                        || Vec2::new(apart.x, apart.z).length() > radius + theirs
+                })
+        };
+        // Ring after ring outward, a man's width apart.
+        const WIDTH: f32 = 0.7;
+        let ring = |k: usize| {
+            let around = (6 * k).max(1);
+            (0..around).map(move |n| {
+                let turn = n as f32 / around as f32 * std::f32::consts::TAU;
+                p + Vec2::from_angle(turn) * (k as f32 * WIDTH)
+            })
+        };
+        let spot = (0..60).flat_map(ring).find(|p| free(*p));
+        feet(spot.unwrap_or(p))
     }
 
     pub(crate) fn spawn(&mut self, i: usize, at: Vec3) {
@@ -570,9 +614,9 @@ impl Battle {
         self.physics.set_soldier_radius(
             id,
             if class.mounted() {
-                0.62
+                RIDER_RADIUS
             } else {
-                crate::physics::SOLDIER_RADIUS
+                SOLDIER_RADIUS
             },
         );
         self.physics.add_soldier(id, at);
@@ -604,7 +648,7 @@ impl Battle {
         } else {
             choice
         };
-        let at = self.pick_spawn(team, Some(choice));
+        let at = self.pick_spawn(team, Some(choice), class.mounted());
         self.spawn(p, at);
         true
     }
@@ -1803,8 +1847,9 @@ impl Battle {
                     continue;
                 }
                 if s.vitals.respawn_at <= self.time && s.record.deaths > 0 {
-                    let camp = s.role.class.mounted().then_some(self.points.len());
-                    let spot = self.pick_spawn(team, camp);
+                    let mounted = s.role.class.mounted();
+                    let camp = mounted.then_some(self.points.len());
+                    let spot = self.pick_spawn(team, camp, mounted);
                     self.spawn(i, spot);
                     any = true;
                 }

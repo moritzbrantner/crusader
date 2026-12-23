@@ -13,7 +13,7 @@ use physics_engine::BodyId;
 use physics_engine::CollisionLayers3d;
 use physics_engine::approximate::{
     Autostep, Body, CharacterMove, CharacterMoveResult, CharacterSettings, Config, HeightfieldDesc,
-    Material, Quaternion, QueryFilter, RayCast, Shape, Vector, World,
+    Material, Quaternion, QueryFilter, QueryPose, RayCast, Shape, Vector, World,
 };
 
 use crate::layout::Layout;
@@ -26,6 +26,8 @@ const SCENERY: u32 = 1;
 const SOLDIERS: u32 = 2;
 
 pub const SOLDIER_RADIUS: f32 = 0.32;
+/// A rider's, with his horse.
+pub const RIDER_RADIUS: f32 = 0.62;
 pub const SOLDIER_HEIGHT: f32 = 1.8;
 
 /// The most threads that move soldiers in this process, whatever number of battles it fights.
@@ -195,6 +197,22 @@ impl Physics {
             .add_character(handle, self.settings)
             .expect("soldier character is valid");
         self.soldiers.insert(id, handle);
+    }
+
+    /// Whether a soldier of `radius` can stand with his feet at `feet`: not in the ground, a wall,
+    /// a trunk or anybody else.
+    pub fn is_free(&self, feet: Vec3, radius: f32) -> bool {
+        let pose = QueryPose {
+            // The gap the engine keeps around a character is not anybody else's either.
+            shape: Self::capsule(radius + self.settings.offset),
+            position: vector(feet + Vec3::Y * (SOLDIER_HEIGHT / 2.0 + self.settings.offset)),
+            orientation: Quaternion(0.0, 0.0, 0.0, 1.0),
+        };
+        let mut hits = Vec::new();
+        let asked = self
+            .world
+            .overlap_shape(pose, QueryFilter::default(), &mut hits);
+        asked.is_ok() && hits.is_empty()
     }
 
     pub fn remove_soldier(&mut self, id: u32) {

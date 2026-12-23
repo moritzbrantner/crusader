@@ -71,7 +71,6 @@ impl Battle {
             } else if (self.ticks + u64::from(step.id)).is_multiple_of(u64::from(STRIDE))
                 && m.grounded
                 && m.vel.y <= 0.0
-                && s.vitals.age > stride::SETTLED
                 // Somebody flung faster than any horse is out of his own control.
                 && Vec2::new(m.vel.x, m.vel.z).length() < GALLOP * 1.01
                 && climb < stride::CLIMB
