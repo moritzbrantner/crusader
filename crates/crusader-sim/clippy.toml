@@ -1,0 +1,21 @@
+# A battle comes out alike to the bit on every machine; these do not. See src/maths.rs.
+disallowed-methods = [
+    { path = "f32::sin", replacement = "crate::maths::Exact::sine" },
+    { path = "f32::cos", replacement = "crate::maths::Exact::cosine" },
+    { path = "f32::sin_cos", replacement = "crate::maths::Exact::sine_cosine" },
+    { path = "f32::atan2", replacement = "crate::maths::Exact::angle" },
+    { path = "f32::atan", replacement = "crate::maths::Exact::arctangent" },
+    { path = "f32::powf", replacement = "crate::maths::Exact::power" },
+    { path = "f32::exp", replacement = "crate::maths::Exact::exponential" },
+    { path = "f32::tan", reason = "add it to crate::maths" },
+    { path = "f32::asin", reason = "add it to crate::maths" },
+    { path = "f32::acos", reason = "add it to crate::maths" },
+    { path = "f32::ln", reason = "add it to crate::maths" },
+    { path = "f32::log2", reason = "add it to crate::maths" },
+    { path = "f32::log10", reason = "add it to crate::maths" },
+    { path = "f32::exp2", reason = "add it to crate::maths" },
+    { path = "f32::cbrt", reason = "add it to crate::maths" },
+    { path = "f32::hypot", reason = "add it to crate::maths" },
+    { path = "f32::mul_add", reason = "a machine without it rounds twice" },
+    { path = "glam::Quat::mul_vec3", reason = "use crate::maths::Turn" },
+]

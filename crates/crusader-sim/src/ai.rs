@@ -13,6 +13,7 @@ use glam::{Vec2, Vec3};
 use crate::Team;
 use crate::army::{Fighter, Soldier};
 use crate::battle::{Battle, POINT_RADIUS, team_index};
+use crate::maths::Exact;
 use crate::rng::Rng;
 use crate::soldier::*;
 
@@ -106,7 +107,7 @@ const DT: f32 = crate::battle::TICK;
 
 fn angle_to(from: Vec3, to: Vec3) -> f32 {
     let d = to - from;
-    (-d.x).atan2(-d.z)
+    (-d.x).angle(-d.z)
 }
 
 fn wrap(a: f32) -> f32 {
@@ -484,7 +485,7 @@ pub(crate) fn think(b: &Battle, me: Soldier<'_>, rng: &mut Rng) -> (Brain, Contr
         let (field, goal) = if let Some(Order::FollowMe) = brain.order {
             // Close about the player, a few paces behind.
             let leader = b.soldiers.at(brain.leader).motion;
-            let back = Vec2::new(leader.yaw.sin(), leader.yaw.cos());
+            let back = Vec2::new(leader.yaw.sine(), leader.yaw.cosine());
             (
                 usize::MAX,
                 Vec2::new(leader.pos.x, leader.pos.z) + back * 4.0 + brain.slot * 0.5,
@@ -528,7 +529,7 @@ pub(crate) fn think(b: &Battle, me: Soldier<'_>, rng: &mut Rng) -> (Brain, Contr
             };
             if let Some(d) = dir {
                 want = d;
-                face = Some((-d.x).atan2(-d.y));
+                face = Some((-d.x).angle(-d.y));
             }
             let far_from_enemy = brain.target.is_none();
             c.sprint = far_from_enemy && to_goal.length() > 25.0;
@@ -581,8 +582,8 @@ pub(crate) fn think(b: &Battle, me: Soldier<'_>, rng: &mut Rng) -> (Brain, Contr
     brain.pitch += (face_pitch - brain.pitch) * 0.2;
     c.yaw = brain.yaw;
     c.pitch = brain.pitch;
-    let fwd = Vec2::new(-c.yaw.sin(), -c.yaw.cos());
-    let right = Vec2::new(c.yaw.cos(), -c.yaw.sin());
+    let fwd = Vec2::new(-c.yaw.sine(), -c.yaw.cosine());
+    let right = Vec2::new(c.yaw.cosine(), -c.yaw.sine());
     let w = if want.length() > 1.0 {
         want.normalize()
     } else {
@@ -593,7 +594,7 @@ pub(crate) fn think(b: &Battle, me: Soldier<'_>, rng: &mut Rng) -> (Brain, Contr
         // A horse is steered, not walked: rein toward the wanted way, pace by how far off it is.
         let moving = want.length() > 0.15;
         let desired = if moving {
-            (-want.x).atan2(-want.y)
+            (-want.x).angle(-want.y)
         } else {
             m.heading
         };
@@ -623,7 +624,7 @@ pub fn ballistic(speed: f32, dx: f32, dy: f32, g: f32) -> Option<f32> {
     if disc < 0.0 || dx < 1e-3 {
         return None;
     }
-    Some(((v2 - disc.sqrt()) / (g * dx)).atan())
+    Some(((v2 - disc.sqrt()) / (g * dx)).arctangent())
 }
 
 /// A rider's fight with `t`: lancers charge through and wheel about, sabre riders cut as they
@@ -647,7 +648,7 @@ fn ride(
     let to = t.motion.pos - me.motion.pos;
     let dist = Vec2::new(to.x, to.z).length();
     let dir2 = Vec2::new(to.x, to.z).normalize_or_zero();
-    let heading = Vec2::new(-m.heading.sin(), -m.heading.cos());
+    let heading = Vec2::new(-m.heading.sine(), -m.heading.cosine());
     let skill = brain.skill;
     let archer = info.ranged.is_some() && me.quiver.ammo + me.quiver.loaded as u32 > 0;
     if archer {
@@ -697,7 +698,7 @@ fn ride(
                 _ => {}
             }
         } else {
-            *face = Some((-want.x).atan2(-want.y));
+            *face = Some((-want.x).angle(-want.y));
         }
         return true;
     }

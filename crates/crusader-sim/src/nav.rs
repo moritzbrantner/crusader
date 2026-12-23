@@ -5,6 +5,7 @@
 use glam::Vec2;
 
 use crate::layout::Layout;
+use crate::maths::Exact;
 use crate::terrain::Terrain;
 
 pub const NAV_CELL: f32 = 2.0;
@@ -224,7 +225,7 @@ impl Nav {
         for r in 1..30 {
             for k in 0..(8 * r) {
                 let a = k as f32 / (8 * r) as f32 * std::f32::consts::TAU;
-                let q = p + Vec2::new(a.cos(), a.sin()) * (r as f32 * NAV_CELL * 0.5);
+                let q = p + Vec2::new(a.cosine(), a.sine()) * (r as f32 * NAV_CELL * 0.5);
                 if self.is_walkable(q) {
                     return q;
                 }

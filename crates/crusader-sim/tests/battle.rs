@@ -2,6 +2,7 @@
 
 use crusader_sim::battle::{Event, TICK};
 use crusader_sim::maps::MapId;
+use crusader_sim::maths::Exact;
 use crusader_sim::{Battle, BattleConfig, Team};
 
 fn run(map: MapId, seconds: f32) -> (Battle, Stats) {
@@ -152,7 +153,7 @@ fn men_follow_the_player() {
     for _ in 0..(20.0 / TICK) as usize {
         let to = -battle.player().motion.pos;
         battle.player_controls = crusader_sim::soldier::Controls {
-            yaw: (-to.x).atan2(-to.z),
+            yaw: (-to.x).angle(-to.z),
             movement: glam::Vec2::new(0.0, 1.0),
             ..Default::default()
         };

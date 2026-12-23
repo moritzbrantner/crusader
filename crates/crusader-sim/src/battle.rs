@@ -11,6 +11,7 @@ use crate::army::{
 use crate::layout::{self, Layout};
 use crate::maps::{self, MapId, MapSpec};
 use crate::march::Batch;
+use crate::maths::Exact;
 use crate::nav::Nav;
 use crate::physics::Physics;
 use crate::rng::Rng;
@@ -523,7 +524,7 @@ impl Battle {
         // Face the enemy's camp.
         let enemy_base = self.spec.bases[1 - team_index(s.role.team)];
         let to = Vec2::new(enemy_base.x - at.x, enemy_base.y - at.z);
-        let yaw = (-to.x).atan2(-to.y);
+        let yaw = (-to.x).angle(-to.y);
         *s.motion = Motion {
             pos: at,
             prev_pos: at,
@@ -1455,7 +1456,7 @@ impl Battle {
             if !a.vitals.alive || m.speed < 3.0 || m.trample_t < 0.5 {
                 continue;
             }
-            let fwd = Vec3::new(-m.heading.sin(), 0.0, -m.heading.cos());
+            let fwd = Vec3::new(-m.heading.sine(), 0.0, -m.heading.cosine());
             let (pos, team, speed) = (a.motion.pos, a.role.team, m.speed);
             let mut victim = None;
             self.grid.near(pos, 2.0, |o| {
@@ -1683,7 +1684,7 @@ impl Battle {
             if diff == 0.0 {
                 continue;
             }
-            let rate = 0.05 * diff.abs().min(4.0).powf(0.8) * diff.signum();
+            let rate = 0.05 * diff.abs().min(4.0).power(0.8) * diff.signum();
             let before = p.owner;
             p.progress = (p.progress + rate * dt).clamp(-1.0, 1.0);
             if p.progress >= 1.0 {
@@ -2100,7 +2101,7 @@ fn operating_an_engine_requires_a_nearby_crew_and_respects_the_reload() {
         let engine = b.layout.props.iter().find(|p| p.kind == kind).unwrap().pos;
         let target = b.points[1].pos;
         let offset = engine - target;
-        let yaw = offset.x.atan2(offset.z);
+        let yaw = offset.x.angle(offset.z);
         b.soldiers.at_mut(operator).motion.pos = engine + Vec3::X * 12.;
         assert!(b.siege_aim(operator, yaw).is_none());
         b.soldiers.at_mut(operator).motion.pos = engine + Vec3::X * 2.;

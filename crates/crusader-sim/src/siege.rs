@@ -1,4 +1,5 @@
 //! Camp control gates a battery. Once launched, a stone cannot follow a moving target.
+use crate::maths::Exact;
 use crate::{
     Team,
     battle::{CapturePoint, team_index},
@@ -102,7 +103,7 @@ impl Battery {
             .iter()
             .filter(|e| distance(e) < 36.)
             .min_by(|a, b| distance(a).total_cmp(&distance(b)))?;
-        let forward = Vec3::new(-yaw.sin(), 0., -yaw.cos());
+        let forward = Vec3::new(-yaw.sine(), 0., -yaw.cosine());
         let (point, _) = points
             .iter()
             .enumerate()

@@ -8,10 +8,11 @@
 //! is seen is what hits.
 
 use bevy_ecs::component::Component;
-use glam::{Quat, Vec2, Vec3};
+use glam::{Vec2, Vec3};
 
 use crate::Team;
 use crate::army::{Fighter, Motion, Role, Saddle, Soldier};
+use crate::maths::{Exact, Turn};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum AttackDir {
@@ -637,22 +638,22 @@ impl Role {
 }
 
 impl Motion {
-    pub fn rotation(&self) -> Quat {
-        Quat::from_rotation_y(self.yaw)
+    pub fn rotation(&self) -> Turn {
+        Turn::by(self.yaw)
     }
 
     pub fn forward(&self) -> Vec3 {
-        Vec3::new(-self.yaw.sin(), 0.0, -self.yaw.cos())
+        Vec3::new(-self.yaw.sine(), 0.0, -self.yaw.cosine())
     }
 
     pub fn right(&self) -> Vec3 {
-        Vec3::new(self.yaw.cos(), 0.0, -self.yaw.sin())
+        Vec3::new(self.yaw.cosine(), 0.0, -self.yaw.sine())
     }
 
     /// Where the soldier looks, including pitch.
     pub fn look_dir(&self) -> Vec3 {
-        let (sp, cp) = self.pitch.sin_cos();
-        Vec3::new(-self.yaw.sin() * cp, sp, -self.yaw.cos() * cp)
+        let (sp, cp) = self.pitch.sine_cosine();
+        Vec3::new(-self.yaw.sine() * cp, sp, -self.yaw.cosine() * cp)
     }
 }
 
@@ -767,7 +768,7 @@ pub fn blade(dir: AttackDir, phase: BladePhase, reach: f32) -> (Vec3, Vec3) {
             let a = a0 + (a1 - a0) * u;
             let pivot = Vec3::new(0.18 * side, 1.38, 0.05);
             let height = 0.12 - 0.22 * u;
-            let swing_dir = Vec3::new(a.sin() * side, height, -a.cos()).normalize();
+            let swing_dir = Vec3::new(a.sine() * side, height, -a.cosine()).normalize();
             let d = rest_dir.lerp(swing_dir, ready).normalize();
             let pivot = SHOULDER.lerp(pivot, ready);
             (pivot + d * hilt_len, pivot + d * reach)
@@ -778,7 +779,7 @@ pub fn blade(dir: AttackDir, phase: BladePhase, reach: f32) -> (Vec3, Vec3) {
             let a1 = -25f32.to_radians();
             let a = a0 + (a1 - a0) * u;
             let pivot = Vec3::new(0.12, 1.5, 0.0);
-            let swing_dir = Vec3::new(-0.08, a.sin(), -a.cos()).normalize();
+            let swing_dir = Vec3::new(-0.08, a.sine(), -a.cosine()).normalize();
             let d = rest_dir.lerp(swing_dir, ready).normalize();
             let pivot = SHOULDER.lerp(pivot, ready);
             (pivot + d * hilt_len, pivot + d * reach)
@@ -990,8 +991,8 @@ impl Fighter<'_> {
             return None;
         }
         let h = self.heading();
-        let fwd = Vec3::new(-h.sin(), 0.0, -h.cos());
-        let right = Vec3::new(h.cos(), 0.0, -h.sin());
+        let fwd = Vec3::new(-h.sine(), 0.0, -h.cosine());
+        let right = Vec3::new(h.cosine(), 0.0, -h.sine());
         let grip = self.motion.pos + Vec3::Y * (1.25 + SEAT_RISE) + right * 0.22;
         let dir = (fwd - Vec3::Y * 0.12 - right * 0.06).normalize();
         Some((grip - dir * 0.6, grip + dir * 3.0))
@@ -1002,7 +1003,7 @@ impl Fighter<'_> {
 /// its neck and head forward and up.
 pub fn horse_volumes(s: &Motion, saddle: &Saddle) -> Option<[(Vec3, Vec3, f32); 2]> {
     let m = saddle.mount?;
-    let fwd = Vec3::new(-m.heading.sin(), 0.0, -m.heading.cos());
+    let fwd = Vec3::new(-m.heading.sine(), 0.0, -m.heading.cosine());
     let p = s.pos;
     Some([
         (

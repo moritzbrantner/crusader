@@ -5,6 +5,7 @@
 use crusader_sim::Battle;
 use crusader_sim::BattleConfig;
 use crusader_sim::battle::Event;
+use crusader_sim::maths::Exact;
 use crusader_sim::soldier::{Action, AttackDir, Class, Controls, Wield};
 use glam::Vec3;
 
@@ -172,7 +173,7 @@ fn a_crossbow_bolt_flies_where_the_soldier_looks() {
     let eye = b.player().fighter().eye();
     let chest = back + Vec3::Y * 1.2;
     let d = chest - eye;
-    let pitch = (d.y / d.length()).asin() + 0.01;
+    let pitch = d.y.angle(d.with_y(0.0).length()) + 0.01;
     run(
         &mut b,
         30,

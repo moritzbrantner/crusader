@@ -3,6 +3,7 @@
 //! and cleared ground agree in every client.
 use crate::battle::Event;
 use crate::layout::{Block, BlockKind, Layout, Stone};
+use crate::maths::Exact;
 use crate::soldier::{Class, class_info};
 use crate::terrain::{Ground, Terrain};
 use crate::{Battle, BattleConfig, Team};
@@ -89,7 +90,7 @@ pub fn prepare_ring(t: &mut Terrain, layout: &mut Layout, half: f32) {
     for i in 0..4 {
         let yaw = std::f32::consts::FRAC_PI_2 * i as f32;
         layout.blocks.push(Block {
-            center: Vec3::new(yaw.sin() * half, level + 0.78, yaw.cos() * half),
+            center: Vec3::new(yaw.sine() * half, level + 0.78, yaw.cosine() * half),
             half: Vec3::new(half + 0.15, 0.82, 0.15),
             yaw,
             stone: Stone::Wood,

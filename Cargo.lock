@@ -452,7 +452,7 @@ checksum = "87a0cf66fd1eb2fb7b822cb78370d82303750809bc6ba855f3f58e517d3238db"
 [[package]]
 name = "bvh-kernels"
 version = "0.1.0"
-source = "git+https://github.com/moritzbrantner/rust-kernels?branch=main#fdf6efe72a1e223ead746323b331f0932f344d51"
+source = "git+https://github.com/moritzbrantner/rust-kernels?branch=main#0efa82f5f16ebc1ea18b2b7e50dcc5b0b227c859"
 dependencies = [
  "spatial-kernels",
 ]
@@ -724,6 +724,25 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "790eea4361631c5e7d22598ecd5723ff611904e3344ce8720784c93e3d83d40b"
 
 [[package]]
+name = "crossbeam-deque"
+version = "0.8.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "622f3fc73690be383c7214310406f28a90e6edeadc3cea882f9d71e495b9711a"
+dependencies = [
+ "crossbeam-epoch",
+ "crossbeam-utils",
+]
+
+[[package]]
+name = "crossbeam-epoch"
+version = "0.9.21"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dc74980687109a3b14c72fd458107bf0baa1da1a1a805e178d15501ba9b86d9d"
+dependencies = [
+ "crossbeam-utils",
+]
+
+[[package]]
 name = "crossbeam-queue"
 version = "0.3.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -806,8 +825,10 @@ dependencies = [
  "bevy_ecs",
  "glam 0.34.3",
  "hash-kernels",
+ "libm",
  "noise-kernels",
  "physics-engine",
+ "rayon",
 ]
 
 [[package]]
@@ -976,6 +997,12 @@ checksum = "d8b14ccef22fc6f5a8f4d7d768562a182c04ce9a3b3157b91390b52ddfdf1a76"
 dependencies = [
  "serde",
 ]
+
+[[package]]
+name = "either"
+version = "1.19.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0e9c71c2167ca323c882b99918929403426e2373ea17242ff5653e0d5e1058be"
 
 [[package]]
 name = "equivalent"
@@ -1179,7 +1206,7 @@ dependencies = [
 [[package]]
 name = "geometry-kernels"
 version = "0.1.0"
-source = "git+https://github.com/moritzbrantner/rust-kernels?branch=main#fdf6efe72a1e223ead746323b331f0932f344d51"
+source = "git+https://github.com/moritzbrantner/rust-kernels?branch=main#0efa82f5f16ebc1ea18b2b7e50dcc5b0b227c859"
 dependencies = [
  "spatial-kernels",
 ]
@@ -1248,6 +1275,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "627003914c6057c9c8f0832ee4f870b5a4f599d0cfa83f4072675114860cd0ff"
 dependencies = [
  "bytemuck",
+ "libm",
  "mint",
 ]
 
@@ -1337,7 +1365,7 @@ dependencies = [
 [[package]]
 name = "hash-kernels"
 version = "0.1.0"
-source = "git+https://github.com/moritzbrantner/rust-kernels?branch=main#fdf6efe72a1e223ead746323b331f0932f344d51"
+source = "git+https://github.com/moritzbrantner/rust-kernels?branch=main#0efa82f5f16ebc1ea18b2b7e50dcc5b0b227c859"
 
 [[package]]
 name = "hash32"
@@ -2010,7 +2038,7 @@ dependencies = [
 [[package]]
 name = "noise-kernels"
 version = "0.1.0"
-source = "git+https://github.com/moritzbrantner/rust-kernels?branch=main#fdf6efe72a1e223ead746323b331f0932f344d51"
+source = "git+https://github.com/moritzbrantner/rust-kernels?branch=main#0efa82f5f16ebc1ea18b2b7e50dcc5b0b227c859"
 dependencies = [
  "hash-kernels",
 ]
@@ -2547,11 +2575,12 @@ checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
 [[package]]
 name = "physics-engine"
 version = "0.1.0"
-source = "git+https://github.com/moritzbrantner/physics-engine?branch=main#3f3651484e059547a98aa571aa4fe0a179146190"
+source = "git+https://github.com/moritzbrantner/physics-engine?branch=main#60d2ef174b3e5b66a63fb3a0759b349c161547f5"
 dependencies = [
  "bvh-kernels",
  "geometry-kernels",
  "libm",
+ "rayon",
  "spatial-kernels",
 ]
 
@@ -2826,6 +2855,26 @@ dependencies = [
  "objc2-core-foundation",
  "objc2-foundation 0.3.2",
  "objc2-quartz-core 0.3.2",
+]
+
+[[package]]
+name = "rayon"
+version = "1.12.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fb39b166781f92d482534ef4b4b1b2568f42613b53e5b6c160e24cfbfa30926d"
+dependencies = [
+ "either",
+ "rayon-core",
+]
+
+[[package]]
+name = "rayon-core"
+version = "1.13.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "22e18b0f0062d30d4230b2e85ff77fdfe4326feb054b9783a3460d8435c8ab91"
+dependencies = [
+ "crossbeam-deque",
+ "crossbeam-utils",
 ]
 
 [[package]]
@@ -3284,7 +3333,7 @@ dependencies = [
 [[package]]
 name = "spatial-kernels"
 version = "0.1.0"
-source = "git+https://github.com/moritzbrantner/rust-kernels?branch=main#fdf6efe72a1e223ead746323b331f0932f344d51"
+source = "git+https://github.com/moritzbrantner/rust-kernels?branch=main#0efa82f5f16ebc1ea18b2b7e50dcc5b0b227c859"
 
 [[package]]
 name = "spin"

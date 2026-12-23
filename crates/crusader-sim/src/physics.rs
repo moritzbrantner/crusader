@@ -1,6 +1,6 @@
 //! The battle's physics world over physics-engine's `approximate::World`: the terrain as a
 //! heightfield, walls, houses and trunks as static boxes, and every living soldier as an
-//! upright capsule character moved in one `move_characters` batch per tick.
+//! upright capsule character moved in one `move_characters_parallel` batch per tick.
 //!
 //! The engine never integrates gravity here (its gravity is zero): the simulation owns each
 //! soldier's vertical speed and asks the engine to resolve the motion against the world and
@@ -27,6 +27,36 @@ const SOLDIERS: u32 = 2;
 
 pub const SOLDIER_RADIUS: f32 = 0.32;
 pub const SOLDIER_HEIGHT: f32 = 1.8;
+
+/// The most threads that move soldiers in this process, whatever number of battles it fights.
+#[cfg(not(target_arch = "wasm32"))]
+pub const MOVERS: usize = 4;
+
+/// Runs one movement batch on the movers, which all battles of the process share: they take
+/// turns there instead of each filling the machine with threads of its own. Called from a rayon
+/// pool, it stays in that one. The outcome is the same on any number of threads.
+#[cfg(not(target_arch = "wasm32"))]
+fn on_movers<R: Send>(batch: impl FnOnce() -> R + Send) -> R {
+    static SHARED: std::sync::LazyLock<rayon::ThreadPool> = std::sync::LazyLock::new(|| {
+        let cores = std::thread::available_parallelism().map_or(1, usize::from);
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(cores.min(MOVERS))
+            .thread_name(|k| format!("movers-{k}"))
+            .build()
+            .expect("threads to move soldiers on")
+    });
+    if rayon::current_thread_index().is_some() {
+        batch()
+    } else {
+        SHARED.install(batch)
+    }
+}
+
+/// The browser gives the simulation one thread.
+#[cfg(target_arch = "wasm32")]
+fn on_movers<R>(batch: impl FnOnce() -> R) -> R {
+    batch()
+}
 
 fn vector(v: Vec3) -> Vector {
     Vector(v.x, v.y, v.z)
@@ -212,11 +242,8 @@ impl Physics {
             }
         }
         let mut results = std::mem::take(&mut self.results);
-        if self
-            .world
-            .move_characters(&self.batch, &mut results)
-            .is_err()
-        {
+        let (world, batch) = (&mut self.world, &self.batch);
+        if on_movers(|| world.move_characters_parallel(batch, &mut results)).is_err() {
             results.clear();
         }
         for (k, result) in results.iter().enumerate() {

@@ -27,7 +27,10 @@ input-bindings-core = { git = "https://github.com/moritzbrantner/input-bindings"
 game-server = { git = "https://github.com/moritzbrantner/game-server", branch = "main", default-features = false }
 # The soldiers' storage, used alone: nothing else of Bevy comes with it.
 bevy_ecs = { version = "0.20.1", default-features = false, features = ["std"] }
-glam = "0.34.1"
+# With libm its sines are the same on every machine, as the simulation needs.
+glam = { version = "0.34.1", features = ["libm"] }
+libm = "0.2.16"
+rayon = "1.12.0"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
