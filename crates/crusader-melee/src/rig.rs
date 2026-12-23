@@ -3,13 +3,13 @@
 //! joint's matrix is its world rotation about its rest position.
 
 use crate::body::{Body, Seat};
+use crate::cloth::Cloth;
 use glam::{Mat3, Mat4, Quat, Vec3};
 use std::f32::consts::PI;
 use std::sync::OnceLock;
 
 const FINGERS: [&str; 5] = ["thumb", "index", "middle", "ring", "little"];
-const SKIRTS: [&str; 6] = ["fr", "r", "br", "bl", "l", "fl"];
-const AZIMUTH: [f32; 6] = [35.0, 90.0, 145.0, 215.0, 270.0, 325.0];
+const SKIRTS: [&str; 8] = ["fr", "rf", "rb", "br", "bl", "lb", "lf", "fl"];
 
 struct Arm {
     clavicle: usize,
@@ -38,9 +38,9 @@ pub struct Rig {
     pub rest: Vec<Vec3>,
     arms: [Arm; 2],
     legs: [Leg; 2],
-    spine: [usize; 6],
-    skirts: [[usize; 2]; 6],
-    capes: [[usize; 3]; 3],
+    pub(crate) spine: [usize; 6],
+    pub(crate) skirts: [[usize; 3]; 8],
+    pub(crate) capes: [[usize; 3]; 3],
     pub weapon: usize,
     pub shield: usize,
     pub bow: usize,
@@ -133,7 +133,7 @@ impl Rig {
             arms: [arm("r"), arm("l")],
             legs: [leg("r"), leg("l")],
             spine: ["pelvis", "belly", "ribs", "chest", "neck", "head"].map(find),
-            skirts: SKIRTS.map(|s| [1, 2].map(|k| find(&format!("skirt{k}.{s}")))),
+            skirts: SKIRTS.map(|s| [1, 2, 3].map(|k| find(&format!("skirt{k}.{s}")))),
             capes: ["r", "c", "l"].map(|s| [1, 2, 3].map(|k| find(&format!("cape{k}.{s}")))),
             weapon: find("weapon"),
             shield: find("shield"),
@@ -172,35 +172,8 @@ pub struct HeldBow {
     pub crossbow: bool,
 }
 
-/// Cloth that lags behind the body.
-#[derive(Clone, Debug, Default)]
-pub struct Cloth {
-    lag: Vec3,
-    speed: Vec3,
-    flutter: f32,
-}
-
-impl Cloth {
-    pub fn update(&mut self, vel: Vec3, dt: f32) {
-        let n = (dt / 0.01).ceil().clamp(1.0, 10.0);
-        for _ in 0..n as usize {
-            let pull = (-vel * 0.052 - self.lag) * 70.0 - self.speed * 9.0;
-            self.speed += pull * dt / n;
-            self.lag += self.speed * dt / n;
-        }
-        self.lag = self.lag.clamp_length_max(0.6);
-        self.flutter += dt * (2.2 + vel.length() * 1.1);
-    }
-}
-
 /// Every joint's matrix for this body, relative to `origin`.
-pub fn palette(
-    body: &Body,
-    held: &Held,
-    cloth: &Cloth,
-    seat: Option<Seat>,
-    origin: Vec3,
-) -> Vec<Mat4> {
+pub fn palette(body: &Body, held: &Held, cloth: &Cloth, origin: Vec3) -> Vec<Mat4> {
     let r = rig();
     let j = &body.joints;
     let f = &body.frames;
@@ -222,6 +195,10 @@ pub fn palette(
     pos[belly] = pos[pelvis] + rot[pelvis] * (rest(belly) - rest(pelvis));
     pos[ribs] = pos[belly] + rot[belly] * (rest(ribs) - rest(belly));
     pos[chest] = j.chest;
+    // What the bend leaves over between hips and chest, each joint takes a part of.
+    let left = j.chest - (pos[ribs] + rot[ribs] * (rest(chest) - rest(ribs)));
+    pos[belly] += left * 0.33;
+    pos[ribs] += left * 0.67;
     pos[neck] = j.neck;
     pos[head] = pos[neck] + rot[neck] * (rest(head) - rest(neck));
 
@@ -260,9 +237,13 @@ pub fn palette(
         for (i, finger) in a.fingers.iter().enumerate() {
             let bends = match (i, holds) {
                 (0, true) => [0.25, 0.45, 0.5],
-                (0, false) => [0.05, 0.15, 0.15],
+                // An empty hand curls, the little finger most.
+                (0, false) => [0.3, 0.3, 0.3],
                 (_, true) => [0.95, 1.25, 0.65],
-                (_, false) => [0.25, 0.3, 0.2],
+                (n, false) => {
+                    let n = n as f32;
+                    [0.3 + 0.08 * n, 0.45 + 0.07 * n, 0.3 + 0.04 * n]
+                }
             };
             let mut turn = 0.0;
             let (mut up, mut at) = (a.hand, pos[a.hand]);
@@ -298,84 +279,24 @@ pub fn palette(
         pos[l.toe] = a + rot[l.foot] * sole;
     }
 
-    // Skirts: each fall of cloth hangs, is carried by the leg nearest it, and lags.
-    let inv = f.hips.inverse();
-    let lag = inv * cloth.lag;
-    for (k, s) in r.skirts.iter().enumerate() {
-        let a = AZIMUTH[k].to_radians();
-        let out = Vec3::new(a.sin(), 0.0, -a.cos());
-        let mut push = lag * 0.9;
-        push += out * 0.02 * (cloth.flutter * 1.3 + k as f32 * 1.7).sin();
-        let mut low = lag * 0.6;
-        // How far out the cloth must hang, a metre down, to clear the leg behind it: at the
-        // thigh and at the shin.
-        let (mut clear, mut clear_low) = (0.0f32, 0.0f32);
-        for side in 0..2 {
-            let sign = if side == 0 { 1.0 } else { -1.0 };
-            let near = if out.x * sign > 0.0 { 1.0 } else { 0.45 };
-            let bone = |a: Vec3, b: Vec3, ra: usize, rb: usize| {
-                (inv * (b - a) - (rest(rb) - rest(ra))).dot(out) * near
-            };
-            let l = &r.legs[side];
-            let thigh = bone(j.hip[side], j.knee[side], l.thigh, l.shin);
-            let shin = bone(j.knee[side], j.foot[side], l.shin, l.foot);
-            // A knee driven high lifts the cloth right up with it.
-            clear = clear.max(thigh * (2.75 + 2.4 * thigh.max(0.0)));
-            clear_low = clear_low.max((thigh + shin * 0.8) * 1.5);
-        }
-        let hangs = push.dot(out);
-        push += out * (clear - hangs).max(0.0) * (clear * 20.0).clamp(0.0, 1.0);
-        let hangs = low.dot(out);
-        low += out * (clear_low - hangs).max(0.0) * (clear_low * 20.0).clamp(0.0, 1.0);
-        if seat.is_some() {
-            // Spread over the saddle and the rider's thighs.
-            push = Vec3::new(
-                out.x * 0.75,
-                0.0,
-                out.z * if out.z > 0.0 { 0.9 } else { 0.35 },
-            );
-            low = Vec3::new(out.x * 0.15, 0.0, out.z * 0.3);
-        }
-        let hang = |p: Vec3| {
-            let down = (Vec3::NEG_Y
-                * (1.0 - p.length() * 0.25 - (p.length() - 0.8).max(0.0) * 0.45).max(0.2)
-                + p.clamp_length_max(1.3))
-            .normalize();
-            Quat::from_rotation_arc(Vec3::NEG_Y, down)
+    // Coat and cloak go where their cloth fell.
+    let falls = r.skirts.iter().chain(&r.capes).enumerate();
+    for (i, joints) in falls {
+        let (root, turn) = if i < r.skirts.len() {
+            (pelvis, f.hips)
+        } else {
+            (chest, f.trunk)
         };
-        rot[s[0]] = f.hips * hang(push);
-        rot[s[1]] = f.hips * hang(push * 0.55 + low);
-        pos[s[0]] = pos[pelvis] + rot[pelvis] * (rest(s[0]) - rest(pelvis));
-        pos[s[1]] = pos[s[0]] + rot[s[0]] * (rest(s[1]) - rest(s[0]));
-    }
-
-    // The cloak hangs from the shoulders and streams behind.
-    let level = Quat::from_rotation_y({
-        let d = f.trunk * Vec3::NEG_Z;
-        (-d.x).atan2(-d.z)
-    });
-    let behind = (level.inverse() * cloth.lag).z.max(0.0);
-    let aside = (level.inverse() * cloth.lag).x;
-    for (k, c) in r.capes.iter().enumerate() {
-        let mut up = chest;
-        for (i, &q) in c.iter().enumerate() {
-            let wave = 0.05 * (cloth.flutter * 1.7 - i as f32 * 1.1 + k as f32 * 0.8).sin();
-            let mut lift = behind * (0.7 + 0.45 * i as f32) + wave * (0.4 + behind * 2.0);
-            if seat.is_some() {
-                lift = lift.max(if i == 0 { 0.1 } else { 0.55 });
+        let points = cloth.fall(i);
+        let mut line = Vec3::NEG_Y;
+        for (k, &q) in joints.iter().enumerate() {
+            if k + 1 < joints.len() {
+                line = rest(joints[k + 1]) - rest(q);
             }
-            let hang =
-                level * Quat::from_rotation_x(-lift.min(1.2)) * Quat::from_rotation_z(aside * 0.5);
-            // It cannot fall through a leaning back, and lies with him on the ground.
-            let lies = 1.0 - ((f.trunk * Vec3::Y).y * 1.6).clamp(0.0, 1.0);
-            let hang = hang.slerp(rot[chest], lies);
-            rot[q] = if i == 0 {
-                hang.slerp(rot[chest], 0.5)
-            } else {
-                hang
-            };
-            pos[q] = pos[up] + rot[up] * (rest(q) - rest(up));
-            up = q;
+            let out = (rest(q) - rest(root)).with_y(0.0).normalize_or(Vec3::Z);
+            let to = points[k + 1] - points[k];
+            rot[q] = frame(line, out, to, turn * out);
+            pos[q] = points[k];
         }
     }
 
@@ -506,7 +427,9 @@ mod tests {
         for _ in 0..60 {
             body.update(&intent, 1.0 / 60.0);
         }
-        let m = palette(&body, &Held::default(), &Cloth::default(), None, Vec3::ZERO);
+        let mut cloth = Cloth::default();
+        cloth.update(&body, None, 1.0, 1.0 / 60.0);
+        let m = palette(&body, &Held::default(), &cloth, Vec3::ZERO);
         let at = |n: &str| {
             let k = r.names.iter().position(|x| x == n).unwrap();
             m[k].transform_point3(r.rest[k])

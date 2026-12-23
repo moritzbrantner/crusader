@@ -2,89 +2,89 @@
  "Knight": {
   "file": "knight.glb",
   "triangles": [
-   25570,
-   7657,
-   2025
+   27726,
+   8301,
+   2188
   ]
  },
  "Sergeant": {
   "file": "sergeant.glb",
   "triangles": [
-   33410,
-   9816,
-   2506
+   35356,
+   10402,
+   2653
   ]
  },
  "Crossbowman": {
   "file": "crossbowman.glb",
   "triangles": [
-   26734,
-   7857,
-   2084
+   34198,
+   10091,
+   2645
   ]
  },
  "Hospitaller": {
   "file": "hospitaller.glb",
   "triangles": [
-   29994,
-   8800,
-   2223
+   32066,
+   9419,
+   2377
   ]
  },
  "Templar": {
   "file": "templar.glb",
   "triangles": [
-   26270,
-   7866,
-   2088
+   30252,
+   9058,
+   2389
   ]
  },
  "Mamluk": {
   "file": "mamluk.glb",
   "triangles": [
-   34206,
-   9994,
-   2486
+   34656,
+   10127,
+   2522
   ]
  },
  "Spearman": {
   "file": "spearman.glb",
   "triangles": [
-   31024,
-   9039,
-   2243
+   39604,
+   11613,
+   2885
   ]
  },
  "Archer": {
   "file": "archer.glb",
   "triangles": [
-   36866,
-   10818,
-   2783
+   39214,
+   11527,
+   2961
   ]
  },
  "Ghulam": {
   "file": "ghulam.glb",
   "triangles": [
-   30270,
-   8810,
-   2183
+   30820,
+   8973,
+   2226
   ]
  },
  "Horse archer": {
   "file": "horse-archer.glb",
   "triangles": [
-   38026,
-   11168,
-   2873
+   39674,
+   11665,
+   2998
   ]
  },
  "Camel archer": {
   "file": "camel-archer.glb",
   "triangles": [
-   38322,
-   11273,
-   2909
+   39986,
+   11774,
+   3035
   ]
  }
 }

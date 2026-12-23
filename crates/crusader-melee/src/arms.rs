@@ -218,7 +218,7 @@ pub const KITS: [Kit; 16] = [
         weight: 1.75,
         swing: 8.2,
         ready: 7.2,
-        cut: 50.0,
+        cut: 47.0,
         thrust: 32.0,
         splits: 1.3,
         ..SWORD
@@ -267,7 +267,7 @@ pub const KITS: [Kit; 16] = [
         shoots: Some(Bow {
             crossbow: true,
             draw: 0.3,
-            reload: 4.4,
+            reload: 3.9,
             speed: 66.0,
             damage: 50.0,
             spread: 0.009,

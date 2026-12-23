@@ -15,6 +15,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bpy
 import numpy as np
 
+import drape
 import kit
 from body import man
 from build_corners import corners
@@ -27,6 +28,7 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), 
 argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
 opt = lambda name, default=None: argv[argv.index(name) + 1] if name in argv else default
 OUT = opt("--out", os.path.join(ROOT, "crates/crusader-client/assets/figures"))
+drape.STAGE, drape.LOOSE = opt("--stage"), "--loose" in argv
 LODS = [(1.0, 0), (0.3, 700), (0.075, 160)]
 
 
@@ -210,7 +212,7 @@ def main():
     body.save(os.path.join(OUT, "skeleton.json"))
     arms = os.path.join(OUT, "arms")
     os.makedirs(arms, exist_ok=True)
-    for name, make in ARMS.items():
+    for name, make in ({} if drape.STAGE else ARMS).items():
         pieces = held(body, "weapon", make())
         for p in pieces:
             p.ao = np.ones(len(p.v))
@@ -229,6 +231,8 @@ def main():
             continue
         start = time.time()
         pieces = make(body)
+        if drape.STAGE:
+            continue
         worn = [p for p in pieces if not getattr(p, "held", False)]
         worn = hide(sorted(worn, key=lambda p: p.mat not in ("skin", "eye", "hair")))
         arms = [p for p in pieces if getattr(p, "held", False)]

@@ -4,6 +4,7 @@ import math
 
 import numpy as np
 
+import drape
 from kit import (TAU, Piece, Surface, ball, box, ease, grid, lathe, merge, orient, ring, srgb,
                  subdivide, thicken, tube)
 from textures import TILES
@@ -71,6 +72,7 @@ class Tailor:
         self.bust = Surface(both_v, both_f, np.r_[b.w, s.w])
         self.centre = np.array([0, 1.62, -0.045])
         self.under = self.dressed
+        self.worn = []  # the fallen garments so far
 
     # --- measuring ---
 
@@ -137,32 +139,117 @@ class Tailor:
             n += len(p.v)
         self.under = Surface(np.concatenate(v), f, np.concatenate(w))
 
-    def skirt_weights(self, p, top=0.99, loose=1.0):
-        """Hangs a skirt from the hips: over the swinging skirt joints by azimuth and height."""
-        from body import SKIRT_AZIMUTH, SKIRTS
+    def skirt_weights(self, p, top=0.99, loose=1.0, split=()):
+        """Hangs a skirt from the hips: over the swinging joints by azimuth and height. Cloth on
+        one side of a slit does not follow the other's."""
+        from body import SKIRT_AZIMUTH, SKIRT_NODES, SKIRTS
 
         b = self.b
         w = np.zeros((len(p.v), len(b.names)))
         az = np.degrees(np.arctan2(p.v[:, 0], -p.v[:, 2])) % 360
-        order = sorted(SKIRTS, key=lambda s: SKIRT_AZIMUTH[s])
-        angles = [SKIRT_AZIMUTH[s] for s in order]
-        down = ease((top - p.v[:, 1]) / 0.16) * loose
-        low = ease((0.72 - p.v[:, 1]) / 0.2)
+        y = p.v[:, 1]
+        down = ease((top - y) / 0.13) * loose
+        # The share of each joint of a chain, going over from one to the next about its node.
+        level = [ease((SKIRT_NODES[k] + 0.05 - y) / 0.1) for k in (1, 2)]
+        share = [1 - level[0], level[0] * (1 - level[1]), level[0] * level[1]]
+        step = 360 / len(SKIRTS)
+        x = (az - SKIRT_AZIMUTH[SKIRTS[0]]) / step
+        k0 = np.floor(x).astype(int)
+        t = ease(x - k0)
+        for s in split:
+            # Which side of the slit, surely so below where it opens.
+            near = np.abs((az - s + 180) % 360 - 180) < step / 2
+            side = (((az - s + 180) % 360 - 180) > 0).astype(float)
+            open_ = ease((top - 0.12 - y) / 0.1)
+            t = np.where(near, t + (side - t) * open_, t)
         for i in range(len(p.v)):
-            k = next((k for k in range(6) if az[i] < angles[k]), 6) - 1
-            a0, a1 = angles[k], angles[(k + 1) % 6] + (360 if k in (-1, 5) else 0)
-            if k == -1:
-                a0 -= 360
-                a1 -= 360 if a1 > 360 else 0
-            t = ease((az[i] - a0) / (a1 - a0))
-            for s, share in ((order[k], 1 - t), (order[(k + 1) % 6], t)):
-                w[i, b.index[f"skirt1.{s}"]] += share * down[i] * (1 - low[i])
-                w[i, b.index[f"skirt2.{s}"]] += share * down[i] * low[i]
+            for c, much in ((k0[i], 1 - t[i]), (k0[i] + 1, t[i])):
+                for k in range(3):
+                    w[i, b.index[f"skirt{k + 1}.{SKIRTS[c % len(SKIRTS)]}"]] += much * share[k][i] * down[i]
             w[i, b.index["pelvis"]] += 1 - down[i]
-        up = p.v[:, 1] > top
+        up = y > top
         if up.any():
             w[up] = self.dressed.weights(p.v[up])
         p.w = w
+        return p
+
+    # --- cloth that falls ---
+
+    def hang(self, name, p, over, seams, cloth="wool", gap=0.005):
+        """Lets a piece fall on the body, `over` metres of clothes between them. `seams` says which
+        edges are drawn in and how close: `neck` the highest, `waist` the lowest, `cuff` those at
+        the sides; `top` holds a skirt by its upper edge where it is."""
+        from mathutils import Vector
+        from mathutils.bvhtree import BVHTree
+
+        v, f = body = drape.solid(self.suit, over)
+        tree = BVHTree.FromPolygons([Vector(x) for x in v], [list(map(int, x)) for x in f])
+        # No cloth begins inside him.
+        for i, x in enumerate(p.v):
+            at, normal, _, _ = tree.find_nearest(Vector(x))
+            short = 0.005 - (Vector(x) - at).dot(normal)
+            if short > 0:
+                p.v[i] = np.array(Vector(x) + normal * short)
+        pins, goal = [], []
+        if "neck_ring" in seams:
+            # The inner edge, drawn down onto the neck.
+            ring_ = min(drape.loops(p), key=lambda r: np.hypot(p.v[r, 0], p.v[r, 2]).mean())
+            for i in ring_:
+                at = p.v[i] - (0, 0.03, 0)
+                near, normal, _, _ = tree.find_nearest(Vector(at))
+                deep = (Vector(at) - near).dot(normal)
+                pins.append(i)
+                goal.append(np.array(near + normal * seams["neck_ring"]) if deep < seams["neck_ring"] else at)
+        elif "collar" in seams:
+            # The upper edge, gathered round the neck.
+            high = p.v[:, 1].max()
+            for i in np.flatnonzero(p.v[:, 1] > high - 0.004):
+                x = p.v[i] - (0, 0, -0.03)
+                a = np.arctan2(x[0], x[2]) * 0.92
+                pins.append(i)
+                g = Vector((np.sin(a) * seams["collar"], 1.49, -0.03 + np.cos(a) * seams["collar"]))
+                near, normal, _, _ = tree.find_nearest(g)
+                goal.append(np.array(near + normal * 0.008 if (g - near).dot(normal) < 0.008 else g))
+        elif "top" in seams:
+            high = p.v[:, 1].max()
+            pins = list(np.flatnonzero(p.v[:, 1] > high - seams["top"]))
+            goal = list(p.v[pins])
+        else:
+            rings = drape.loops(p)
+            middle = sorted((r for r in rings if abs(p.v[r, 0].mean()) < 0.05), key=lambda r: p.v[r, 1].mean())
+            named = [("neck", middle[-1]), ("waist", middle[0])] + [("cuff", r) for r in rings if abs(p.v[r, 0].mean()) >= 0.05]
+            for kind, ring in named:
+                if kind not in seams:
+                    continue
+                for i in ring:
+                    at, normal, _, _ = tree.find_nearest(Vector(p.v[i]))
+                    g = np.array(at + normal * seams[kind])
+                    if kind == "waist":
+                        # Tucked up under the belt, so that it blouses over it.
+                        g[1] = p.v[i][1] + 0.014
+                    pins.append(i)
+                    goal.append(g)
+        drape.fall(name, p, body, pins, np.array(goal), cloth)
+        if self.worn:
+            # Each fell on the body alone: what lies outside goes over what lies inside.
+            v, f, n = [], [], 0
+            for q in self.worn:
+                v.append(q.v)
+                f += [[i + n for i in x] for x in q.f]
+                n += len(q.v)
+            Surface(np.concatenate(v), f, np.concatenate([q.w for q in self.worn])).clear(p, gap)
+        return p
+
+    def garment(self, name, mat, color=(1, 1, 1), ease_=0.042, sleeve=1.9, low=0.99, over=0.006, cloth="wool", smooth=8, collar=1.47, cuff=0.012, neck=0.008):
+        """A roomy top, fallen from the shoulders and girt at the waist."""
+        p = self.shirt(mat, ease_, color, sleeve=sleeve, low=low, smooth=smooth, collar=collar, levels=1, drawn=False)
+        drape.even(p, 5)
+        seams = {"neck": neck, "waist": 0.012}
+        if sleeve > 1:
+            seams["cuff"] = cuff
+        self.hang(name, p, over, seams, cloth)
+        p.sharp = 180
+        self.worn.append(p)
         return p
 
     # --- skin ---
@@ -234,13 +321,13 @@ class Tailor:
         self.limb_uv(p)
         return p
 
-    def shirt(self, mat, gap, color=(1, 1, 1), sleeve=1.95, low=0.93, smooth=4, collar=1.47, levels=0, rumple=0.0):
+    def shirt(self, mat, gap, color=(1, 1, 1), sleeve=1.95, low=0.93, smooth=4, collar=1.47, levels=0, rumple=0.0, drawn=True):
         def test(c, arm):
             if arm > 0.5:
                 return self.along_arm(c)[0] < sleeve
             return c[1] > low and c[1] < collar + 0.6 * max(0, abs(c[0]) - 0.05)
 
-        return self.cut(test, gap, smooth, mat, color, levels, rumple, cuff=sleeve if sleeve > 1.6 else None)
+        return self.cut(test, gap, smooth, mat, color, levels, rumple, cuff=sleeve if sleeve > 1.6 and drawn else None)
 
     def rumple(self, p, deep):
         """Cloth bloused over the belt and drawn into creases from the shoulders and arms."""
@@ -256,6 +343,15 @@ class Tailor:
 
     def legs(self, mat, gap, color=(1, 1, 1), low=0.1, high=0.98, smooth=2):
         p = self.cut(lambda c, arm: arm < 0.4 and low < c[1] < high, gap, smooth, mat, color, hem=low if mat == "cloth" else None)
+        if high < 0.9:
+            # Thighs under a coat are a little slighter, so that they stay under it.
+            for side in "rl":
+                hip, knee = (self.b.landmarks[f"{side}-{k}"] for k in ("upper-leg", "knee"))
+                on = p.v[:, 0] * hip[0] > 0
+                t = (p.v - hip) @ (knee - hip) / ((knee - hip) @ (knee - hip))
+                axis = hip + np.outer(t, knee - hip)
+                slim = 0.16 * ease((1 - t) / 0.35) * on
+                p.v = p.v + (axis - p.v) * slim[:, None]
         self.wear(p)
         return p
 
@@ -286,9 +382,9 @@ class Tailor:
         return np.array(out)
 
     def skirt(self, top, hem, gap, flare, folds, n=66, rows=12, seed=1, split=(), mat="cloth",
-              color=(1, 1, 1), loose=1.0, sway=0.0, thick=0.0):
+              color=(1, 1, 1), loose=1.0, sway=0.0, thick=0.0, fall=None, over=0.01, cloth="wool"):
         """Hangs cloth from the waist: `folds` metres deep at the hem, opened at the azimuths in
-        `split` (degrees)."""
+        `split` (degrees). With a name to `fall` under it is let fall on the legs."""
         r = np.random.default_rng(seed)
         a = np.arange(n) / n * TAU
         waves = [(k, r.uniform(0, TAU), r.uniform(0.5, 1)) for k in (5, 8, 11, 13, 17)]
@@ -297,7 +393,9 @@ class Tailor:
             # Pleats: rounded outside, creased inside.
             line += s * (1 - 2 * np.abs(np.sin((k * (a + 0.12 * np.sin(2 * a + ph)) + ph) / 2)) ** 0.75)
         line /= np.abs(line).max()
-        base = self.around(top, n, gap)
+        # What is to fall may not depend on what else has fallen yet.
+        under = self.dressed if fall else None
+        base = self.around(top, n, gap, under)
         reach = np.hypot(base[:, 0], base[:, 2])
         body_rows = []
         widest = reach.copy()
@@ -305,7 +403,7 @@ class Tailor:
             t = i / rows
             y = top + (hem - top) * t
             if y > 0.8:
-                here = self.around(max(y, 0.8), n, gap)
+                here = self.around(max(y, 0.8), n, gap, under)
                 widest = np.maximum(widest, np.hypot(here[:, 0], here[:, 2]))
             open_ = widest + flare * t ** 1.15 * (1 + 0.12 * np.cos(2 * a))
             rr = open_ + folds * ease(t * 1.6) * line * (0.35 + 0.65 * t)
@@ -318,9 +416,13 @@ class Tailor:
         p = grid(body_rows, closed=True, mat=mat, color=color)
         for s in split:
             p = slit(p, n, rows, int(round(s / 360 * n)) % n, max(2, int(rows * 0.3)))
-        self.skirt_weights(p, loose=loose)
         p = orient_out(p)
         cylinder_uv(p)
+        if fall:
+            self.hang(fall, p, over, {"top": 0.034}, cloth)
+        self.skirt_weights(p, loose=loose, split=split)
+        if fall:
+            self.worn.append(p)
         if thick:
             p = thicken(p, thick)
         p.sharp = 75
@@ -442,17 +544,42 @@ class Tailor:
         p.sharp = 80
         return [p, *trims]
 
-    def mantle(self, mat="mail", color=(1, 1, 1), gap=0.008, low=1.335):
-        """The skirt of a coif, lying over the shoulders and whatever is worn on them."""
-        # Lower in front and behind than on the shoulders.
-        def test(c, arm):
-            return c[1] > low + 0.3 * abs(c[0]) and np.hypot(c[0], c[2] + 0.01) < 0.205
+    def beneath(self, p, hem, keep=0.06, slits=()):
+        """An inner skirt as far as it shows below an outer one that ends at `hem`, or in its slits."""
+        def shows(c):
+            az = np.degrees(np.arctan2(c[0], -c[2]))
+            return c[1] < hem + keep or any(abs((az - s + 180) % 360 - 180) < 12 for s in slits)
 
-        p = self.cut(test, 0.02, 10, mat, color, levels=1)
-        self.under.clear(p, gap)
-        p.smooth(2, 0.5, p.border())
-        self.under.clear(p, gap * 0.8)
-        cylinder_uv(p)
+        return p.where(shows)
+
+    def mantle(self, mat="mail", color=(1, 1, 1), wide=0.2, over=0.026, cloth=None, name=None):
+        """The skirt of a coif: a round of cloth or mail fallen over the shoulders and whatever is
+        worn on them."""
+        n, rows = 72, 12
+        c = self.centre
+        out = []
+        for i in range(rows + 1):
+            # From under the coif straight out, over the shoulders.
+            r = 0.108 + wide * i / rows
+            q = ring(r, r * (0.96 + 0.04 * i / rows), 1.522 - 0.012 * i / rows, n, (0, c[2] + 0.012))
+            out.append(q)
+        p = orient(grid(out, closed=True, mat=mat, color=color))
+        if p.normals()[:, 1].mean() < 0:
+            p.flip()
+        # Rows of rings run round the neck.
+        tile = TILES.get(mat, 0.2)
+        turn = round(0.2 * TAU / tile) * tile
+
+        def fn(x):
+            x = x - (0, 0, c[2] + 0.012)
+            return np.c_[np.arctan2(x[:, 0], -x[:, 2]) / TAU * turn, np.hypot(x[:, 0], x[:, 2])]
+
+        fn.turn = turn
+        p.project_uv(fn)
+        self.hang(name or f"mantle.{cloth or mat}", p, over, {"neck_ring": 0.006}, cloth or mat, gap=0.009)
+        p.w = self.dressed.weights(p.v, 8)
+        p.sharp = 180
+        self.worn.append(p)
         return p
 
     def rigid(self, *pieces, bone="head"):

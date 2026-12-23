@@ -495,7 +495,12 @@ impl Ring {
                     6.0,
                 )
             }
-            _ => ([(f.pos, 0.31); 3], 1, 1.0),
+            // His stance, and his chest where he leans.
+            _ => {
+                let chest = f.body.joints.chest.with_y(f.pos.y);
+                let lean = (chest - f.pos).clamp_length_max(0.4);
+                ([(f.pos, 0.34), (f.pos + lean, 0.27), (f.pos, 0.34)], 2, 1.0)
+            }
         }
     }
 

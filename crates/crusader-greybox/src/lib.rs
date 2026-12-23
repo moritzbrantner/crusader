@@ -234,6 +234,11 @@ impl Greybox {
                 self.events.push(tell(e));
             }
         }
+        if ticks > 0.0 {
+            for f in &mut self.ring.fighters {
+                f.dress(ticks * TICK);
+            }
+        }
     }
 
     /// Fighter `i`'s skeleton in the world, a 4x4 matrix a joint.

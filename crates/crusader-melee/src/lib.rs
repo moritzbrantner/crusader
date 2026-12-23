@@ -13,15 +13,17 @@ pub mod arm;
 pub mod arms;
 pub mod army;
 pub mod body;
+pub mod cloth;
 pub mod horse;
 pub mod mind;
+pub mod motion;
 pub mod puppet;
 pub mod ragdoll;
 pub mod rig;
 pub mod tuning;
 
 pub use arms::{Bow, Grip, KITS, Kit};
-pub use body::{Body, Intent, Joints};
+pub use body::{Body, Intent, Joints, Play};
 pub use horse::Horse;
 pub use mind::{Mind, Mode};
 pub use tuning::Tuning;
@@ -34,9 +36,11 @@ pub const STAMINA: f32 = 100.0;
 pub const HEALTH: f32 = 100.0;
 /// How far past the crosshair a cut carries, radians.
 const FOLLOW: f32 = 1.35;
+/// The fastest a hand moves between blows, metres a second.
+const HASTE: f32 = 6.0;
 /// How long a man knocked down lies, and how long he takes to be up again.
 const LIES: f32 = 0.95;
-const RISES: f32 = 0.95;
+const RISES: f32 = 1.25;
 
 /// One tick of a fighter's will.
 #[derive(Clone, Copy, Debug, Default)]
@@ -284,7 +288,7 @@ pub struct Fighter {
     pressed_thrust: bool,
     was: Controls,
     pub body: Body,
-    pub cloth: rig::Cloth,
+    pub cloth: cloth::Cloth,
     /// The bow is in hand rather than the blade.
     pub bow_out: bool,
     pub loaded: bool,
@@ -295,6 +299,10 @@ pub struct Fighter {
     pub arms: [Vec3; 3],
     pub arms_before: [Vec3; 3],
     pub mind: Mind,
+    /// How far his shoulder is from where it mostly is.
+    reel: Vec3,
+    /// The blow he is recovering from was a thrust, or a cut.
+    struck_out: Option<bool>,
     /// The foe being fought, by index.
     pub target: Option<usize>,
     pub controls: Controls,
@@ -365,7 +373,7 @@ impl Fighter {
             pressed_thrust: false,
             was: Controls::default(),
             body: Body::default(),
-            cloth: rig::Cloth::default(),
+            cloth: cloth::Cloth::default(),
             bow_out: kit.shoots.is_some(),
             loaded: kit.shoots.is_some(),
             ammo: kit.shoots.map_or(0, |b| b.ammo),
@@ -374,6 +382,8 @@ impl Fighter {
             arms: [Vec3::ZERO; 3],
             arms_before: [Vec3::ZERO; 3],
             mind,
+            reel: Vec3::ZERO,
+            struck_out: None,
             target: None,
             controls: Controls {
                 yaw,
@@ -406,12 +416,14 @@ impl Fighter {
     pub fn reach(&self) -> f32 {
         self.kit.blade + 0.62
     }
+    /// What the blade turns about: the shoulder, which goes some way with the body.
     fn socket(&self) -> Vec3 {
-        if self.kit.two_handed() {
+        let at = if self.kit.two_handed() {
             Vec3::new(0.07, 1.34, -0.03)
         } else {
             Vec3::new(0.17, 1.38, 0.0)
-        }
+        };
+        at + self.reel
     }
 
     fn rest_pose(&self) -> (Vec3, Vec3) {
@@ -743,6 +755,7 @@ impl Fighter {
                 } else {
                     self.turn_blade(&mut cut, mouse, tune, tired, dt)
                 };
+                self.struck_out = Some(cut.thrust);
                 self.act = if over {
                     // A thrust into the air leaves the arm out longer.
                     let late = if cut.thrust && cut.struck == 0 {
@@ -780,7 +793,8 @@ impl Fighter {
             }
         }
         let to = self.shield_pose();
-        self.shield += (to - self.shield) * (1.0 - (-18.0 * dt).exp());
+        let go = (to - self.shield) * (1.0 - (-18.0 * dt).exp());
+        self.shield += go.clamp_length_max(HASTE * dt);
 
         self.clocks(dt);
         self.was = c;
@@ -938,7 +952,8 @@ impl Fighter {
     }
 
     fn settle(&mut self, hand: Vec3, blade: Vec3, turn: f32, rate: f32, dt: f32) {
-        self.hand += (hand - self.hand) * (1.0 - (-rate * dt).exp());
+        let go = (hand - self.hand) * (1.0 - (-rate * dt).exp());
+        self.hand += go.clamp_length_max(HASTE * dt);
         // Quick at first, easing onto the line.
         let gap = self.blade.angle_between(blade);
         self.blade = rotate_toward(self.blade, blade, turn * dt * (gap * 3.0).clamp(0.15, 1.0));
@@ -1042,9 +1057,11 @@ impl Fighter {
             speed *= 1.7;
             self.spend(9.0 * dt);
         }
+        // Slower back and aside than ahead.
         if wish.y < 0.0 {
-            wish.y *= 0.8;
+            wish.y *= 0.74;
         }
+        wish.x *= 0.87;
         let want = self.turn() * Vec3::new(wish.x, 0.0, -wish.y) * speed;
         let grip = match self.act {
             Act::Stagger { .. } => 7.0,
@@ -1108,12 +1125,23 @@ impl Fighter {
         let thrown = matches!(self.act, Act::Thrown { .. });
         if self.bow_out && !thrown {
             self.pose_bow(dt);
-            self.cloth.update(self.vel, dt);
             return;
         }
         if thrown {
             // Up again he will stand at ease.
             (self.hand, self.blade) = self.rest_pose();
+        }
+        if !self.rides() && !thrown {
+            let j = &self.body.joints;
+            let at = if self.kit.two_handed() {
+                (j.shoulder[0] + j.shoulder[1]) * 0.5
+            } else {
+                j.shoulder[0]
+            };
+            let local = self.turn().inverse() * (at - self.base());
+            let mid = self.socket() - self.reel;
+            let off = ((local - mid) * 0.5).clamp_length_max(0.12);
+            self.reel += (off - self.reel) * (1.0 - (-20.0 * dt).exp());
         }
         let hold = self.hand;
         let mut slide = None;
@@ -1141,39 +1169,40 @@ impl Fighter {
                 _ => Vec3::new(-0.26, 1.12, -0.2),
             }
         };
-        let mut twist = -self.blade.x * 0.25;
-        let mut lean = (0.0, 0.06);
-        let mut sink = 0.045;
+        let mut lean = (0.0, 0.0);
+        let mut sink = 0.0;
         let mut shift = 0.0;
         let mut kick = 0.0;
+        let mut ready = 0.45;
+        let mut play = Play::Stand;
+        let blow = |thrust: bool, stage: f32| Play::Blow {
+            side: self.side,
+            thrust,
+            stage,
+        };
         match self.act {
-            Act::Wind { .. } => {
-                // Weight back over the rear foot, coiled away from the blow.
-                twist = -self.side.x * 0.75;
-                lean = (self.side.x * 0.07, -0.04 + 0.1 * self.side.y.min(0.0));
-                sink = 0.09;
-                shift = -0.07;
-            }
+            Act::Wind { thrust, .. } => play = blow(thrust, 1.0),
             Act::Cut(c) => {
-                // And forward onto the leading one behind the blade.
-                twist = -self.blade.x * 0.9;
-                lean = (-self.blade.x * 0.1, 0.2);
-                sink = 0.12;
-                shift = 0.07;
-                if c.thrust {
-                    // The trunk follows the fist, not ahead of it.
-                    twist = -0.25 + 0.75 * c.swept;
-                    lean = (0.0, 0.02 + 0.2 * c.swept);
+                let stage = if c.thrust {
                     shift = 0.09 * c.swept;
+                    1.0 + c.swept + ((c.t - 0.16) * 6.0).clamp(0.0, 1.0)
+                } else if c.swept < c.front {
+                    1.0 + c.swept / c.front
+                } else {
+                    2.0 + (c.swept - c.front) / FOLLOW
+                };
+                play = blow(c.thrust, stage);
+            }
+            Act::Recover { t, dur, .. } => {
+                // The body comes back slower than the hands are free.
+                if let Some(thrust) = self.struck_out {
+                    play = blow(thrust, 3.0 + 0.6 * (t / dur).min(1.0));
                 }
             }
-            Act::Guard { .. } => {
-                lean = (0.0, 0.14);
-                sink = 0.1;
-            }
+            Act::Guard { .. } => ready = 0.9,
             Act::Stagger { t, dur } => {
                 lean = (0.0, -0.28 * (1.0 - t / dur));
-                sink = 0.07;
+                sink = 0.04;
             }
             Act::Kick { t, .. } => {
                 kick = (t / 0.52).min(1.0);
@@ -1195,18 +1224,11 @@ impl Fighter {
             0.0
         };
         let sway = if free {
-            [
-                0.65 * easy,
-                if matches!(self.act, Act::Guard { .. }) {
-                    0.0
-                } else {
-                    1.0
-                },
-            ]
+            [0.6 * easy, 0.0]
         } else if self.kit.shield.is_some() {
-            [0.55 * easy, 0.35 * easy]
+            [0.55 * easy, 0.5]
         } else {
-            [0.0; 2]
+            [0.45 * easy; 2]
         };
         // The edge leads the cut and otherwise looks at the foe.
         let lead = match self.act {
@@ -1227,12 +1249,6 @@ impl Fighter {
             None
         };
         let up = self.base() - self.pos;
-        // A free hand goes round with the shoulders and keeps the balance.
-        let left = if free {
-            Quat::from_rotation_y(twist * 0.65) * left
-        } else {
-            left
-        };
         let intent = Intent {
             pos: self.pos,
             vel: self.vel,
@@ -1242,7 +1258,7 @@ impl Fighter {
             holds: [Some(self.blade), off],
             edge: Some(self.edge),
             slide,
-            twist,
+            twist: 0.0,
             sink,
             lean,
             kick,
@@ -1251,12 +1267,16 @@ impl Fighter {
             ground: 0.0,
             air: None,
             sway,
+            loose: [
+                false,
+                free && !self.rides() && !matches!(self.act, Act::Guard { .. }),
+            ],
+            play,
+            ready,
             rising,
             seat: self.seat(),
         };
         self.body.update(&intent, dt);
-        let still = if fallen { Vec3::ZERO } else { self.vel };
-        self.cloth.update(still, dt);
         if thrown {
             // The weapon stays in his fist and out of the ground, and he where he fell.
             let (j, f) = (&self.body.joints, &self.body.frames);
@@ -1277,6 +1297,11 @@ impl Fighter {
         }
     }
 
+    /// Lets his clothes follow him, `dt` since the last time. Only drawing needs it.
+    pub fn dress(&mut self, dt: f32) {
+        self.cloth.update(&self.body, self.seat(), 0.0, dt);
+    }
+
     /// The figure's joints, as [`rig::palette`], in the world.
     pub fn palette(&self) -> Vec<glam::Mat4> {
         let held = match self.body.dropped() {
@@ -1284,7 +1309,7 @@ impl Fighter {
             None if self.bow_out && !matches!(self.act, Act::Thrown { .. }) => self.bow_held,
             None => self.held(),
         };
-        rig::palette(&self.body, &held, &self.cloth, self.seat(), Vec3::ZERO)
+        rig::palette(&self.body, &held, &self.cloth, Vec3::ZERO)
     }
 
     /// Blade and shield as he holds them.
