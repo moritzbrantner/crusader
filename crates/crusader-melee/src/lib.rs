@@ -9,7 +9,6 @@
 //!
 //! Frames: x right, y up, -z forward; yaw turns to the left. `local` is a fighter's own frame.
 
-pub mod arm;
 pub mod arms;
 pub mod army;
 pub mod body;
@@ -21,6 +20,7 @@ pub mod puppet;
 pub mod ragdoll;
 pub mod rig;
 pub mod tuning;
+pub mod upper;
 
 pub use arms::{Bow, Grip, KITS, Kit};
 pub use body::{Body, Intent, Joints, Play};
@@ -301,6 +301,8 @@ pub struct Fighter {
     pub mind: Mind,
     /// How far his shoulder is from where it mostly is.
     reel: Vec3,
+    /// His body stands somewhere.
+    posed: bool,
     /// The blow he is recovering from was a thrust, or a cut.
     struck_out: Option<bool>,
     /// The foe being fought, by index.
@@ -383,6 +385,7 @@ impl Fighter {
             arms_before: [Vec3::ZERO; 3],
             mind,
             reel: Vec3::ZERO,
+            posed: false,
             struck_out: None,
             target: None,
             controls: Controls {
@@ -452,7 +455,7 @@ impl Fighter {
 
     /// The far end of what sticks out behind the hand, in the world.
     fn butt_end(&self) -> Vec3 {
-        self.arms[0] - self.turn() * self.blade * self.kit.butt
+        self.arms[0] - (self.arms[1] - self.arms[0]) / self.kit.blade * self.kit.butt
     }
 
     /// Hand and blade drawn back to strike from the dial's side.
@@ -545,6 +548,15 @@ impl Fighter {
             at + t * (self.hand + self.blade * self.kit.blade),
             at + t * self.shield,
         ];
+        if self.posed && !self.bow_out && !matches!(self.act, Act::Thrown { .. }) {
+            // He strikes and wards with what his arms made of it.
+            let j = &self.body.joints;
+            self.arms[0] = j.hand[0];
+            self.arms[1] = j.hand[0] + self.body.point[0] * self.kit.blade;
+            if self.kit.shield.is_some() {
+                self.arms[2] = j.hand[1];
+            }
+        }
     }
 
     fn spend(&mut self, amount: f32) {
@@ -1175,6 +1187,7 @@ impl Fighter {
         let mut kick = 0.0;
         let mut ready = 0.45;
         let mut play = Play::Stand;
+        let mut firm = 1.0;
         let blow = |thrust: bool, stage: f32| Play::Blow {
             side: self.side,
             thrust,
@@ -1189,6 +1202,7 @@ impl Fighter {
                 } else if c.swept < c.front {
                     1.0 + c.swept / c.front
                 } else {
+                    firm = 1.0 - 0.75 * smooth((c.swept - c.front) / 0.5);
                     2.0 + (c.swept - c.front) / FOLLOW
                 };
                 play = blow(c.thrust, stage);
@@ -1258,6 +1272,8 @@ impl Fighter {
             holds: [Some(self.blade), off],
             edge: Some(self.edge),
             slide,
+            firm,
+            length: self.kit.blade,
             twist: 0.0,
             sink,
             lean,
@@ -1277,6 +1293,7 @@ impl Fighter {
             seat: self.seat(),
         };
         self.body.update(&intent, dt);
+        self.posed = true;
         if thrown {
             // The weapon stays in his fist and out of the ground, and he where he fell.
             let (j, f) = (&self.body.joints, &self.body.frames);
@@ -1317,7 +1334,11 @@ impl Fighter {
         let (j, t) = (&self.body.joints, self.turn());
         rig::Held {
             dropped: false,
-            weapon: Some((j.hand[0], t * self.blade, t * self.edge)),
+            weapon: Some(if matches!(self.act, Act::Thrown { .. }) {
+                (j.hand[0], t * self.blade, t * self.edge)
+            } else {
+                (j.hand[0], self.body.point[0], self.body.edge)
+            }),
             shield: self.kit.shield.map(|_| match self.act {
                 // Strapped to the arm of a man who lies or rises.
                 Act::Thrown { .. } => {

@@ -15,6 +15,10 @@
   footwork and body of every cut and thrust, and getting up off the ground come from motion
   capture and a CC0 animation library, blended by speed and by the side the blade comes from.
   Feet stay where they stand, and the hands still go where the weapon is steered.
+- Trunk and arms are joints with the range, speed and inertia of real ones, from the collarbone
+  to the weapon's slant in the fist. The sword is where the arm has brought it, and strikes
+  there; no arm can fold through the body or wring its wrist. An empty hand stays near the
+  body and hangs relaxed.
 - Coats, robes and cloaks are cloth. Each garment was cut roomy and fell once on its wearer in
   a simulation, which gives it its folds; in the fight it swings, opens at its slits, drapes
   over the saddle and settles on the ground. Mail collars lie on the shoulders.
