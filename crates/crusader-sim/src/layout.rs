@@ -747,6 +747,14 @@ pub fn build(spec: &MapSpec, terrain: &Terrain) -> Layout {
     countryside(&mut b);
     // Banners mark every capture point (the client tints them by owner).
     scatter(&mut b);
+    // Walls and houses may have gone up against goods set down before them. Away with those a
+    // man no longer fits past.
+    let Layout { blocks, props } = &mut b.layout;
+    props.retain(|p| {
+        let reach = p.collision_radius().unwrap_or(0.0) + 2.0 * crate::physics::SOLDIER_RADIUS;
+        let at = Vec2::new(p.pos.x, p.pos.z);
+        !is_small_goods(p.kind) || !blocks.iter().any(|b| b.solid && b.contains_xz(at, reach))
+    });
     b.layout
 }
 
@@ -1835,6 +1843,14 @@ fn scatter(b: &mut Builder) {
     }
 }
 
+/// Goods a man bumps into but navigation does not see.
+fn is_small_goods(kind: PropKind) -> bool {
+    matches!(
+        kind,
+        PropKind::Crate | PropKind::Barrel | PropKind::WeaponRack
+    )
+}
+
 fn kind_blocks(kind: PropKind) -> bool {
     !matches!(kind, PropKind::Scrub | PropKind::Thistle)
 }
@@ -1902,6 +1918,28 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Navigation sees no goods this small, so it leads men between them and a wall (#30).
+    #[test]
+    fn a_man_fits_between_small_goods_and_walls() {
+        let mut tight = Vec::new();
+        for id in MapId::ALL {
+            let spec = maps::spec(id);
+            let layout = build(&spec, &Terrain::generate(&spec));
+            for p in layout.props.iter().filter(|p| is_small_goods(p.kind)) {
+                let at = Vec2::new(p.pos.x, p.pos.z);
+                let reach = p.collision_radius().unwrap() + 2.0 * crate::physics::SOLDIER_RADIUS;
+                if let Some(b) = layout
+                    .blocks
+                    .iter()
+                    .find(|b| b.solid && b.contains_xz(at, reach))
+                {
+                    tight.push(format!("{id:?}: {:?} at {at} by a {:?}", p.kind, b.kind));
+                }
+            }
+        }
+        assert!(tight.is_empty(), "{tight:#?}");
     }
 
     #[test]
