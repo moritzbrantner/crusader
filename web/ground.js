@@ -227,7 +227,8 @@ vec3 ground(vec3 p, vec3 n, float dist) {
   }
   for (int r = 0; r < ${count}; r++) {
     float m = best[r] - floor_ * .999;
-    if (m < .015) continue;
+    // Next to the heaviest, which always counts: where all weigh alike each is as light.
+    if (r > 0 && m < .015 * (best[0] - floor_ * .999)) continue;
     Skin s = layerAt(float(used[r]), p, n, far, k);
     // Stones stand proud of sand: weigh by height as well.
     float g = m * mix(.12 + pow(s.color.a, 1.5) * 1.6, 1., max(m * m, far * .6));
