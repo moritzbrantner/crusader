@@ -1,9 +1,10 @@
 //! Times the tick and fingerprints the battle, to compare builds:
-//! `cargo run --release -p crusader-sim --example tick_time -- [map|all] [army] [ticks] [runs] [human]`.
+//! `cargo run --release -p crusader-sim --example tick_time -- [map|all] [army] [ticks] [runs] [human|empty]`.
 //!
 //! The fingerprint covers every host snapshot along the way, so two builds that print the same
-//! one fought the same battle to the bit. With `human` the player's soldier is a person who
-//! walks to the first banner and fights there; without it nobody on the field is one.
+//! one fought the same battle to the bit. The player's soldier fights by its own brain, as in a
+//! demo; with `human` a person walks it to the first banner and fights there, and with `empty`
+//! nobody in the field is a person, as on a host waiting for players.
 
 use std::collections::hash_map::DefaultHasher;
 use std::hash::Hasher;
@@ -23,21 +24,28 @@ fn main() {
         None => MapId::ALL.to_vec(),
     };
     let (army, ticks, runs) = (number(2, 200), number(3, 3600), number(4, 3));
-    let human = args.get(5).is_some_and(|a| a == "human");
+    let who = args.get(5).map_or("", String::as_str);
     for map in maps {
         let mut best = f64::MAX;
         let mut prints = Vec::new();
+        let mut paces = [0.0; 3];
         for _ in 0..runs {
-            let (ms, print) = fight(map, army, ticks, human);
+            let (ms, moved, print) = fight(map, army, ticks, who);
             best = best.min(ms);
+            paces = moved;
             prints.push(print);
         }
         assert!(prints.iter().all(|p| *p == prints[0]), "{map:?} diverged");
-        println!("{map:?}: {best:.3} ms a tick, {:016x}", prints[0]);
+        let [near, far, striding] = paces;
+        println!(
+            "{map:?}: {best:.3} ms a tick, near {near:.0} far {far:.0} striding {striding:.0}, {:016x}",
+            prints[0]
+        );
     }
 }
 
-fn fight(map: MapId, army_size: usize, ticks: usize, human: bool) -> (f64, u64) {
+fn fight(map: MapId, army_size: usize, ticks: usize, who: &str) -> (f64, [f64; 3], u64) {
+    let human = who == "human";
     let mut b = Battle::new(BattleConfig {
         map,
         army_size,
@@ -45,8 +53,10 @@ fn fight(map: MapId, army_size: usize, ticks: usize, human: bool) -> (f64, u64) 
         ..BattleConfig::default()
     });
     b.autopilot = !human;
+    b.soldiers.at_mut(b.player).role.is_player = who != "empty";
     let mut hash = DefaultHasher::new();
     let mut spent = 0.0;
+    let mut paces = [0.0; 3];
     for tick in 0..ticks {
         if !b.player().vitals.alive && tick % 300 == 0 {
             let class = b.player_class;
@@ -70,6 +80,10 @@ fn fight(map: MapId, army_size: usize, ticks: usize, human: bool) -> (f64, u64) 
         let start = Instant::now();
         b.tick();
         spent += start.elapsed().as_secs_f64();
+        let p = b.paces();
+        for (sum, n) in paces.iter_mut().zip([p.near, p.far_full, p.striding]) {
+            *sum += f64::from(n);
+        }
         let events = std::mem::take(&mut b.events);
         hash.write(&encode_snapshot(&b, tick as u64, &[], &events));
         if b.winner.is_some() {
@@ -77,5 +91,6 @@ fn fight(map: MapId, army_size: usize, ticks: usize, human: bool) -> (f64, u64) 
         }
     }
     let ran = (b.time / crusader_sim::battle::TICK).round().max(1.0) as f64;
-    (spent * 1000.0 / ran, hash.finish())
+    let paces = paces.map(|n| n / ran);
+    (spent * 1000.0 / ran, paces, hash.finish())
 }

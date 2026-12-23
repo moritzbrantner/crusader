@@ -15,6 +15,7 @@ use crate::nav::Nav;
 use crate::physics::Physics;
 use crate::rng::Rng;
 use crate::soldier::*;
+use crate::stride::Open;
 use crate::terrain::Terrain;
 
 pub const TICK: f32 = 1.0 / 60.0;
@@ -267,6 +268,8 @@ pub struct Battle {
     pub layout: Layout,
     pub physics: Physics,
     pub nav: Nav,
+    /// Where a far soldier may stride.
+    pub(crate) open: Open,
     pub soldiers: Army,
     /// Living attackers per target, valid during this tick’s decision pass.
     pub(crate) attackers: Vec<usize>,
@@ -284,6 +287,8 @@ pub struct Battle {
     pub events: Vec<Event>,
     pub kill_feed: Vec<KillEntry>,
     pub time: f32,
+    /// Ticks fought.
+    pub(crate) ticks: u64,
     pub rng: Rng,
     /// The player's soldier.
     pub player: usize,
@@ -421,6 +426,7 @@ impl Battle {
             stone: None,
             grid: Grid::new(spec.play_half + 10.0),
             spec,
+            open: Open::new(&terrain, &layout, &nav),
             terrain,
             layout,
             physics,
@@ -434,6 +440,7 @@ impl Battle {
             events: Vec::new(),
             kill_feed: Vec::new(),
             time: 0.0,
+            ticks: 0,
             rng,
             player,
             player_controls: Controls::default(),
@@ -608,6 +615,7 @@ impl Battle {
         }
         let dt = TICK;
         self.time += dt;
+        self.ticks += 1;
         self.grid.rebuild(&self.soldiers);
 
         // Preserve sequential targeting: later soldiers see earlier decisions this tick.

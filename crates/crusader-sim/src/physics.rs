@@ -177,6 +177,12 @@ impl Physics {
         self.soldiers.contains_key(&id)
     }
 
+    /// Where soldier `id`'s capsule has its feet.
+    pub fn feet(&self, id: u32) -> Option<Vec3> {
+        let body = self.world.body(*self.soldiers.get(&id)?)?;
+        Some(vec3(body.position) - Vec3::Y * (SOLDIER_HEIGHT / 2.0 + self.settings.offset))
+    }
+
     /// Moves every listed soldier by its desired displacement in one batch; returns the
     /// outcomes in the same order.
     pub fn move_soldiers(&mut self, moves: &[Step], out: &mut Vec<MoveOutcome>) {
