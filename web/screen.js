@@ -39,12 +39,27 @@ void main() { color = vec4(texelFetch(picture, ivec2(gl_FragCoord.xy), 0).rgb, 1
     this.copy.frustumCulled = false;
     this.flat = new T.Camera();
   }
-  render(scene, camera) {
+  /**
+   * `views` splits the picture: x, y, width and height of each, 0 to 1 from the top left.
+   * `aim(k)` readies the scene and the camera for view `k`.
+   */
+  render(scene, camera, views = [[0, 0, 1, 1]], aim = () => {}) {
     const { renderer, target, size } = this;
     renderer.getDrawingBufferSize(size);
     target.setSize(size.x, size.y);
-    renderer.setRenderTarget(target);
-    renderer.render(scene, camera);
+    const shadows = renderer.shadowMap.autoUpdate;
+    views.forEach(([x, y, w, h], k) => {
+      aim(k);
+      const at = [x * size.x, (1 - y - h) * size.y, w * size.x, h * size.y];
+      target.viewport.set(...at.map(Math.round));
+      target.scissor.copy(target.viewport);
+      target.scissorTest = views.length > 1;
+      renderer.setRenderTarget(target);
+      renderer.render(scene, camera);
+      // The sun sees the same in every view.
+      renderer.shadowMap.autoUpdate = false;
+    });
+    renderer.shadowMap.autoUpdate = shadows;
     renderer.setRenderTarget(null);
     renderer.render(this.copy, this.flat);
   }

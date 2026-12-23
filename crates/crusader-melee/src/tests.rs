@@ -73,6 +73,38 @@ fn cuts_land_from_every_side() {
     }
 }
 
+/// A slash may come from anywhere round the circle: it goes off when it is let go, and the blade in
+/// the hand keeps to the line.
+#[test]
+fn a_slash_goes_the_way_it_is_turned_all_round() {
+    for name in ["Sword", "Mace and shield", "Great sword"] {
+        let kit = KITS[army::kit_named(name)];
+        for k in 0..24 {
+            let mind = Mind::new(Mode::Player, 0.5, 1);
+            let me = Fighter::new(kit, 0, Vec3::ZERO, 0.0, mind);
+            let mut ring = Ring::new(vec![me], Tuning::default());
+            let side = Vec2::from_angle(k as f32 / 24.0 * std::f32::consts::TAU);
+            let (mut cut, mut late) = (0, 0.0);
+            for t in 0..180 {
+                ring.fighters[0].controls = Controls {
+                    strike: t < 84,
+                    mouse: side * 0.3,
+                    ..Controls::default()
+                };
+                ring.tick();
+                let f = &ring.fighters[0];
+                if matches!(f.act, Act::Cut(c) if c.swept < c.front) {
+                    cut += 1;
+                    late += (f.turn() * f.blade).angle_between(f.body.point[0]);
+                }
+            }
+            assert!(cut > 10, "{name} from {}°: no cut", k * 15);
+            let late = late / cut as f32;
+            assert!(late < 0.25, "{name} from {}°: {late:.2} late", k * 15);
+        }
+    }
+}
+
 /// The point's path through a swing from the right, as seen by the striker.
 fn heights(drag: Vec2) -> Vec<f32> {
     let mut ring = duel(Mode::Still, 8.0);

@@ -4,6 +4,7 @@ import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { audio } from "./noise.js";
 import { Joints, Steed, dress, embody, shaftGeometry } from "../fighters.js";
 import { Screen } from "../screen.js";
+import { Study } from "./study.js";
 
 const $ = (id) => document.getElementById(id);
 const vec = (a) => new T.Vector3(...a);
@@ -594,6 +595,8 @@ line.renderOrder = 5;
   line.geometry.setIndex(index);
 }
 stage.add(line);
+const study = new Study(canvas, stage);
+study.shown = false;
 const glint = new T.Sprite(
   new T.SpriteMaterial({
     map: star(),
@@ -623,7 +626,7 @@ function star() {
 }
 function drawLine(dt) {
   const me = state.fighters[0],
-    path = watching ? [] : game.path();
+    path = watching && !study.open ? [] : game.path();
   if (me.act === "draw") me.ready = true;
   line.visible =
     path.length > 0 &&
@@ -953,14 +956,15 @@ function pitchCamp() {
   if (place)
     audio.scene({ arena: 1, battle: Math.min(1, state.fighters.length / 40) });
 }
-function start(watch) {
-  watching = watch;
+function start(watch, alone = study.open) {
+  study.shown = alone;
+  watching = watch || alone;
   game?.free();
-  const format = $("format").value,
+  const format = alone ? "duel" : $("format").value,
     kit = (id) => ($(id).value === "" ? null : +$(id).value);
   game = new Greybox(
     JSON.stringify({
-      kit: kit("kit"),
+      kit: alone ? +$("studyKit").value : kit("kit"),
       friend_kit: kit("friendKit"),
       foe_kit: kit("foeKit"),
       mode: +$("mode").value,
@@ -968,13 +972,14 @@ function start(watch) {
       army: format === "army",
       archers: +$("archers").value,
       riders: +$("riders").value,
-      horse: $("horse").checked,
-      foe_horse: $("foeHorse").checked,
+      alone,
+      horse: !alone && $("horse").checked,
+      foe_horse: !alone && $("foeHorse").checked,
       allies: format === "army" ? +$("allies").value : 0,
       foes: +$("foes").value,
       all: format === "all",
       rounds: format !== "duel",
-      watch,
+      watch: watch && !alone,
       seed:
         round - 1 + +(new URLSearchParams(location.search).get("seed") ?? 1),
     }),
@@ -1003,25 +1008,38 @@ function start(watch) {
   flags = tap = 0;
   running = true;
   $("panel").hidden = true;
+  if (alone) study.begin();
   hint();
 }
 function hint() {
   $("hint").textContent = !$("panel").hidden
     ? ""
-    : watching
-      ? "C camera · T slow motion · R again · Esc settings"
-      : (slow < 1 ? "Slow motion " + slow + "× · " : "") +
-        "Esc settings and help";
+    : study.open
+      ? "Drag a view to turn it · wheel nearer · Space pause · Esc menu"
+      : watching
+        ? "C camera · T slow motion · R again · Esc settings"
+        : (slow < 1 ? "Slow motion " + slow + "× · " : "") +
+          "Esc settings and help";
 }
 const lock = () =>
   canvas
     .requestPointerLock?.({ unadjustedMovement: true })
     ?.catch?.(() => canvas.requestPointerLock());
 $("fight").onclick = () => {
+  study.shown = false;
   begin(false);
   lock();
 };
-$("watch").onclick = () => begin(true);
+$("watch").onclick = () => {
+  study.shown = false;
+  begin(true);
+};
+$("open").onclick = () => start(true, true);
+$("studyKit").onchange = () => start(true, true);
+$("studyClose").onclick = () => {
+  $("panel").hidden = !$("panel").hidden;
+  hint();
+};
 document.addEventListener("pointerlockchange", () => {
   if (!document.pointerLockElement && !watching) {
     $("panel").hidden = false;
@@ -1063,6 +1081,9 @@ addEventListener("keydown", (e) => {
   keys.add(e.code);
   const once = { KeyE: 4, KeyF: 8, Space: 16, KeyQ: 64 }[e.code];
   if (once) tap |= once;
+  if (study.open && e.code === "Space") study.pause();
+  if (study.open && e.code === "ArrowRight") study.turnTo(study.angle + 5);
+  if (study.open && e.code === "ArrowLeft") study.turnTo(study.angle - 5);
   if (e.code === "KeyT") slow = slow === 1 ? 0.4 : slow === 0.4 ? 0.12 : 1;
   if (e.code === "KeyC") view = (view + 1) % 3;
   if (e.code === "KeyM") audio.muted = !audio.muted;
@@ -1078,7 +1099,20 @@ addEventListener("blur", () => {
 });
 
 const down = (k) => (keys.has(k) ? 1 : 0);
+/** The slash viewer's man goes on by himself. */
+function practise(dt) {
+  if (study.paused) return 0;
+  dt *= study.speed;
+  const [held, x, y] = study.hands(state.fighters[0], dt);
+  game.step(dt, 0, 0, 0, 0, held, x, y);
+  state = JSON.parse(game.frame(!clad));
+  study.follow(state.fighters[0]);
+  study.show();
+  state.events.forEach(happen);
+  return dt;
+}
 function advance(dt) {
+  if (study.open) return practise(dt);
   let speed = slow;
   if (freeze > 0) {
     freeze -= dt;
@@ -1421,8 +1455,22 @@ function draw(dt) {
     f.update(state.fighters[i], dt, i === 0 && view === 1 && !watching),
   );
   drawArrows();
-  look(Math.max(dt, 0.001));
-  drawLine(dt);
+  const sights = study.open && !director ? study.sights() : null;
+  const aim = (k) => {
+    const [key, , , w, h] = sights[k];
+    study.aim(
+      camera,
+      key,
+      state.fighters[0],
+      (w * innerWidth) / (h * innerHeight),
+    );
+    drawLine(k ? 0 : dt);
+  };
+  if (sights) aim(0);
+  else {
+    look(Math.max(dt, 0.001));
+    drawLine(dt);
+  }
   for (const m of [sticks, knobs, boards, shafts]) m.show();
   if (place) {
     clock += dt;
@@ -1435,7 +1483,9 @@ function draw(dt) {
     );
   }
   // The sun's shadows go where the eye is.
-  sun.target.position.copy(watcher ? watched : vec(state.fighters[0].pos));
+  sun.target.position.copy(
+    watcher && !study.open ? watched : vec(state.fighters[0].pos),
+  );
   sun.position
     .copy(sun.target.position)
     .add(new T.Vector3(4, 9, 3).multiplyScalar(2));
@@ -1461,7 +1511,14 @@ function draw(dt) {
   sparkMesh.count = n;
   sparkMesh.instanceMatrix.needsUpdate = true;
   if (sparkMesh.instanceColor) sparkMesh.instanceColor.needsUpdate = true;
-  screen.render(scene, camera);
+  if (sights)
+    screen.render(
+      scene,
+      camera,
+      sights.map((v) => v.slice(1)),
+      aim,
+    );
+  else screen.render(scene, camera);
   for (let i = pops.length; i--; ) {
     const p = pops[i];
     p.age += Math.max(dt, 0.004);
@@ -1477,7 +1534,7 @@ function draw(dt) {
       pops.splice(i, 1);
     }
   }
-  bars("me", state.fighters[0]);
+  bars("me", study.open ? undefined : state.fighters[0]);
   bars("foe", nearest());
   drawDial();
   if (performance.now() > sayUntil) $("say").textContent = "";
@@ -1501,6 +1558,7 @@ function loop(t) {
   requestAnimationFrame(loop);
 }
 function resize() {
+  study.name();
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
   renderer.setSize(innerWidth, innerHeight, false);
   camera.aspect = innerWidth / innerHeight;
@@ -1579,6 +1637,7 @@ async function open() {
   const bytes = Uint8Array.from(atob(WASM), (c) => c.charCodeAt(0));
   await init({ module_or_path: bytes });
   options = JSON.parse(choices());
+  options.kits.forEach((k, i) => $("studyKit").add(new Option(k, i)));
   for (const id of ["kit", "friendKit", "foeKit"]) {
     options.kits.forEach((k, i) => $(id).add(new Option(k, i)));
     $(id).add(new Option("Mixed weapons", ""));
@@ -1647,7 +1706,8 @@ async function open() {
         if ($("look").value !== "0") {
           if ($("look").value === "2") await survey();
           start(watching);
-          $("panel").hidden = new URLSearchParams(location.search).has("watch");
+          $("panel").hidden =
+            study.open || new URLSearchParams(location.search).has("watch");
         }
       },
       () => {},
@@ -1710,8 +1770,12 @@ async function open() {
   };
   for (const id of form) if (q.has(id)) put(id, q.get(id));
   fitForm();
-  start(true);
-  $("panel").hidden = q.has("watch");
+  if (q.has("study")) {
+    study.read(q);
+    if (q.has("kit")) $("studyKit").value = q.get("kit");
+  }
+  start(true, q.has("study"));
+  $("panel").hidden = q.has("watch") || study.open;
   hint();
   // For automated checks.
   window.greybox = {
@@ -1723,6 +1787,7 @@ async function open() {
     // For filming: one frame at a time, seen by a camera of its own.
     audio,
     direct: (f) => (director = f),
+    study,
     frame: (dt) => draw(dt && advance(dt)),
     place: () => place,
   };
