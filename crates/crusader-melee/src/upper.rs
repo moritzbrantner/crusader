@@ -91,8 +91,18 @@ const SNAP: f32 = 25.0;
 
 /// Where a joint is at ease.
 const EASE: [f32; ARM] = [0.0, 0.0, 0.0, 0.0, 0.0, 1.2, 0.1, -0.2, -0.1, 0.3];
-/// How much it minds being elsewhere, a radian.
-const MINDS: [f32; ARM] = [1.6, 1.3, 0.0, 0.22, 0.0, 0.1, 0.3, 0.55, 0.5, 0.45];
+/// How much it minds being elsewhere, a radian. A hand that has a weapon to itself keeps its
+/// wrist from its ends; two on one haft have to go there.
+const MINDS: [f32; ARM] = [1.6, 1.3, 0.0, 0.22, 0.0, 0.1, 0.7, 0.8, 0.8, 0.45];
+const MINDS_BOTH: [f32; ARM] = [1.6, 1.3, 0.0, 0.22, 0.0, 0.1, 0.3, 0.55, 0.5, 0.45];
+
+fn minds(t: &Task) -> &'static [f32; ARM] {
+    if t.haft.is_some() {
+        &MINDS_BOTH
+    } else {
+        &MINDS
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Arm {
@@ -891,7 +901,7 @@ impl Upper {
                     BEND if t.errands[k].blade.is_none() && t.haft.is_none() => ease += 0.15,
                     _ => {}
                 }
-                sum.one(at + n, ease, MINDS[n]);
+                sum.one(at + n, ease, minds(t)[n]);
             }
             // The upper arm hangs, a little out and forward.
             let hang = self.trunk * Vec3::new(0.32 * side, -0.9, -0.25).normalize();
@@ -1021,7 +1031,7 @@ impl Upper {
                 (TILT, a.tilt),
                 (SLANT, a.slant),
             ] {
-                c += (MINDS[n] * (x - EASE[n])).powi(2);
+                c += (minds(t)[n] * (x - EASE[n])).powi(2);
             }
             let hang = Vec3::new(0.32 * [1.0, -1.0][k], -0.9, -0.25).normalize();
             c += (0.42 * (a.shoulder * Vec3::NEG_Y - hang).length()).powi(2);

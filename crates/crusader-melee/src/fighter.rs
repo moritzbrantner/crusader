@@ -270,6 +270,11 @@ impl Fighter {
                 Vec3::new(-0.03 + 0.2 * d.x, 1.24 + 0.27 * d.y, -0.46)
             }
             // Out of the way of his own blow: that is his opening.
+            Act::Wind { thrust: false, .. } | Act::Cut(Cut { thrust: false, .. })
+                if self.kind == strokes::LEVEL_BACKHAND =>
+            {
+                Vec3::new(-0.42, 0.84, -0.1)
+            }
             Act::Wind { .. } | Act::Cut(_) => Vec3::new(-0.42, 1.2, -0.19),
             Act::Stagger { .. } | Act::Kick { .. } => Vec3::new(-0.44, 0.98, -0.1),
             _ => Vec3::new(-0.27, 1.12, -0.26),

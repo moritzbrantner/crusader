@@ -5,7 +5,7 @@ use crate::body::{Body, Intent, Play};
 use crate::cloth::Cloth;
 use crate::rig::{Held, HeldBow, palette, seat, string_rest};
 use crate::solid::Board;
-use crate::strokes::{Blow, ELBOW, LUNGE};
+use crate::strokes::{Blow, ELBOW, LEVEL_BACKHAND, LUNGE};
 use crate::{rotate_toward, smooth};
 use glam::{Mat4, Quat, Vec2, Vec3};
 
@@ -118,7 +118,14 @@ impl Default for Puppet {
 }
 
 /// Where the shield goes while he strikes, and the way it faces: out of the way of his own blow.
-const ASIDE: (Vec3, Vec3) = (Vec3::new(-0.4, 1.22, -0.28), Vec3::new(-0.75, 0.0, -0.65));
+/// Under a blade drawn back level on that side the arm drops.
+fn aside(stroke: usize) -> (Vec3, Vec3) {
+    if stroke == LEVEL_BACKHAND {
+        (Vec3::new(-0.42, 0.84, -0.1), Vec3::new(-0.9, 0.0, -0.45))
+    } else {
+        (Vec3::new(-0.4, 1.22, -0.28), Vec3::new(-0.75, 0.0, -0.65))
+    }
+}
 
 fn near(a: Vec3, b: Vec3, rate: f32, dt: f32) -> Vec3 {
     a + (b - a) * (1.0 - (-rate * dt).exp())
@@ -207,7 +214,7 @@ impl Puppet {
         match c.show {
             Show::Idle => {}
             Show::Wind(b) => {
-                (shield, facing) = ASIDE;
+                (shield, facing) = aside(b.stroke);
                 (hand, blade, lead) = (b.hand, b.blade, b.edge);
                 elbow = b.elbow.map(|e| (e, ELBOW));
                 play = Play::Blow {
@@ -217,7 +224,7 @@ impl Puppet {
                 (rate, spin) = (18.0, 16.0);
             }
             Show::Strike(b) => {
-                (shield, facing) = ASIDE;
+                (shield, facing) = aside(b.stroke);
                 (hand, blade, lead) = (b.hand, b.blade, b.edge);
                 elbow = b.elbow.map(|e| (e, ELBOW));
                 firm = 1.0 - 0.75 * smooth((b.stage - 1.0) * 2.7);
