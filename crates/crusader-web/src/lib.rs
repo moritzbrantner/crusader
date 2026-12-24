@@ -365,7 +365,7 @@ impl Game {
 
     pub fn frame(&mut self) -> String {
         let b = &self.battle;
-        // Degrees clockwise from above as he sees it; a thrust comes from no side.
+        // Degrees clockwise from above as he sees it; a stab comes from no side.
         let from = |dir: AttackDir| dir.slash().map(Side::degrees);
         let actors=b.soldiers.iter().map(|s| {
             let (info,m,v)=(s.info(),s.motion,s.vitals);
@@ -385,6 +385,7 @@ impl Game {
             json!({"p":m.pos.to_array(),"yaw":m.yaw,"pitch":m.pitch,"team":team_index(s.role.team),"class":info.name,
                 "weapon":format!("{:?}",info.melee),"hp":v.health,"max":info.health,"shield":v.shield_hp,"ranged":s.hands.wield==Wield::Ranged,"ammo":s.quiver.ammo,
                 "speed":m.vel.length(),"mount":s.saddle.mount.map(|m|m.heading),"tip":s.fighter().lance_world().map(|(_,t)|t.to_array()),
+                "guard":s.hands.action.attacking().map(|d|d.guard().degrees()),
                 "action":action,"phase":phase.min(1.),"dir":dir,"commanded":s.brain.order.is_some() && s.brain.leader==b.player})
         }).collect::<Vec<_>>();
         let points = b
@@ -408,7 +409,7 @@ impl Game {
         let events = std::mem::take(&mut self.events);
         let threat = b
             .threat(b.player)
-            .map(|(dir, near)| json!([dir.guard().degrees(), near, dir == AttackDir::Thrust]));
+            .map(|(dir, near)| json!([dir.guard().degrees(), near, dir.slash().is_none()]));
         json!({"threat":threat,"covers":Side::COVERS,"parry":[GUARD_START,PARRY_WINDOW],"time":b.time,"remaining":MATCH_SECONDS-b.time,"me":b.player,"team":team_index(b.player().role.team),
             "kills":b.player().record.kills,"rank":b.player().command().title,"command":b.following().map_or(0,|(_,n)|n),
             "tickets":b.tickets,"alive":[b.alive_count(Team::Crusaders),b.alive_count(Team::Saracens)],

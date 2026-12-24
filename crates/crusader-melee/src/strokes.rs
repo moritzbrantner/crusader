@@ -12,13 +12,18 @@ use glam::{Vec2, Vec3};
 pub const OVERHEAD: usize = 0;
 pub const LEVEL_FOREHAND: usize = 2;
 pub const LEVEL_BACKHAND: usize = 5;
-/// After the slashes among the recorded blows.
+/// The stabs come after the slashes among the recorded blows: from the hip, and from over the
+/// shoulder.
 pub const STAB: usize = 7;
+pub const HIGH_STAB: usize = 8;
+pub const BLOWS: usize = 9;
 
 /// How far past the crosshair a cut carries, radians.
 pub const FOLLOW: f32 = 1.35;
 /// How far his weight goes into a slash, metres.
 pub const LUNGE: f32 = 0.12;
+/// And into a stab.
+pub const LONG_LUNGE: f32 = 0.2;
 /// How much the elbow keeps to its stroke.
 pub(crate) const ELBOW: f32 = 2.5;
 
@@ -48,6 +53,25 @@ pub struct Blow {
 }
 
 impl Blow {
+    /// The stab when the point has gone `done` of its way, 0..1, and stayed out.
+    pub fn stab(high: bool, done: f32, haft: Haft) -> Self {
+        let long = 0.7;
+        let out = done / long;
+        let (hand, blade, elbow) = STABS[usize::from(high)].at(out, haft);
+        Self {
+            stroke: STAB + usize::from(high),
+            stage: if out < 1.0 {
+                out
+            } else {
+                1.0 + (done - long) / (1.0 - long)
+            },
+            hand,
+            blade,
+            edge: Vec3::NEG_Y,
+            elbow: Some(elbow),
+        }
+    }
+
     /// The slash from `side` when the blade has gone `done` of its way, 0..1.
     pub fn slash(side: Vec2, done: f32, haft: Haft) -> Self {
         let stroke = pick(side, None);
@@ -223,6 +247,69 @@ pub const STROKES: [Stroke; 7] = [
         ],
     },
 ];
+
+/// Hand and elbow of a stab drawn back, half way and out, as in [`Stroke`].
+pub struct Stab {
+    pub name: &'static str,
+    fist: [Vec3; 3],
+    elbow: [Vec3; 3],
+}
+
+pub const STABS: [Stab; 2] = [
+    Stab {
+        name: "Stab from the hip",
+        fist: [v(0.27, 1.06, 0.1), v(0.24, 1.2, -0.24), v(0.09, 1.31, -0.6)],
+        elbow: [
+            v(0.3, -0.45, 0.85),
+            v(0.45, -0.9, 0.05),
+            v(0.2, -0.45, -0.85),
+        ],
+    },
+    Stab {
+        name: "Stab from the shoulder",
+        fist: [
+            v(0.33, 1.62, 0.06),
+            v(0.27, 1.6, -0.3),
+            v(0.11, 1.44, -0.58),
+        ],
+        elbow: [
+            v(0.85, -0.05, 0.4),
+            v(0.75, 0.0, -0.6),
+            v(0.35, -0.1, -0.95),
+        ],
+    },
+];
+
+impl Stab {
+    /// Fist, blade and elbow when it is `out` so far, 0..1.
+    pub fn at(&self, out: f32, haft: Haft) -> (Vec3, Vec3, Vec3) {
+        let t = out.clamp(0.0, 1.0);
+        // Through the middle one.
+        let way = |k: &[Vec3; 3]| {
+            k[0] * ((1.0 - t) * (1.0 - 2.0 * t))
+                + k[1] * (4.0 * t * (1.0 - t))
+                + k[2] * (t * (2.0 * t - 1.0))
+        };
+        let mut fist = way(&self.fist);
+        if haft.two_handed {
+            // Both hands hold it, before the body.
+            fist.x = 0.06 + (fist.x - 0.06) * 0.8;
+            fist.y = fist.y.min(1.46);
+        }
+        if haft.riding {
+            fist.y = fist.y.max(1.05);
+        } else {
+            fist.z -= LONG_LUNGE * smooth(t);
+        }
+        // At the crosshair, wherever the hand is.
+        let mark = Vec3::new(0.0, 1.32, -1.1 - haft.length);
+        (
+            fist,
+            (mark - fist).normalize(),
+            way(&self.elbow).normalize_or(Vec3::NEG_Y),
+        )
+    }
+}
 
 /// The side of the view a blow comes from (x right, y up), degrees clockwise from above.
 pub fn clock(side: Vec2) -> f32 {

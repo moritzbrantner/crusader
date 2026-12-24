@@ -81,7 +81,7 @@ fn blow(b: &mut Battle, dir: AttackDir) -> Vec<Event> {
 #[test]
 fn blows_from_every_side_land() {
     let slashes = (0..24).map(|k| AttackDir::Slash(Side::from_degrees(k as f32 * 15.0)));
-    for dir in slashes.chain([AttackDir::Thrust]) {
+    for dir in slashes.chain([false, true].map(|high| AttackDir::Stab { high })) {
         let (mut b, e) = duel(Class::Knight, Class::Archer);
         let events = blow(&mut b, dir);
         assert!(
@@ -262,7 +262,7 @@ fn a_tap_stabs_and_a_wound_blow_is_led_round() {
         matches!(
             b.player().hands.action,
             Action::Swing {
-                dir: AttackDir::Thrust,
+                dir: AttackDir::Stab { high: false },
                 ..
             }
         ),

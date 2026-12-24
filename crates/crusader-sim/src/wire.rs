@@ -189,21 +189,24 @@ fn class_of(code: u8) -> Result<Class, WireError> {
         .ok_or(WireError::Bad("class"))
 }
 
-/// The code of a thrust, among those of the sides a slash comes from.
-const THRUST: u8 = 255;
+/// The codes of the stabs, among those of the sides a slash comes from.
+const LOW_STAB: u8 = 255;
+const HIGH_STAB: u8 = 254;
 
 fn dir_code(d: AttackDir) -> u8 {
     match d {
         AttackDir::Slash(side) => side.step(),
-        AttackDir::Thrust => THRUST,
+        AttackDir::Stab { high: false } => LOW_STAB,
+        AttackDir::Stab { high: true } => HIGH_STAB,
     }
 }
 
 fn dir_of(code: u8) -> Result<AttackDir, WireError> {
-    if code == THRUST {
-        return Ok(AttackDir::Thrust);
+    match code {
+        LOW_STAB => Ok(AttackDir::Stab { high: false }),
+        HIGH_STAB => Ok(AttackDir::Stab { high: true }),
+        _ => side_of(code).map(AttackDir::Slash),
     }
-    side_of(code).map(AttackDir::Slash)
 }
 
 fn side_of(code: u8) -> Result<Side, WireError> {

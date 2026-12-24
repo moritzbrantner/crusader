@@ -575,7 +575,7 @@ fn draw_alive(
         );
     }
     // The blow being wound: an arc on its side of the ring that grows until it can be let go. A
-    // thrust is a ring about the crosshair.
+    // stab is a ring about the crosshair.
     if let Some(dir) = me.hands.action.attacking() {
         let ready = match me.hands.action {
             Action::Ready { t, .. } => (t / me.melee().windup).min(1.0),
@@ -599,7 +599,11 @@ fn draw_alive(
                 );
                 arc(ui, center, 38.0 * k, side, 6.0 + 24.0 * ready, 5.0 * k, col);
             }
-            AttackDir::Thrust => arc(ui, center, 12.0 * k, Side::ABOVE, 180.0, 2.5 * k, col),
+            AttackDir::Stab { high } => {
+                arc(ui, center, 12.0 * k, Side::ABOVE, 180.0, 2.5 * k, col);
+                let from = if high { Side::ABOVE } else { Side::BELOW };
+                arc(ui, center, 38.0 * k, from, 7.0, 5.0 * k, col);
+            }
         }
     }
     if let Action::Block { dir, t } = me.hands.action {
@@ -615,11 +619,11 @@ fn draw_alive(
         // As far as it covers.
         arc(ui, center, 42.0 * k, dir, Side::COVERS, 4.0 * k, col);
     }
-    // The blow coming: red where the guard has to go. A thrust also closes about the crosshair.
+    // The blow coming: red where the guard has to go. A stab also closes about the crosshair.
     if let Some((dir, strength)) = s.incoming {
         let col = Vec4::new(0.9, 0.1, 0.05, 0.4 + 0.5 * strength);
         arc(ui, center, 58.0 * k, dir.guard(), 20.0, 6.0 * k, col);
-        if dir == AttackDir::Thrust {
+        if matches!(dir, AttackDir::Stab { .. }) {
             arc(ui, center, 16.0 * k, Side::ABOVE, 180.0, 3.0 * k, col);
         }
     }

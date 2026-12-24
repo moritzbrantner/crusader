@@ -2,7 +2,7 @@
 
 use crate::arms::{Grip, Kit};
 use crate::body::Body;
-use crate::strokes::{self, FOLLOW, Haft, STROKES, Stroke, stage};
+use crate::strokes::{self, FOLLOW, Haft, STABS, STROKES, Stroke, stage};
 use crate::{
     Act, Controls, Cut, Event, GRAVITY, HEALTH, Horse, Mind, STAMINA, Tuning, cloth, puppet, rig,
     rotate_toward, smooth,
@@ -36,6 +36,8 @@ pub struct Fighter {
     pub dial: Vec2,
     /// Which of [`STROKES`] a slash from there is.
     pub kind: usize,
+    /// Which of [`strokes::STABS`] a stab is.
+    pub stab: usize,
     /// The dial's last clear direction.
     pub side: Vec2,
     flick: Vec2,
@@ -95,6 +97,7 @@ impl Fighter {
             act: Act::Ready,
             dial: Vec2::ZERO,
             kind: strokes::LEVEL_FOREHAND,
+            stab: 0,
             side: Vec2::new(0.8, 0.6),
             flick: Vec2::ZERO,
             hand: Vec3::ZERO,
@@ -193,17 +196,9 @@ impl Fighter {
 
     /// Hand and blade drawn back to strike from the dial's side.
     fn chamber(&self, thrust: bool) -> (Vec3, Vec3) {
-        let f = self.tilt() * Vec3::NEG_Z;
         if thrust {
-            // The fist by the ribs, the elbow behind it.
-            let hand = if self.kit.grip == Grip::Pole {
-                Vec3::new(0.27, 1.1, -0.02)
-            } else {
-                Vec3::new(0.24, 1.13, -0.13)
-            };
-            // Toward the crosshair, from beside the eye's line.
-            let at = Vec3::Y * 1.32 + f * 1.9;
-            return (hand, (at - hand).normalize());
+            let (hand, blade, _) = self.thrust(0.0);
+            return (hand, blade);
         }
         let blade = self.tilt() * self.stroke().blade(0.0, self.side);
         (self.fist(0.0).0, blade)
@@ -216,17 +211,29 @@ impl Fighter {
     /// Where the fist of the stroke he makes is and the way his elbow points, at this stage of it:
     /// 0 drawn back, 1 at the crosshair, 2 followed through.
     pub(crate) fn fist(&self, stage: f32) -> (Vec3, Vec3) {
-        let haft = Haft {
+        let (fist, elbow) = self.stroke().held(stage, self.side, self.haft());
+        (self.tilted(fist), self.tilt() * elbow)
+    }
+
+    fn haft(&self) -> Haft {
+        Haft {
             length: self.kit.blade,
             two_handed: self.kit.two_handed(),
             riding: self.rides(),
-        };
-        let (fist, elbow) = self.stroke().held(stage, self.side, haft);
+        }
+    }
+
+    /// Where a hand goes that would be here if he looked straight ahead.
+    fn tilted(&self, fist: Vec3) -> Vec3 {
         let from = Vec3::new(0.13, 1.38, 0.0);
-        (
-            from + self.tilt() * (fist - from) + self.reel,
-            self.tilt() * elbow,
-        )
+        from + self.tilt() * (fist - from) + self.reel
+    }
+
+    /// Fist, blade and elbow of the stab he makes when it is `out` so far, 0..1.
+    pub(crate) fn thrust(&self, out: f32) -> (Vec3, Vec3, Vec3) {
+        let (fist, blade, elbow) = STABS[self.stab].at(out, self.haft());
+        let tilt = self.tilt();
+        (self.tilted(fist), tilt * blade, tilt * elbow)
     }
 
     /// The side he strikes or guards from, and with it the kind of stroke.
@@ -336,6 +343,8 @@ impl Fighter {
             let b = Vec2::new(self.blade.x, self.blade.y);
             self.turn_to(b.normalize_or(self.side));
         }
+        // Pulled up, a stab comes down over the shoulder.
+        self.stab = usize::from(self.flick.y > 0.12 && self.flick.y > self.flick.x.abs());
         self.dial = self.side;
         self.pressed = 0.0;
         self.act = Act::Wind {
@@ -505,6 +514,7 @@ impl Fighter {
                         swept: 0.0,
                         front: self.blade.angle_between(aim).max(0.3),
                         bent: 0.0,
+                        aside: Vec2::ZERO,
                         drive: 0.0,
                         charge: if thrust { 0.0 } else { (held / full).min(1.0) },
                         bite: 1.0,
@@ -696,24 +706,19 @@ impl Fighter {
         tired: f32,
         dt: f32,
     ) -> bool {
-        let limit = 0.2f32;
         let m = (mouse * 0.8 * tune.steer).clamp_length_max(5.0 * dt);
-        let aim = self.tilt() * Vec3::NEG_Z;
-        let blade = (self.blade + Vec3::new(m.x, m.y, 0.0)).normalize();
-        if blade.angle_between(aim) < limit {
-            self.blade = blade;
-        }
+        cut.aside = (cut.aside + m).clamp_length_max(0.2);
         let dur = 0.14 / (tune.swing_speed * tired) * (0.7 + 0.3 * self.kit.weight);
         let u = cut.t / dur;
-        let back = self.chamber(true).0;
-        // Straight along its own line, which goes through the crosshair.
-        let fore = back + self.blade * 0.54;
         let s = if u < 1.0 {
             u * u * (1.6 - 0.6 * u)
         } else {
             1.0
         };
-        self.hand = back.lerp(fore, s * cut.bite.max(0.8));
+        let (hand, blade, _) = self.thrust(s * cut.bite.max(0.8));
+        self.hand += (hand - self.hand) * (1.0 - (-60.0 * dt).exp());
+        let blade = (blade + self.tilt() * cut.aside.extend(0.0)).normalize();
+        self.blade = rotate_toward(self.blade, blade, 14.0 * dt);
         cut.swept = u.min(1.0);
         u > 1.5
     }

@@ -448,7 +448,9 @@ pub(crate) fn think(b: &Battle, me: Soldier<'_>, rng: &mut Rng) -> (Brain, Contr
                             _ => 0.0,
                         };
                         let dir = if rng.chance(thrusts) {
-                            AttackDir::Thrust
+                            AttackDir::Stab {
+                                high: rng.chance(0.4),
+                            }
                         } else {
                             AttackDir::Slash(side(rng))
                         };
@@ -726,7 +728,7 @@ fn ride(
         let charging = dist < 26.0 && ahead > 0.3 && brain.pass_t <= 0.0;
         c.attack =
             charging && m.speed > 3.5 && matches!(action, Action::Idle | Action::Ready { .. });
-        c.attack_dir = Some(AttackDir::Thrust);
+        c.attack_dir = Some(AttackDir::Stab { high: false });
         *face = Some(m.heading);
     } else {
         // Cut on the side the foe passes.

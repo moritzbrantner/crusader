@@ -7,7 +7,7 @@
 use crate::motion::{Pose, moves};
 use crate::ragdoll::{Blow, Ragdoll};
 use crate::rig::Held;
-use crate::strokes::STAB;
+use crate::strokes::{BLOWS, STAB};
 use crate::upper::{Errand, Limb, Moving, Task};
 use glam::{Quat, Vec2, Vec3};
 use std::f32::consts::PI;
@@ -221,7 +221,7 @@ struct Swing {
     /// How much of the body it has, how far it is, and which recordings it is made of.
     share: f32,
     stage: f32,
-    from: [f32; 8],
+    from: [f32; BLOWS],
     /// The blow before this one, while it fades.
     past: Option<(f32, Pose, f32)>,
 }
@@ -358,10 +358,10 @@ impl Body {
                 let (p, legs) = m.blow(s.from, s.stage);
                 s.past = (s.share > 0.05).then_some((1.0, p, legs));
                 s.stage = 0.0;
-                s.from = [0.0; 8];
+                s.from = [0.0; BLOWS];
             }
-            let from: [f32; 8] = std::array::from_fn(|k| f32::from(k == stroke));
-            let fresh = s.from == [0.0; 8];
+            let from: [f32; BLOWS] = std::array::from_fn(|k| f32::from(k == stroke));
+            let fresh = s.from == [0.0; BLOWS];
             for (a, b) in s.from.iter_mut().zip(from) {
                 *a = if fresh { b } else { toward(*a, b, 12.0, dt) };
             }
@@ -620,7 +620,7 @@ impl Body {
             // A free hand covers the chest: ahead as he draws back, by the ribs as he strikes.
             let struck = smooth(1.0, 2.0, self.swing.stage) * smooth(4.0, 3.0, self.swing.stage);
             // Where the sword arm is before the chest itself, it stays low by the ribs.
-            let across = 1.0 - self.swing.from[STAB].min(1.0);
+            let across = 1.0 - self.swing.from[STAB..].iter().sum::<f32>().min(1.0);
             let drawn = Vec3::new(-0.1, -0.25, -0.31).lerp(Vec3::new(0.03, -0.37, -0.17), across);
             for (k, side) in [1.0f32, -1.0].into_iter().enumerate() {
                 let kept = drawn.lerp(Vec3::new(0.0, -0.31, -0.15), struck);

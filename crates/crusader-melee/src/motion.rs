@@ -2,7 +2,7 @@
 //! animation library by art/motion/build.py. The body plays it by speed and direction; where
 //! the feet stand and what the hands hold is [`crate::body`]'s to keep.
 
-use crate::strokes::STAB;
+use crate::strokes::BLOWS;
 use glam::{Quat, Vec2, Vec3};
 use std::sync::OnceLock;
 
@@ -24,13 +24,6 @@ pub struct Pose {
     pub down: [f32; 2],
 }
 
-/// How far hips and chest turn from the foe in a blow, the chest from the hips, and how far he
-/// leans aside, radians and the sine of one.
-const HIPS: f32 = 0.7;
-const CHEST: f32 = 0.95;
-const SPINE: f32 = 0.6;
-const ASIDE: f32 = 0.13;
-
 fn near(a: Quat, b: Quat, t: f32) -> Quat {
     let b = if a.dot(b) < 0.0 { -b } else { b };
     (a * (1.0 - t) + b * t).normalize()
@@ -50,36 +43,6 @@ impl Pose {
             knee: [p(21), p(30)],
             wrist: [p(33), p(36)],
             down: [v[39], v[40]],
-        }
-    }
-
-    /// The library's fighters whirl about in their blows, chest far past what the hips allow. A man
-    /// who means to strike again keeps his front to the foe: hips and chest turn only so far, the
-    /// chest not much further than the hips, and he does not fall over his own blow. The feet go
-    /// round with the hips.
-    fn sober(&self) -> Self {
-        let soft = |x: f32, most: f32| most * (x / most).tanh();
-        let turn = |q: Quat| {
-            let up = q * Vec3::Y;
-            let ahead = Quat::from_rotation_arc(up, Vec3::Y) * (q * Vec3::NEG_Z);
-            (up, (-ahead.x).atan2(-ahead.z))
-        };
-        let (_, hips) = turn(self.hips);
-        let (up, chest) = turn(self.trunk);
-        let to = soft(hips, HIPS);
-        let back = Quat::from_rotation_y(to - hips);
-        let twist = soft(crate::wrap(chest - hips), SPINE);
-        let up = Vec3::new(soft(up.x, ASIDE), up.y, up.z).normalize();
-        Self {
-            pelvis: back * self.pelvis,
-            hips: back * self.hips,
-            trunk: Quat::from_rotation_arc(Vec3::Y, up)
-                * Quat::from_rotation_y(soft(to + twist, CHEST)),
-            head: self.head,
-            ball: self.ball.map(|v| back * v),
-            sole: self.sole.map(|v| back * v),
-            knee: self.knee.map(|v| back * v),
-            ..*self
         }
     }
 
@@ -199,8 +162,8 @@ pub struct Moves {
     ahead: [Clip; 4],
     back: Clip,
     aside: Clip,
-    /// The slashes, as [`crate::strokes`] has them, and a thrust.
-    pub blows: [Clip; 8],
+    /// The slashes and stabs, as [`crate::strokes`] has them.
+    pub blows: [Clip; BLOWS],
     pub rise: Clip,
 }
 
@@ -267,7 +230,9 @@ fn read(bytes: &[u8]) -> Moves {
             "rising backhand",
             "level backhand",
             "falling backhand",
-            "thrust",
+            "stab",
+            // One that comes down over the shoulder moves him as that slash does.
+            "falling forehand",
         ]
         .map(clip),
         rise: clip("rise"),
@@ -366,16 +331,14 @@ impl Moves {
     }
 
     /// The body at this stage of a blow; `from` says how much of each it is.
-    pub fn blow(&self, from: [f32; 8], stage: f32) -> (Pose, f32) {
+    pub fn blow(&self, from: [f32; BLOWS], stage: f32) -> (Pose, f32) {
         let mut sum: Option<(f32, Pose)> = None;
         let mut legs = 0.0;
-        for (k, (w, c)) in from.into_iter().zip(&self.blows).enumerate() {
+        for (w, c) in from.into_iter().zip(&self.blows) {
             if w < 1e-3 {
                 continue;
             }
             let p = c.stage(stage);
-            // Only the thrust is not a swordsman's own.
-            let p = if k == STAB { p.sober() } else { p };
             legs += w * c.legs;
             sum = Some(match sum {
                 None => (w, p),
@@ -395,6 +358,7 @@ impl Moves {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::strokes::STAB;
 
     #[test]
     fn standing_feet_stay_where_they_are() {
@@ -444,7 +408,7 @@ mod tests {
         };
         // A forehand turns him to the left, a backhand to the right.
         for k in 1..STAB {
-            let mut from = [0.0; 8];
+            let mut from = [0.0; BLOWS];
             from[k] = 1.0;
             let turned = |s: f32| ahead(m.blow(from, s).0.trunk);
             let by = (turned(3.0) - turned(1.0)) * if k < 4 { 1.0 } else { -1.0 };

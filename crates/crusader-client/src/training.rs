@@ -495,14 +495,15 @@ const BLOWS: [(&str, AttackDir); 4] = [
     ("Left", AttackDir::Slash(Side::LEFT)),
     ("Right", AttackDir::Slash(Side::RIGHT)),
     ("Above", AttackDir::Slash(Side::ABOVE)),
-    ("Stab", AttackDir::Thrust),
+    ("Stab", AttackDir::Stab { high: false }),
 ];
 
 /// Whether a blow is one like `wanted`.
 fn like(wanted: AttackDir, blow: AttackDir) -> bool {
     match (wanted, blow) {
         (AttackDir::Slash(a), AttackDir::Slash(b)) => a.apart(b) <= 45.0,
-        (a, b) => a == b,
+        (AttackDir::Stab { .. }, AttackDir::Stab { .. }) => true,
+        _ => false,
     }
 }
 

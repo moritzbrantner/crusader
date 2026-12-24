@@ -25,7 +25,7 @@ fn the_drawn_weapon_is_where_it_strikes() {
     for (weapon, shield) in WEAPONS {
         let stats = melee_stats(weapon);
         let sides = (0..24).map(|k| AttackDir::Slash(Side::from_degrees(k as f32 * 15.0)));
-        for dir in sides.chain([AttackDir::Thrust]) {
+        for dir in sides.chain([false, true].map(|high| AttackDir::Stab { high })) {
             if stats.able(dir, false) != dir {
                 continue;
             }

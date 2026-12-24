@@ -307,7 +307,7 @@ impl Battle {
         self.soldiers.at_mut(i).hands.action = Action::Recover {
             t: 0.0,
             dur: 0.9,
-            dir: AttackDir::Thrust,
+            dir: AttackDir::Stab { high: false },
             bounced: false,
         };
         if part != BodyPart::Horse && self.blocks(j, from, None).is_some() {

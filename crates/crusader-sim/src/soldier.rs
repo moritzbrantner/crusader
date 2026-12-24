@@ -7,7 +7,7 @@
 //! and the client poses the figure by the same blow, so what is seen is what hits.
 
 use bevy_ecs::component::Component;
-use crusader_melee::strokes::{Blow, Haft, STAB};
+use crusader_melee::strokes::{Blow, Haft};
 use glam::{Vec2, Vec3};
 
 use crate::Team;
@@ -79,20 +79,21 @@ impl Side {
     }
 }
 
-/// How a blow comes: a slash from any side, or a thrust.
+/// How a blow comes: a slash from any side, or a stab from the hip or from over the shoulder.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum AttackDir {
     Slash(Side),
-    Thrust,
+    Stab { high: bool },
 }
 
 impl AttackDir {
     /// Where a man facing the striker holds his guard against it: a blow from the striker's
-    /// right arrives on his left, and a thrust is beaten down.
+    /// right arrives on his left, a high stab is beaten up and a low one down.
     pub fn guard(self) -> Side {
         match self {
             AttackDir::Slash(s) => s.mirrored(),
-            AttackDir::Thrust => Side::BELOW,
+            AttackDir::Stab { high: true } => Side::ABOVE,
+            AttackDir::Stab { high: false } => Side::BELOW,
         }
     }
 
@@ -101,10 +102,17 @@ impl AttackDir {
         self.guard().apart(guard) <= Side::COVERS
     }
 
+    /// The stab of a weapon held toward this side.
+    pub fn stab(side: Side) -> Self {
+        AttackDir::Stab {
+            high: side.apart(Side::ABOVE) <= 30.0,
+        }
+    }
+
     pub fn slash(self) -> Option<Side> {
         match self {
             AttackDir::Slash(s) => Some(s),
-            AttackDir::Thrust => None,
+            AttackDir::Stab { .. } => None,
         }
     }
 }
@@ -139,9 +147,11 @@ impl Dial {
             // Only the last moment's movement counts.
             self.at = self.at * (-dt / 0.12).exponential() + mouse;
         } else if !self.busy {
-            if (self.at + mouse).length() > 0.05 {
-                self.side = Side::toward(self.at + mouse);
-            }
+            self.side = if (self.at + mouse).length() > 0.05 {
+                Side::toward(self.at + mouse)
+            } else {
+                Self::default().side
+            };
             self.at = self.side.vec();
         } else {
             self.at = (self.at + mouse).clamp_length_max(1.0);
@@ -217,7 +227,7 @@ impl MeleeStats {
                 let up = side.vec().y.max(0.0);
                 (self.cut + (self.above - self.cut) * up * up, self.kind)
             }
-            AttackDir::Thrust => (self.thrust, DamageType::Pierce),
+            AttackDir::Stab { .. } => (self.thrust, DamageType::Pierce),
         }
     }
 
@@ -232,8 +242,8 @@ impl MeleeStats {
     /// The blow he makes when he wants this one.
     pub fn able(&self, want: AttackDir, riding: bool) -> AttackDir {
         match want {
-            AttackDir::Thrust if self.thrust <= 0.0 => AttackDir::Slash(Side::ABOVE),
-            AttackDir::Slash(_) if self.cut <= 0.0 => AttackDir::Thrust,
+            AttackDir::Stab { .. } if self.thrust <= 0.0 => AttackDir::Slash(Side::ABOVE),
+            AttackDir::Slash(side) if self.cut <= 0.0 => AttackDir::stab(side),
             // The horse is in the way of a blow from below.
             AttackDir::Slash(side) if riding && side.apart(Side::ABOVE) > LOWEST_RIDING => {
                 let right = side.step() < Side::BELOW.step();
@@ -944,23 +954,7 @@ pub fn blow(dir: AttackDir, phase: BladePhase, haft: Haft) -> Blow {
     };
     let mut b = match dir {
         AttackDir::Slash(side) => Blow::slash(side.vec(), done, haft),
-        AttackDir::Thrust => {
-            // Drawn back at the hip, driven forward.
-            let back = Vec3::new(0.19, 1.2, 0.1);
-            let fore = Vec3::new(0.05, 1.28, -0.79);
-            Blow {
-                stroke: STAB,
-                stage: if done < 0.6 {
-                    done / 0.6
-                } else {
-                    1.0 + (done - 0.6) / 0.4
-                },
-                hand: back.lerp(fore, done),
-                blade: Vec3::new(-0.06, -0.08, -1.0).normalize(),
-                edge: Vec3::NEG_Y,
-                elbow: None,
-            }
-        }
+        AttackDir::Stab { high } => Blow::stab(high, done, haft),
     };
     if let BladePhase::Ready(t) = phase {
         // From where the weapon is carried.

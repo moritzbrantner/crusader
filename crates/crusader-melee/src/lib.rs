@@ -131,6 +131,8 @@ pub struct Cut {
     /// Angle from the start of the arc to the crosshair.
     pub front: f32,
     pub bent: f32,
+    /// How far the point of a thrust is led aside.
+    pub aside: Vec2,
     pub drive: f32,
     pub charge: f32,
     /// Slowed after biting into someone.

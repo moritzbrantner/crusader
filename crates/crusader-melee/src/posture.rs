@@ -4,7 +4,7 @@
 use crate::arms::Grip;
 use crate::body::{self, Intent, Play};
 use crate::fighter::{LIES, RISES};
-use crate::strokes::{ELBOW, FOLLOW, LUNGE, STAB, stage};
+use crate::strokes::{ELBOW, FOLLOW, LONG_LUNGE, LUNGE, STAB, stage};
 use crate::{Act, Fighter, Horse, Zone, puppet, rig, rotate_toward, smooth};
 use glam::Vec3;
 
@@ -106,22 +106,22 @@ impl Fighter {
         let mut play = Play::Stand;
         let mut firm = 1.0;
         let blow = |thrust: bool, stage: f32| Play::Blow {
-            stroke: if thrust { STAB } else { self.kind },
+            stroke: if thrust { STAB + self.stab } else { self.kind },
             stage,
         };
         // The elbow of a slash, while he makes it.
         let elbow = match self.act {
             Act::Wind { thrust: false, .. } => Some((self.fist(0.0).1, ELBOW)),
-            Act::Cut(c) if !c.thrust => {
-                Some((self.fist(stage(c.swept - c.front, c.front)).1, ELBOW))
-            }
+            Act::Wind { thrust: true, .. } => Some((self.thrust(0.0).2, ELBOW)),
+            Act::Cut(c) if c.thrust => Some((self.thrust(c.swept).2, ELBOW)),
+            Act::Cut(c) => Some((self.fist(stage(c.swept - c.front, c.front)).1, ELBOW)),
             _ => None,
         };
         match self.act {
             Act::Wind { thrust, .. } => play = blow(thrust, 1.0),
             Act::Cut(c) => {
                 let stage = if c.thrust {
-                    shift = 0.09 * c.swept;
+                    shift = LONG_LUNGE * smooth(c.swept);
                     1.0 + c.swept + ((c.t - 0.16) * 6.0).clamp(0.0, 1.0)
                 } else if c.swept < c.front {
                     1.0 + c.swept / c.front
