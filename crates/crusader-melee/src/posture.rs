@@ -4,7 +4,7 @@
 use crate::arms::Grip;
 use crate::body::{self, Intent, Play};
 use crate::fighter::{LIES, RISES};
-use crate::strokes::{ELBOW, FOLLOW, LONG_LUNGE, LUNGE, STAB, stage};
+use crate::strokes::{ELBOW, LONG_LUNGE, LUNGE, STAB};
 use crate::{Act, Fighter, Horse, Zone, puppet, rig, rotate_toward, smooth};
 use glam::Vec3;
 
@@ -114,7 +114,10 @@ impl Fighter {
             Act::Wind { thrust: false, .. } => Some((self.fist(0.0).1, ELBOW)),
             Act::Wind { thrust: true, .. } => Some((self.thrust(0.0).2, ELBOW)),
             Act::Cut(c) if c.thrust => Some((self.thrust(c.swept).2, ELBOW)),
-            Act::Cut(c) => Some((self.fist(stage(c.swept - c.front, c.front)).1, ELBOW)),
+            Act::Cut(c) => Some((
+                self.fist(self.kit.way.stage(c.swept - c.front, c.front)).1,
+                ELBOW,
+            )),
             _ => None,
         };
         match self.act {
@@ -127,7 +130,7 @@ impl Fighter {
                     1.0 + c.swept / c.front
                 } else {
                     firm = 1.0 - 0.75 * smooth((c.swept - c.front) / 0.5);
-                    2.0 + (c.swept - c.front) / FOLLOW
+                    2.0 + (c.swept - c.front) / self.kit.way.through
                 };
                 if !c.thrust {
                     shift = LUNGE * smooth(stage - 1.0);

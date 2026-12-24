@@ -18,7 +18,7 @@ pub const STAB: usize = 7;
 pub const HIGH_STAB: usize = 8;
 pub const BLOWS: usize = 9;
 
-/// How far past the crosshair a cut carries, radians.
+/// How far past the crosshair a sword's cut carries, radians.
 pub const FOLLOW: f32 = 1.35;
 /// How far his weight goes into a slash, metres.
 pub const LUNGE: f32 = 0.12;
@@ -27,6 +27,41 @@ pub const LONG_LUNGE: f32 = 0.2;
 /// How much the elbow keeps to its stroke.
 pub(crate) const ELBOW: f32 = 2.5;
 
+/// How a kind of weapon goes through a stroke that was recorded with a sword.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Way {
+    /// Its share of the backswing.
+    pub back: f32,
+    /// How far past the crosshair it carries, radians.
+    pub through: f32,
+    /// How far the hand is ahead of a heavy head, as a share of the backswing: the head hangs
+    /// back and then comes round all at once.
+    pub lead: f32,
+}
+
+impl Way {
+    pub const SWORD: Way = Way::new(1.0, FOLLOW, 0.0);
+    /// Drawn through the foe.
+    pub const SABRE: Way = Way::new(1.0, 1.55, 0.04);
+    pub const GREAT_SWORD: Way = Way::new(1.0, 1.5, 0.08);
+    /// Head-heavy: it bites and stays.
+    pub const AXE: Way = Way::new(1.0, 1.1, 0.2);
+    pub const GREAT_AXE: Way = Way::new(0.95, 1.2, 0.18);
+    /// Short and quick, near the body.
+    pub const DAGGER: Way = Way::new(0.7, 0.95, 0.0);
+    /// Turned about its middle with both hands.
+    pub const STAFF: Way = Way::new(0.75, 1.05, 0.0);
+    pub const GLAIVE: Way = Way::new(0.9, 1.3, 0.1);
+
+    const fn new(back: f32, through: f32, lead: f32) -> Self {
+        Self {
+            back,
+            through,
+            lead,
+        }
+    }
+}
+
 /// What a stroke is made with, as far as it changes the way of the hand.
 #[derive(Clone, Copy, Debug)]
 pub struct Haft {
@@ -34,6 +69,7 @@ pub struct Haft {
     pub length: f32,
     pub two_handed: bool,
     pub riding: bool,
+    pub way: Way,
 }
 
 /// A blow in the striker's own frame, as it is wound or struck.
@@ -76,16 +112,16 @@ impl Blow {
     pub fn slash(side: Vec2, done: f32, haft: Haft) -> Self {
         let stroke = pick(side, None);
         let s = &STROKES[stroke];
-        let front = s.back.to_radians();
-        let swept = done * (front + FOLLOW);
-        let stage = stage(swept - front, front);
+        let front = s.back(haft.way);
+        let swept = done * (front + haft.way.through);
+        let stage = haft.way.stage(swept - front, front);
         let (hand, elbow) = s.held(stage, side, haft);
         let (sin, cos) = libm::sincosf(front - swept);
         Self {
             stroke,
             stage,
             hand,
-            blade: s.blade(swept, side),
+            blade: s.blade(front - swept, side),
             edge: (side * -cos).extend(-sin),
             elbow: Some(elbow),
         }
@@ -103,7 +139,7 @@ pub struct Stroke {
     pub to: f32,
     side: f32,
     /// How far behind the crosshair the blade is drawn, degrees.
-    pub back: f32,
+    back: f32,
     fist: [Vec3; 4],
     elbow: [Vec3; 4],
 }
@@ -321,26 +357,43 @@ fn round(a: f32, b: f32) -> f32 {
     (b - a + 180.0).rem_euclid(360.0) - 180.0
 }
 
-/// Where in its stroke a blade is that is `past` radians beyond the crosshair, having begun `front`
-/// before it.
-pub fn stage(past: f32, front: f32) -> f32 {
-    if past < 0.0 {
-        1.0 + past / front
-    } else {
-        1.0 + past / FOLLOW
+impl Way {
+    /// Where in its stroke a blade is that is `past` radians beyond the crosshair, having begun
+    /// `front` before it.
+    pub fn stage(self, past: f32, front: f32) -> f32 {
+        if past < 0.0 {
+            1.0 + past / front
+        } else {
+            1.0 + past / self.through
+        }
+    }
+
+    /// The part of the recorded stroke the hand is in at this stage of this weapon's.
+    fn hand(self, stage: f32) -> f32 {
+        let s = stage.clamp(0.0, 2.0);
+        if s < 1.0 {
+            1.0 - (1.0 - s) * self.back + self.lead * 4.0 * s * (1.0 - s)
+        } else {
+            1.0 + (s - 1.0) * (self.through / FOLLOW).min(1.0)
+        }
     }
 }
 
 impl Stroke {
-    /// The blade's direction when it has gone `swept` radians from where it was drawn to.
-    pub fn blade(&self, swept: f32, side: Vec2) -> Vec3 {
-        let (s, c) = libm::sincosf(self.back.to_radians() - swept);
+    /// How far behind the crosshair such a weapon is drawn, radians.
+    pub fn back(&self, way: Way) -> f32 {
+        self.back.to_radians() * way.back
+    }
+
+    /// The blade's direction when it is still so many radians from the crosshair.
+    pub fn blade(&self, before: f32, side: Vec2) -> Vec3 {
+        let (s, c) = libm::sincosf(before);
         (side * s).extend(-c)
     }
 
     /// Fist and elbow as [`Stroke::at`], for a man with this in his hands.
     pub fn held(&self, stage: f32, side: Vec2, haft: Haft) -> (Vec3, Vec3) {
-        let (mut fist, elbow) = self.at(stage, side);
+        let (mut fist, elbow) = self.at(haft.way.hand(stage).max(0.0), side);
         if haft.two_handed {
             // The left hand has to reach the haft as well.
             fist.x = 0.08 + (fist.x - 0.08) * 0.6;

@@ -7,7 +7,7 @@
 //! and the client poses the figure by the same blow, so what is seen is what hits.
 
 use bevy_ecs::component::Component;
-use crusader_melee::strokes::{Blow, Haft};
+use crusader_melee::strokes::{Blow, Haft, Way};
 use glam::{Vec2, Vec3};
 
 use crate::Team;
@@ -210,8 +210,9 @@ pub struct MeleeStats {
     pub cut: f32,
     pub above: f32,
     pub thrust: f32,
-    /// What a slash does.
+    /// What a slash does, and how the weapon goes through it.
     pub kind: DamageType,
+    pub way: Way,
     pub two_handed: bool,
 }
 
@@ -236,6 +237,7 @@ impl MeleeStats {
             length: self.length,
             two_handed: self.two_handed,
             riding,
+            way: self.way,
         }
     }
 
@@ -276,6 +278,7 @@ pub fn melee_stats(w: MeleeWeapon) -> MeleeStats {
             above: 38.0,
             thrust: 28.0,
             kind: Cut,
+            way: Way::SWORD,
             two_handed: false,
         },
         MeleeWeapon::Falchion => MeleeStats {
@@ -288,6 +291,7 @@ pub fn melee_stats(w: MeleeWeapon) -> MeleeStats {
             above: 40.0,
             thrust: 0.0,
             kind: Cut,
+            way: Way::SWORD,
             two_handed: false,
         },
         MeleeWeapon::Sabre => MeleeStats {
@@ -300,6 +304,7 @@ pub fn melee_stats(w: MeleeWeapon) -> MeleeStats {
             above: 35.0,
             thrust: 22.0,
             kind: Cut,
+            way: Way::SABRE,
             two_handed: false,
         },
         MeleeWeapon::Spear => MeleeStats {
@@ -312,6 +317,7 @@ pub fn melee_stats(w: MeleeWeapon) -> MeleeStats {
             above: 0.0,
             thrust: 36.0,
             kind: Blunt,
+            way: Way::SWORD,
             two_handed: false,
         },
         MeleeWeapon::Mace => MeleeStats {
@@ -324,6 +330,7 @@ pub fn melee_stats(w: MeleeWeapon) -> MeleeStats {
             above: 34.0,
             thrust: 0.0,
             kind: Blunt,
+            way: Way::AXE,
             two_handed: false,
         },
         MeleeWeapon::GreatSword => MeleeStats {
@@ -336,6 +343,7 @@ pub fn melee_stats(w: MeleeWeapon) -> MeleeStats {
             above: 56.0,
             thrust: 36.0,
             kind: Cut,
+            way: Way::GREAT_SWORD,
             two_handed: true,
         },
         MeleeWeapon::BeardedAxe => MeleeStats {
@@ -348,6 +356,7 @@ pub fn melee_stats(w: MeleeWeapon) -> MeleeStats {
             above: 58.0,
             thrust: 0.0,
             kind: Cut,
+            way: Way::GREAT_AXE,
             two_handed: true,
         },
         MeleeWeapon::Dagger => MeleeStats {
@@ -360,6 +369,7 @@ pub fn melee_stats(w: MeleeWeapon) -> MeleeStats {
             above: 24.0,
             thrust: 26.0,
             kind: Cut,
+            way: Way::DAGGER,
             two_handed: false,
         },
         MeleeWeapon::Lance => MeleeStats {
@@ -372,6 +382,7 @@ pub fn melee_stats(w: MeleeWeapon) -> MeleeStats {
             above: 0.0,
             thrust: 34.0,
             kind: Blunt,
+            way: Way::SWORD,
             two_handed: false,
         },
     }

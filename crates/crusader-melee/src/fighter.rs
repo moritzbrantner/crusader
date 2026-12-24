@@ -2,7 +2,7 @@
 
 use crate::arms::{Grip, Kit};
 use crate::body::Body;
-use crate::strokes::{self, FOLLOW, Haft, STABS, STROKES, Stroke, stage};
+use crate::strokes::{self, Haft, STABS, STROKES, Stroke};
 use crate::{
     Act, Controls, Cut, Event, GRAVITY, HEALTH, Horse, Mind, STAMINA, Tuning, cloth, puppet, rig,
     rotate_toward, smooth,
@@ -200,7 +200,10 @@ impl Fighter {
             let (hand, blade, _) = self.thrust(0.0);
             return (hand, blade);
         }
-        let blade = self.tilt() * self.stroke().blade(0.0, self.side);
+        let blade = self.tilt()
+            * self
+                .stroke()
+                .blade(self.stroke().back(self.kit.way), self.side);
         (self.fist(0.0).0, blade)
     }
 
@@ -220,6 +223,7 @@ impl Fighter {
             length: self.kit.blade,
             two_handed: self.kit.two_handed(),
             riding: self.rides(),
+            way: self.kit.way,
         }
     }
 
@@ -418,7 +422,7 @@ impl Fighter {
             } else if (c.strike || c.thrust) && self.couches() && !c.guard {
                 self.act = Act::Couch { t: 0.0 };
             } else if self.pressed > 0.0 {
-                let thrust = self.pressed_thrust || kit.lance;
+                let thrust = self.pressed_thrust || kit.only_stabs();
                 self.begin_wind(thrust);
             } else if free && c.guard {
                 let fresh = self.guard_rest > 0.3;
@@ -463,6 +467,10 @@ impl Fighter {
             }
             Act::Wind { t, held, thrust } => {
                 self.hold_dial(mouse);
+                if kit.only_stabs() {
+                    // Held up it goes over the shoulder.
+                    self.stab = usize::from(self.dial.length() > 0.2 && self.side.y > 0.86);
+                }
                 // One button: a tap stabs, a hold winds up a slash.
                 let tapping = !thrust && t < tune.tap_time;
                 let thrust = thrust || tapping && !c.strike;
@@ -476,7 +484,7 @@ impl Fighter {
                 self.settle(hand, blade, bring * keen, 15.0 * keen, dt);
                 let there = self.blade.angle_between(blade) < 0.25 && t > least;
                 let full = tune.charge_time;
-                if there && held < full && held + dt >= full && !thrust {
+                if there && held < full && held + dt >= full && (!thrust || kit.only_stabs()) {
                     events.push(Event::Charged { who: i });
                 }
                 let held = if there { held + dt } else { held };
@@ -488,7 +496,7 @@ impl Fighter {
                     held,
                     thrust,
                 };
-                let holding = if kit.lance {
+                let holding = if kit.only_stabs() {
                     c.thrust || c.strike
                 } else if thrust {
                     c.thrust
@@ -516,7 +524,11 @@ impl Fighter {
                         bent: 0.0,
                         aside: Vec2::ZERO,
                         drive: 0.0,
-                        charge: if thrust { 0.0 } else { (held / full).min(1.0) },
+                        charge: if thrust && !kit.only_stabs() {
+                            0.0
+                        } else {
+                            (held / full).min(1.0)
+                        },
                         bite: 1.0,
                         struck: 0,
                     });
@@ -684,7 +696,7 @@ impl Fighter {
             * (0.92 + 0.12 * cut.charge)
             * (0.12 + 0.88 * smooth(cut.t / 0.12))
             * (1.0 + tune.pull * cut.drive)
-            * (1.0 - 0.6 * smooth((past - 0.75) / (FOLLOW - 0.75)))
+            * (1.0 - 0.6 * smooth((past / self.kit.way.through - 0.55) / 0.45))
             * cut.bite;
         self.blade = (Quat::from_axis_angle(cut.axis, speed * dt) * self.blade).normalize();
         cut.swept += speed * dt;
@@ -692,9 +704,9 @@ impl Fighter {
         // Bent aside, the hand goes round with the blade.
         let turn = Quat::from_axis_angle(self.tilt() * Vec3::NEG_Z, cut.bent);
         let from = self.socket();
-        let hand = from + turn * (self.fist(stage(past, cut.front)).0 - from);
+        let hand = from + turn * (self.fist(self.kit.way.stage(past, cut.front)).0 - from);
         self.hand += (hand - self.hand) * (1.0 - (-60.0 * dt).exp());
-        past >= FOLLOW
+        past >= self.kit.way.through
     }
 
     /// A thrust: the hand drives the point out along the blade, the mouse leading it aside.
@@ -794,12 +806,12 @@ impl Fighter {
             Act::Cut(c) if !c.thrust => (self.blade, c.axis, c.front, c.swept),
             _ => return vec![],
         };
-        let whole = front + FOLLOW;
+        let whole = front + self.kit.way.through;
         (0..=20)
             .map(|k| {
                 let go = (whole - done).max(0.0) * k as f32 / 20.0;
                 let blade = Quat::from_axis_angle(axis, go) * blade;
-                let hand = self.fist(stage(done + go - front, front)).0;
+                let hand = self.fist(self.kit.way.stage(done + go - front, front)).0;
                 self.base() + self.turn() * (hand + blade * self.kit.blade)
             })
             .collect()
