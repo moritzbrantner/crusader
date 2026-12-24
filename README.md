@@ -196,7 +196,7 @@ Default controls
 | --- | --- |
 | Mouse | look |
 | W A S D | move; Shift runs; Space jumps |
-| Left button | **strike**: hold and pull the mouse to any side round the circle to wind up a slash from there, release to strike; a quick click stabs, from over the shoulder if the mouse was going up. While you hold, the mouse leads the weapon and turns the view only a little. Running into a blow adds weight; spears always stab, from above when pulled up |
+| Left button | **strike**: hold and pull the mouse to any side round the circle to wind up a slash from there, release to strike (straight from below no one can); a quick click stabs, from over the shoulder if the mouse was going up. While you hold, the mouse leads the weapon and turns the view only a little. Running into a blow adds weight; spears always stab, from above when pulled up |
 | Right button | **block**: a shield stops any blow from the front until it splinters (axes, maces and great swords hew shields apart; the blue shield gauge); without one, pull the guard to the side the blow comes from (the red arc by the crosshair; it covers an eighth of the circle to each side), low against a stab from the hip and high against one from the shoulder |
 | G | fire a nearby siege engine at the indicated banner |
 | F (or E) | kick: breaks a blocking enemy's guard |
@@ -268,6 +268,7 @@ target/release/crusader --screenshot out.png --map acre --view shoulder
 - [docs/development.md](docs/development.md): screenshots and benchmarks, comparing battles between
   builds, how soldiers are drawn, and how to add a field or a control.
 - [docs/configuration.md](docs/configuration.md): every environment variable.
+- [docs/attacks.md](docs/attacks.md): the limits of every attack angle and joint, and how the blows are worked out.
 - [web/README.md](web/README.md): the browser game and the greybox.
 
 ## Credits

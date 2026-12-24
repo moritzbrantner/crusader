@@ -9,7 +9,7 @@ use crate::ragdoll::{Blow, Ragdoll};
 use crate::rig::Held;
 use crate::solid::{Across, Board};
 use crate::strokes::{BLOWS, STAB};
-use crate::upper::{Errand, Limb, Moving, Stand, Task};
+use crate::upper::{Errand, Limb, Moving, Planned, Stand, Task};
 use glam::{Quat, Vec2, Vec3};
 use std::f32::consts::PI;
 
@@ -147,6 +147,11 @@ pub struct Intent {
     pub across: Across,
     /// The shield on his left arm, and the way it is to face.
     pub board: Option<(Board, Vec3)>,
+    /// The pose of trunk and arms, if it is worked out: then nothing asked of the hands matters.
+    pub plan: Option<Planned>,
+    /// If not, whether his arms may lag a little to go smoothly: not where the blow is struck by
+    /// where they are.
+    pub soft: bool,
     /// How far the left hand may slide down and up the haft both hold.
     pub slide: Option<(f32, f32)>,
     /// Turn of the trunk, radians, positive to the left.
@@ -166,6 +171,8 @@ pub struct Intent {
     /// Hands with nothing to do.
     pub loose: [bool; 2],
     pub play: Play,
+    /// The blow he plays was stopped, and he recoils.
+    pub stopped: bool,
     /// How low he stands for a fight, 0..1.
     pub ready: f32,
     /// No longer holding himself up.
@@ -188,6 +195,9 @@ impl Default for Intent {
             holds: [None; 2],
             edge: None,
             elbow: None,
+            stopped: false,
+            plan: None,
+            soft: false,
             slide: None,
             firm: 1.0,
             length: 0.0,
@@ -227,6 +237,7 @@ struct Foot {
 /// The recorded blow the body follows.
 #[derive(Clone, Copy, Debug, Default)]
 struct Swing {
+    stopped: bool,
     /// How much of the body it has, how far it is, and which recordings it is made of.
     share: f32,
     stage: f32,
@@ -356,6 +367,15 @@ impl Body {
         self.fall.as_ref().filter(|f| !f.alive).map(|f| f.held())
     }
 
+    /// What the arms are asked for from now on is written down instead of done.
+    pub(crate) fn rehearse(&mut self) {
+        self.upper.tape = Some(vec![]);
+    }
+
+    pub(crate) fn rehearsed(&mut self) -> Vec<Task> {
+        self.upper.tape.take().unwrap_or_default()
+    }
+
     /// Forgets where the feet stood: the body was put somewhere else.
     pub fn lift(&mut self) {
         self.placed = false;
@@ -383,11 +403,14 @@ impl Body {
             }
             // Drawn back as fast as a man can, then with the blade.
             let rate = if stage <= 1.0 { 5.5 } else { 40.0 };
-            s.stage += (stage - s.stage).clamp(0.0, rate * dt);
+            // Only a blow that was stopped goes back.
+            s.stopped = i.stopped;
+            let least = if s.stopped { -12.0 * dt } else { 0.0 };
+            s.stage += (stage - s.stage).clamp(least, rate * dt);
             s.share = toward(s.share, 1.0, 16.0, dt);
         } else {
             // Through to the end, or back down if it was never let go.
-            s.stage = if s.stage > 1.2 {
+            s.stage = if s.stage > 1.2 && !s.stopped {
                 (s.stage + dt * 3.0).min(4.0)
             } else {
                 (s.stage - dt * 5.0).max(0.0)
@@ -711,29 +734,30 @@ impl Body {
         });
         let look = Quat::from_rotation_y(i.yaw) * Quat::from_rotation_x(i.pitch * 0.6);
         let look = look.slerp(turn * pose.head, 0.3);
-        self.upper.go(
-            &Task {
-                errands,
-                haft: i
-                    .slide
-                    .zip(i.holds[0])
-                    .map(|((down, up), g)| ((i.hands[0] - i.hands[1]).dot(g), down, up)),
-                length: i.length,
-                butt: i.butt,
-                across: i.across,
-                board: i.board.map(|(b, _)| b),
-                stand: Stand {
-                    hips: (back * hips).normalize(),
-                    look: (back * look).normalize(),
-                    thighs: knees,
-                    horse: i.seat.map(|seat| {
-                        let h = Quat::from_rotation_y(seat.heading);
-                        (back * (i.pos - root), (back * h).normalize())
-                    }),
-                },
+        let task = Task {
+            errands,
+            haft: i
+                .slide
+                .zip(i.holds[0])
+                .map(|((down, up), g)| ((i.hands[0] - i.hands[1]).dot(g), down, up)),
+            length: i.length,
+            butt: i.butt,
+            across: i.across,
+            board: i.board.map(|(b, _)| b),
+            stand: Stand {
+                hips: (back * hips).normalize(),
+                look: (back * look).normalize(),
+                thighs: knees,
+                horse: i.seat.map(|seat| {
+                    let h = Quat::from_rotation_y(seat.heading);
+                    (back * (i.pos - root), (back * h).normalize())
+                }),
             },
-            dt,
-        );
+        };
+        match &i.plan {
+            Some(plan) => self.upper.follow(plan, &task, back * right, dt),
+            None => self.upper.go(&task, i.soft, dt),
+        }
         for k in 0..2 {
             let to = f32::from(i.holds[k].is_some());
             self.clasp[k] = toward(self.clasp[k], to, 18.0, dt);

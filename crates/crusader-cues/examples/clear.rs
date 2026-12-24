@@ -6,5 +6,9 @@ mod watch;
 fn main() {
     let only = std::env::args().nth(1).unwrap_or_default();
     let wrong = watch::all(&only);
-    println!("{} things wrong", wrong.len());
+    println!(
+        "{} things wrong{}",
+        wrong.len(),
+        wrong.iter().map(|w| format!("\n  {w}")).collect::<String>()
+    );
 }

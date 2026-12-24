@@ -2,6 +2,8 @@
 //! events in, `crusader-melee`'s cues out. The desktop and the browser pose their figures from the
 //! same cues, so a blow looks alike in both.
 
+pub mod drills;
+
 use crusader_melee::puppet::{Cue, Hold, Show};
 use crusader_melee::solid::Board;
 use crusader_sim::Battle;
@@ -23,6 +25,7 @@ pub struct Stand {
 pub fn cue(s: Soldier<'_>, at: Stand, late: f32) -> Cue {
     let info = s.info();
     let (hold, length) = hold(info.melee);
+    let shield = board(info).filter(|_| s.vitals.shield_hp > 0.0);
     Cue {
         pos: at.pos,
         vel: s.motion.vel,
@@ -33,11 +36,12 @@ pub fn cue(s: Soldier<'_>, at: Stand, late: f32) -> Cue {
         length,
         butt: s.melee().butt,
         across: s.melee().across,
-        shield: board(info).filter(|_| s.vitals.shield_hp > 0.0),
+        shield,
         ranged: (s.hands.wield == Wield::Ranged)
             .then(|| info.ranged == Some(RangedWeapon::Crossbow)),
         loaded: s.quiver.loaded,
         mount: s.saddle.mount.map(|m| (m.heading, m.speed, m.gait)),
+        drill: drills::drill((info.melee, shield, s.saddle.mount.is_some())),
         show: show(s.fighter(), late),
     }
 }

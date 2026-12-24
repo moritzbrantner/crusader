@@ -8,7 +8,7 @@
 
 use bevy_ecs::component::Component;
 use crusader_melee::solid::Across;
-use crusader_melee::strokes::{Blow, Haft, Way};
+use crusader_melee::strokes::{Blow, Haft, Way, possible};
 use glam::{Vec2, Vec3};
 
 use crate::Team;
@@ -237,12 +237,13 @@ impl MeleeStats {
         }
     }
 
-    pub fn haft(&self, riding: bool) -> Haft {
+    pub fn haft(&self, riding: bool, shielded: bool) -> Haft {
         Haft {
             length: self.length,
             two_handed: self.two_handed,
             pole: false,
             riding,
+            shielded,
             way: self.way,
         }
     }
@@ -251,23 +252,15 @@ impl MeleeStats {
     pub fn able(&self, want: AttackDir, riding: bool) -> AttackDir {
         match want {
             AttackDir::Stab { .. } if self.thrust <= 0.0 => AttackDir::Slash(Side::ABOVE),
+            AttackDir::Stab { .. } => want,
             AttackDir::Slash(side) if self.cut <= 0.0 => AttackDir::stab(side),
-            // The horse is in the way of a blow from below.
-            AttackDir::Slash(side) if riding && side.apart(Side::ABOVE) > LOWEST_RIDING => {
-                let right = side.step() < Side::BELOW.step();
-                AttackDir::Slash(Side::from_degrees(if right {
-                    LOWEST_RIDING
-                } else {
-                    -LOWEST_RIDING
-                }))
+            AttackDir::Slash(side) => {
+                AttackDir::Slash(Side::from_degrees(possible(side.degrees(), riding)))
             }
-            d => d,
         }
     }
 }
 
-/// The lowest a rider strikes from, degrees from above.
-const LOWEST_RIDING: f32 = 105.0;
 /// A button let go sooner than this is a thrust.
 pub const TAP: f32 = 0.16;
 
@@ -945,7 +938,8 @@ impl Fighter<'_> {
             Action::Swing { dir, t, .. } => (dir, BladePhase::Swing(since(t, stats.swing))),
             _ => return None,
         };
-        let mut b = blow(dir, phase, stats.haft(self.saddle.mount.is_some()));
+        let haft = stats.haft(self.saddle.mount.is_some(), self.has_shield());
+        let mut b = blow(dir, phase, haft);
         // It goes where he looks, up and down as well.
         let (s, c) = self.motion.pitch.clamp(-0.7, 0.7).sine_cosine();
         let tilt = |v: Vec3| Vec3::new(v.x, c * v.y - s * v.z, s * v.y + c * v.z);
@@ -987,10 +981,12 @@ pub fn blow(dir: AttackDir, phase: BladePhase, haft: Haft) -> Blow {
         BladePhase::Ready(_) => 0.0,
         BladePhase::Swing(t) => ease(t),
     };
+    let (BladePhase::Ready(over) | BladePhase::Swing(over)) = phase;
     let mut b = match dir {
         AttackDir::Slash(side) => Blow::slash(side.vec(), done, haft),
         AttackDir::Stab { high } => Blow::stab(high, done, haft),
     };
+    b.over = over.clamp(0.0, 1.0);
     if let BladePhase::Ready(t) = phase {
         // From where the weapon is carried.
         let t = ease(t);
