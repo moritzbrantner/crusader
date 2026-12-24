@@ -2,7 +2,7 @@
 //! render-engine, asset-tooling surfaces and sounds, and rust-kernels' procedural noise.
 //!
 //! `crusader` opens the game. `crusader --screenshot out.png [--map acre] [--seconds 40]
-//! [--team saracens] [--size 48] [--view first|shoulder|overview]` renders a battle headless
+//! [--team saracens] [--size 48] [--view first|shoulder|map|…]` renders a battle headless
 //! after that many seconds of fighting, the player's soldier fighting by its own brain.
 
 #![allow(clippy::too_many_arguments, clippy::needless_range_loop)]
