@@ -62,6 +62,7 @@ export class Study {
     if (q.has("views")) $("studyViews").value = q.get("views");
     $("studyRound").checked = q.has("round");
     $("studyStab").checked = q.has("stab");
+    this.turnTo(this.angle);
     this.speed = +$("studySpeed").value || 0.25;
     this.name();
   }
@@ -77,13 +78,20 @@ export class Study {
         ? this.angle >= from && this.angle < to
         : this.angle >= from || this.angle < to,
     );
-    const words = this.strokes[k]?.[0] ?? "";
+    const words = $("studyStab").checked
+      ? `Stab from the ${this.high() ? "shoulder" : "hip"}`
+      : (this.strokes[k]?.[0] ?? "");
     [...$("studyParts").children].forEach((part, i) =>
       part.setAttribute("fill", i === k ? "#cfe0f3" : "#fff"),
     );
     $("studyAngle").setAttribute("aria-valuetext", `${words}, ${this.angle}°`);
     $("studySide").textContent = `${words} · ${this.angle}°`;
     $("studyHand").setAttribute("transform", `rotate(${this.angle})`);
+  }
+
+  /** Pointed up, a stab comes over the shoulder. */
+  high() {
+    return Math.abs(((this.angle + 180) % 360) - 180) <= 30;
   }
 
   begin() {
@@ -106,8 +114,11 @@ export class Study {
       if ($("studyRound").checked && !stab) this.turnTo(this.angle + STEP);
       this.go("rest");
     }
-    if (this.act !== "wind") return [0, 0, 0];
-    return [stab ? 4 : 1, this.side[0] * 0.3, this.side[1] * 0.3];
+    // For a stab the mouse only goes up a little before the button goes down.
+    const up =
+      stab && this.high() && (this.act === "rest" || this.t < 0.02) ? 0.3 : 0;
+    if (this.act !== "wind") return [0, 0, up];
+    return stab ? [4, 0, up] : [1, this.side[0] * 0.3, this.side[1] * 0.3];
   }
   go(act) {
     this.act = act;
@@ -212,6 +223,7 @@ export class Study {
     };
     $("studySpeed").onchange = () => (this.speed = +$("studySpeed").value);
     $("studyViews").onchange = () => this.name();
+    $("studyStab").onchange = () => this.turnTo(this.angle);
     $("studyPause").onclick = () => this.pause();
     // Dragging a view turns it, the wheel brings it nearer.
     let held = null;
