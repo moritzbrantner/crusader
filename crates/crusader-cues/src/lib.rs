@@ -3,6 +3,7 @@
 //! same cues, so a blow looks alike in both.
 
 use crusader_melee::puppet::{Cue, Hold, Show};
+use crusader_melee::solid::Board;
 use crusader_sim::Battle;
 use crusader_sim::army::{Fighter, Soldier};
 use crusader_sim::battle::Event;
@@ -30,13 +31,21 @@ pub fn cue(s: Soldier<'_>, at: Stand, late: f32) -> Cue {
         grounded: s.motion.grounded,
         hold,
         length,
-        shield: info.shield.is_some() && s.vitals.shield_hp > 0.0,
+        shield: board(info).filter(|_| s.vitals.shield_hp > 0.0),
         ranged: (s.hands.wield == Wield::Ranged)
             .then(|| info.ranged == Some(RangedWeapon::Crossbow)),
         loaded: s.quiver.loaded,
         mount: s.saddle.mount.map(|m| (m.heading, m.speed, m.gait)),
         show: show(s.fighter(), late),
     }
+}
+
+/// The shield men of this kind carry.
+pub fn board(info: ClassInfo) -> Option<Board> {
+    info.shield.map(|s| match s {
+        ShieldKind::Kite => Board::Kite,
+        ShieldKind::Round => Board::Round(0.33),
+    })
 }
 
 /// How each weapon is held and how far it reaches from the fist.

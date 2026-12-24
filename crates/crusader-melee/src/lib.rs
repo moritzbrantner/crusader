@@ -23,6 +23,7 @@ pub mod puppet;
 pub mod ragdoll;
 pub mod rig;
 mod ring;
+pub mod solid;
 pub mod strokes;
 pub mod tuning;
 pub mod upper;

@@ -499,7 +499,7 @@ fn lying(c: &Corpse) -> Cue {
         grounded: true,
         hold,
         length,
-        shield: info.shield.is_some(),
+        shield: cues::board(info),
         ranged: None,
         loaded: false,
         mount: None,

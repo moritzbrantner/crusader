@@ -4,6 +4,7 @@
 use crate::arms::Grip;
 use crate::body::{self, Intent, Play};
 use crate::fighter::{LIES, RISES};
+use crate::solid::Board;
 use crate::strokes::{ELBOW, LONG_LUNGE, LUNGE, STAB};
 use crate::{Act, Fighter, Horse, Zone, puppet, rig, rotate_toward, smooth};
 use glam::Vec3;
@@ -21,7 +22,7 @@ impl Fighter {
             grounded: true,
             hold: Hold::One,
             length: self.kit.blade,
-            shield: false,
+            shield: None,
             ranged: Some(bow.crossbow),
             loaded: self.loaded,
             mount: self.steed().map(|h| (h.heading, h.speed, h.gait)),
@@ -76,7 +77,7 @@ impl Fighter {
         let mut slide = None;
         let free = self.kit.shield.is_none() && !self.kit.two_handed();
         let left = if self.kit.shield.is_some() {
-            self.shield + Vec3::new(0.0, 0.0, 0.07)
+            self.shield
         } else if self.kit.two_handed() {
             let gap = match self.kit.grip {
                 Grip::Pole => -0.5,
@@ -205,6 +206,11 @@ impl Fighter {
             slide,
             firm,
             length: self.kit.blade,
+            butt: self.kit.butt,
+            board: self
+                .kit
+                .shield
+                .map(|r| (Board::Round(r), self.shield_facing())),
             twist: 0.0,
             sink,
             lean,
@@ -276,7 +282,7 @@ impl Fighter {
                     let q = self.body.frames.trunk;
                     (j.hand[1], q * Vec3::new(-0.45, 0.0, -0.9), q * Vec3::Y)
                 }
-                _ => (j.hand[1], t * self.shield_facing(), Vec3::Y),
+                _ => self.body.board(),
             }),
             bow: None,
         }

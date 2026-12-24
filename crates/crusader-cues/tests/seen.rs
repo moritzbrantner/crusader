@@ -2,6 +2,7 @@
 //! with, whatever the weapon and from whichever side the blow comes, and no arm is wrung.
 
 use crusader_melee::puppet::{Cue, Puppet, Show};
+use crusader_melee::solid::Board;
 use crusader_melee::upper::Arm;
 use crusader_sim::battle::TICK;
 use crusader_sim::soldier::*;
@@ -37,7 +38,7 @@ fn the_drawn_weapon_is_where_it_strikes() {
                 grounded: true,
                 hold: crusader_cues::hold(weapon).0,
                 length: stats.length,
-                shield,
+                shield: shield.then_some(Board::Kite),
                 ranged: None,
                 loaded: true,
                 mount: None,

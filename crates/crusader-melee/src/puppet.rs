@@ -4,6 +4,7 @@
 use crate::body::{Body, Intent, Play};
 use crate::cloth::Cloth;
 use crate::rig::{Held, HeldBow, palette, seat, string_rest};
+use crate::solid::Board;
 use crate::strokes::{Blow, ELBOW, LUNGE};
 use crate::{rotate_toward, smooth};
 use glam::{Mat4, Quat, Vec2, Vec3};
@@ -64,7 +65,8 @@ pub struct Cue {
     pub hold: Hold,
     /// From the fist to the point, metres.
     pub length: f32,
-    pub shield: bool,
+    /// The shield on his left arm.
+    pub shield: Option<Board>,
     /// A missile weapon in hand: true for a crossbow.
     pub ranged: Option<bool>,
     pub loaded: bool,
@@ -114,6 +116,9 @@ impl Default for Puppet {
         }
     }
 }
+
+/// Where the shield goes while he strikes, and the way it faces: out of the way of his own blow.
+const ASIDE: (Vec3, Vec3) = (Vec3::new(-0.44, 1.1, -0.12), Vec3::new(-0.9, 0.0, -0.45));
 
 fn near(a: Vec3, b: Vec3, rate: f32, dt: f32) -> Vec3 {
     a + (b - a) * (1.0 - (-rate * dt).exp())
@@ -202,6 +207,7 @@ impl Puppet {
         match c.show {
             Show::Idle => {}
             Show::Wind(b) => {
+                (shield, facing) = ASIDE;
                 (hand, blade, lead) = (b.hand, b.blade, b.edge);
                 elbow = b.elbow.map(|e| (e, ELBOW));
                 play = Play::Blow {
@@ -211,6 +217,7 @@ impl Puppet {
                 (rate, spin) = (18.0, 16.0);
             }
             Show::Strike(b) => {
+                (shield, facing) = ASIDE;
                 (hand, blade, lead) = (b.hand, b.blade, b.edge);
                 elbow = b.elbow.map(|e| (e, ELBOW));
                 firm = 1.0 - 0.75 * smooth((b.stage - 1.0) * 2.7);
@@ -235,7 +242,7 @@ impl Puppet {
             Show::Guard { side } => {
                 lean = (0.0, 0.04);
                 ready = 0.9;
-                if c.shield {
+                if c.shield.is_some() {
                     shield = Vec3::new(-0.04 + 0.17 * side.x, 1.24 + 0.24 * side.y, -0.45);
                     facing = Vec3::new(0.25 * side.x, 0.22 * side.y.max(0.0), -1.0);
                     hand = Vec3::new(0.3, 1.12, -0.12);
@@ -370,8 +377,8 @@ impl Puppet {
         } else {
             near(Vec3::splat(self.draw), Vec3::splat(draw), 40.0, dt).x
         };
-        let off_hand = left.unwrap_or(if c.shield {
-            self.shield + Vec3::new(0.0, 0.0, 0.03)
+        let off_hand = left.unwrap_or(if c.shield.is_some() {
+            self.shield
         } else if c.hold == Hold::Two {
             self.hands[0] - self.blade * 0.21
         } else if riding {
@@ -409,8 +416,8 @@ impl Puppet {
                 Some(true) => [Some(Vec3::new(0.0, 0.8, -0.5).normalize()), Some(self.aim)],
                 None => [
                     Some(self.blade),
-                    if c.shield {
-                        Some(Vec3::new(0.25, 1.0, 0.0).normalize())
+                    if c.shield.is_some() {
+                        Some(Vec3::Y)
                     } else if c.hold == Hold::Two {
                         Some(self.blade)
                     } else {
@@ -422,6 +429,11 @@ impl Puppet {
             elbow,
             firm,
             length: if c.ranged.is_none() { c.length } else { 0.0 },
+            butt: 0.0,
+            board: c
+                .shield
+                .filter(|_| c.ranged.is_none())
+                .map(|b| (b, self.facing.normalize_or(Vec3::NEG_Z))),
             slide: (c.hold == Hold::Two && left.is_none()).then_some((0.0, 0.07)),
             twist,
             sink,
@@ -436,7 +448,7 @@ impl Puppet {
             },
             loose: [
                 false,
-                !c.shield
+                c.shield.is_none()
                     && c.hold != Hold::Two
                     && c.ranged.is_none()
                     && !riding
@@ -463,13 +475,7 @@ impl Puppet {
                 .ranged
                 .is_none()
                 .then_some((j.hand[0], self.body.point[0], self.body.edge)),
-            shield: (c.shield && c.ranged.is_none()).then(|| {
-                (
-                    j.hand[1],
-                    world(self.facing),
-                    Vec3::Y + world(Vec3::X) * 0.12,
-                )
-            }),
+            shield: (c.shield.is_some() && c.ranged.is_none()).then(|| self.body.board()),
             bow: c.ranged.map(|crossbow| {
                 let aim = world(self.aim);
                 let at = match (crossbow, bow_at) {
@@ -512,7 +518,7 @@ mod tests {
             grounded: true,
             hold: Hold::One,
             length: 0.86,
-            shield: true,
+            shield: Some(Board::Kite),
             ranged: None,
             loaded: true,
             mount: None,

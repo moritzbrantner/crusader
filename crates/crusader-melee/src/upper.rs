@@ -7,7 +7,8 @@
 //! All of it is seen from his hips, with the trunk as he is asked to hold it: x to the right, y
 //! up it, -z ahead.
 
-use crate::body::{CHEST, FIST, FOREARM, HEAD, NECK, PALM, SHOULDER, UPPER_ARM};
+use crate::body::{CHEST, FOREARM, HEAD, NECK, SHOULDER, UPPER_ARM};
+use crate::solid::{self, Board, Figure, Of, Touch};
 use glam::{Quat, Vec3};
 use std::f32::consts::PI;
 
@@ -29,6 +30,15 @@ const BEND: usize = 7;
 const TILT: usize = 8;
 const SLANT: usize = 9;
 
+/// How easily a freedom gives way to what presses on it.
+fn ease(n: usize) -> f32 {
+    match n {
+        0..TRUNK => 0.12,
+        SLIDE => 0.05,
+        _ => [0.35, 0.35, 1.0, 1.0, 1.0, 1.0, 0.8, 0.5, 0.5, 0.3][(n - TRUNK) % ARM],
+    }
+}
+
 const fn deg(d: f32) -> f32 {
     d * PI / 180.0
 }
@@ -49,6 +59,8 @@ const RANGE: [(f32, f32); ARM] = [
     (deg(-30.0), deg(20.0)),
     (deg(-6.0), deg(48.0)),
 ];
+/// A wrist under the straps of a shield bends little.
+const STRAPPED: [(f32, f32); 2] = [(deg(-10.0), deg(16.0)), (deg(-12.0), deg(12.0))];
 /// The upper arm's turn about itself: inward, and outward hanging.
 const INWARD: f32 = deg(82.0);
 const OUTWARD: f32 = deg(52.0);
@@ -61,6 +73,18 @@ const OVER: f32 = deg(13.0);
 /// How fast each freedom turns at most, radians a second, and how quickly it gets there.
 const FAST: [f32; ARM] = [5.0, 5.0, 17.0, 20.0, 17.0, 21.0, 24.0, 18.0, 14.0, 16.0];
 const KICK: f32 = 2500.0;
+
+/// The fastest any freedom turns.
+fn fast(n: usize) -> f32 {
+    match n {
+        0..TRUNK => 6.5,
+        SLIDE => 2.5,
+        _ => FAST[(n - TRUNK) % ARM],
+    }
+}
+
+/// The fastest an upper arm turns all in all, radians a second.
+const ARM_TURNS: f32 = 21.0;
 
 /// How quickly he answers what he is asked, a second.
 const SNAP: f32 = 25.0;
@@ -105,6 +129,8 @@ pub struct Upper {
     pub arms: [Arm; 2],
     /// How far up the haft the left hand is from where it is put.
     pub slide: f32,
+    /// The left arm is in the straps of a shield.
+    pub strapped: bool,
 }
 
 impl Default for Upper {
@@ -113,6 +139,7 @@ impl Default for Upper {
             trunk: Quat::IDENTITY,
             arms: [Arm::default(); 2],
             slide: 0.0,
+            strapped: false,
         }
     }
 }
@@ -124,6 +151,14 @@ fn log(q: Quat) -> Vec3 {
 }
 
 impl Upper {
+    /// The range of one of arm `k`'s joints.
+    fn range(&self, k: usize, n: usize) -> (f32, f32) {
+        match n {
+            BEND | TILT if k == 1 && self.strapped => STRAPPED[n - BEND],
+            _ => RANGE[n],
+        }
+    }
+
     /// What it takes to get from here to `o`, freedom by freedom.
     pub fn to(&self, o: &Self) -> [f32; FREE] {
         let mut d = [0.0; FREE];
@@ -221,7 +256,7 @@ impl Upper {
             let rolled = fore * Quat::from_rotation_y(side * a.roll);
             let bent = rolled * Quat::from_rotation_z(-side * a.bend);
             let palm = bent * Quat::from_rotation_x(a.tilt);
-            let hand = wrist + palm * Vec3::new(-side * PALM, -FIST, 0.0);
+            let hand = wrist + palm * solid::fist(side);
             let held = palm * Quat::from_rotation_x(-a.slant);
             Limb {
                 collar,
@@ -325,6 +360,11 @@ enum Part {
 }
 
 impl Limb {
+    /// The way the back of the hand looks.
+    fn back(&self, k: usize) -> Vec3 {
+        self.palm * Vec3::X * [1.0, -1.0][k]
+    }
+
     /// How a point fixed to `part` moves with each of the arm's freedoms.
     fn moves(&self, part: Part, p: Vec3) -> [Vec3; ARM] {
         let mut d = [Vec3::ZERO; ARM];
@@ -356,73 +396,13 @@ impl Limb {
     }
 }
 
-/// How thick upper arm, forearm and hand are in their sleeves, from the bone.
-const THICK: [f32; 3] = [0.055, 0.045, 0.042];
-/// Half a blade or a haft.
-const STEEL: f32 = 0.015;
-/// The room arms leave each other, metres.
-const APART: f32 = 0.02;
 /// How much an elbow above a low hand is minded.
 const LOW: f32 = 3.0;
-const EARLY: f32 = 0.09;
-
-/// Where two arms, right first, and what the right one holds come too near each other.
-#[derive(Clone, Copy, Debug)]
-struct Meet {
-    /// The part of the right arm, none for what it holds, and of the left.
-    parts: (Option<Part>, Part),
-    /// Where on either, the way from the left to the right one, and how far they are in each
-    /// other; less than nothing with room between them.
-    at: (Vec3, Vec3),
-    way: Vec3,
-    deep: f32,
-}
-
-/// Every place the arms could cross. Each arm is shoulder, elbow, wrist and fist.
-fn meets(arms: [[Vec3; 4]; 2], blade: Vec3, length: f32, haft: bool) -> impl Iterator<Item = Meet> {
-    let part = |n: usize| [Part::Elbow, Part::Fore, Part::Hand][n];
-    let [r, l] = arms;
-    // Past the knuckles.
-    let end = |a: [Vec3; 4], n: usize| {
-        if n == 2 {
-            a[3] + (a[3] - a[2]) * 0.2
-        } else {
-            a[n + 1]
-        }
-    };
-    (0..4usize)
-        .flat_map(|n| (0..3usize).map(move |m| (n, m)))
-        // Two fists on one haft are where they should be.
-        .filter(move |(n, m)| !haft || n + m < 3)
-        .filter(move |(n, _)| *n < 3 || length > 0.0)
-        .map(move |(n, m)| {
-            let (a, b, thick) = if n < 3 {
-                (r[n], end(r, n), THICK[n])
-            } else {
-                (r[3], r[3] + blade * length, STEEL)
-            };
-            let (c, d) = (l[m], end(l, m));
-            let (gap, u, v) = crate::nearest(a, b, c, d);
-            let at = (a.lerp(b, u), c.lerp(d, v));
-            Meet {
-                parts: ((n < 3).then(|| part(n)), part(m)),
-                at,
-                way: (at.0 - at.1).normalize_or(Vec3::NEG_Z),
-                deep: thick + THICK[m] - gap,
-            }
-        })
-}
-
-/// How far a body's arms are in each other, and what the right hand holds in the left arm, metres.
-pub fn crossed(j: &crate::body::Joints, blade: Vec3, length: f32, haft: bool) -> [f32; 2] {
-    let arms = [0, 1].map(|k| [j.shoulder[k], j.elbow[k], j.wrist[k], j.hand[k]]);
-    let mut most = [0.0f32; 2];
-    for m in meets(arms, blade, length, haft) {
-        let n = usize::from(m.parts.0.is_none());
-        most[n] = most[n].max(m.deep);
-    }
-    most
-}
+/// The room things that could touch keep, metres, and from how far they are watched.
+const APART: f32 = 0.006;
+const WATCH: f32 = 0.12;
+/// How much it takes to press one thing into another, a metre: more than anything pulls.
+const HARD: f32 = 320.0;
 
 /// What a hand is to do, and how much it matters: a metre, a radian.
 #[derive(Clone, Copy, Debug, Default)]
@@ -432,6 +412,8 @@ pub struct Errand {
     pub edge: Option<(Vec3, f32)>,
     /// The way the upper arm goes from the shoulder.
     pub elbow: Option<(Vec3, f32)>,
+    /// The way the back of the hand looks, and the shield on it.
+    pub face: Option<(Vec3, f32)>,
 }
 
 impl Errand {
@@ -447,6 +429,7 @@ impl Errand {
             blade: way(self.blade, to.blade),
             edge: way(self.edge, to.edge),
             elbow: way(self.elbow, to.elbow),
+            face: way(self.face, to.face),
         }
     }
 }
@@ -458,14 +441,28 @@ pub struct Task {
     /// The left hand closes on what the right one holds, this far behind it, and may slide so far
     /// down and up it.
     pub haft: Option<(f32, f32, f32)>,
-    /// How far what the right hand holds goes, so that it is not drawn through himself.
+    /// How far what the right hand holds goes past it either way, so that it is not drawn
+    /// through himself.
     pub length: f32,
+    pub butt: f32,
+    pub board: Option<Board>,
+    pub stand: Stand,
+}
+
+/// What he stands on, for his arms to keep clear of.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Stand {
+    pub hips: Quat,
+    /// The way his head is turned.
+    pub look: Quat,
+    /// Hip and knee of each leg.
+    pub thighs: [(Vec3, Vec3); 2],
 }
 
 /// The square system the freedoms are found from, and what they may do.
 struct Sum {
-    a: [[f32; FREE]; FREE],
-    b: [f32; FREE],
+    a: [[f64; FREE]; FREE],
+    b: [f64; FREE],
 }
 
 impl Sum {
@@ -478,9 +475,9 @@ impl Sum {
 
     /// One freedom should move by `by`.
     fn one(&mut self, n: usize, by: f32, weight: f32) {
-        let w = weight * weight;
+        let w = f64::from(weight * weight);
         self.a[n][n] += w;
-        self.b[n] += w * by;
+        self.b[n] += w * f64::from(by);
     }
 
     /// Something that moves by `d` with these freedoms should move by `by`.
@@ -488,16 +485,52 @@ impl Sum {
         let w = weight * weight;
         for (i, &(n, x)) in d.iter().enumerate() {
             let x = x * w;
-            self.b[n] += x.dot(by);
+            self.b[n] += f64::from(x.dot(by));
             for &(m, y) in &d[..=i] {
-                self.a[n][m] += x.dot(y);
+                self.a[n][m] += f64::from(x.dot(y));
             }
         }
     }
 
+    /// The least of it all with every freedom between its bounds and nothing pressed into anything:
+    /// each of `apart` opens by at least so much.
+    fn solve_apart(
+        &mut self,
+        low: &[f32; FREE],
+        high: &[f32; FREE],
+        apart: &[([f32; FREE], f32)],
+    ) -> [f32; FREE] {
+        let mut x = self.solve(low, high);
+        let mut held = vec![false; apart.len()];
+        for _ in 0..5 {
+            let mut more = false;
+            for ((d, least), held) in apart.iter().zip(&mut held) {
+                let opens: f32 = d.iter().zip(&x).map(|(a, b)| a * b).sum();
+                if *held || opens > least - 2e-4 {
+                    continue;
+                }
+                (*held, more) = (true, true);
+                let w = f64::from(HARD * HARD);
+                for n in 0..FREE {
+                    let dn = w * f64::from(d[n]);
+                    self.b[n] += dn * f64::from(*least);
+                    for m in 0..=n {
+                        self.a[n][m] += dn * f64::from(d[m]);
+                    }
+                }
+            }
+            if !more {
+                break;
+            }
+            x = self.solve(low, high);
+        }
+        x
+    }
+
     /// The least of it all with every freedom between its bounds.
     fn solve(&self, low: &[f32; FREE], high: &[f32; FREE]) -> [f32; FREE] {
-        let mut x = [0.0; FREE];
+        let (low, high) = (low.map(f64::from), high.map(f64::from));
+        let mut x = [0.0f64; FREE];
         let mut held: [bool; FREE] = std::array::from_fn(|n| high[n] - low[n] < 1e-7);
         for _ in 0..4 {
             // What is held moves to the other side.
@@ -509,8 +542,8 @@ impl Sum {
                     n += 1;
                 }
             }
-            let mut l = [[0.0f32; FREE]; FREE];
-            let mut y = [0.0f32; FREE];
+            let mut l = [[0.0f64; FREE]; FREE];
+            let mut y = [0.0f64; FREE];
             for i in 0..n {
                 let fi = free[i];
                 let mut v = self.b[fi];
@@ -557,7 +590,7 @@ impl Sum {
         for i in 0..FREE {
             x[i] = x[i].clamp(low[i], high[i]);
         }
-        x
+        x.map(|x| x as f32)
     }
 }
 
@@ -627,7 +660,8 @@ impl Upper {
                 (TILT, &mut a.tilt),
                 (SLANT, &mut a.slant),
             ] {
-                *x = x.clamp(RANGE[n].0, RANGE[n].1);
+                let (least, most) = self.range(k, n);
+                *x = x.clamp(least, most);
             }
             // Where one end gives way to another, they are found by turns.
             for _ in 0..12 {
@@ -672,7 +706,8 @@ impl Upper {
                 // What is far off pulls no harder than what is near.
                 sum.all(&d, (at - l.hand).clamp_length_max(0.35), w);
             }
-            for (now, want) in [(l.blade, e.blade), (l.edge, e.edge)] {
+            let back = l.back(k);
+            for (now, want) in [(l.blade, e.blade), (l.edge, e.edge), (back, e.face)] {
                 if let Some((to, w)) = want {
                     let d = row(k, trunk_turns(now), l.turns(now));
                     let angle = now.angle_between(to);
@@ -712,96 +747,99 @@ impl Upper {
             d[SLIDE].1 = Vec3::ZERO;
             sum.all(&d, gap.clamp_length_max(0.8), 5.0);
         }
-        self.keeps_clear(t, s, sum);
-        self.keeps_apart(t, s, sum);
         self.minds(t, s, sum);
     }
 
-    /// Arms and weapon out of head and trunk.
-    fn keeps_clear(&self, t: &Task, s: &Shape, sum: &mut Sum) {
-        let line = s.neck;
-        let back = self.trunk.inverse();
-        for k in 0..2 {
-            let l = &s.arms[k];
-            let mut push = |part: Part, p: Vec3, away: Vec3, by: f32| {
-                let m = l.moves(part, p);
-                let mut d = [(0usize, Vec3::ZERO); ARM];
-                for n in 0..ARM {
-                    d[n] = (TRUNK + ARM * k + n, away * m[n].dot(away));
-                }
-                sum.all(&d, away * by.min(0.06), 40.0);
-            };
-            let mut clear = |part: Part, p: Vec3, r: f32| {
-                let u = ((p).dot(line) / line.length_squared()).clamp(0.0, 0.9);
-                let from = p - line * u;
-                // The trunk is wider than deep, and narrower at the waist.
-                let mut flat = back * from;
-                flat.x *= 0.72;
-                let inside = r + 0.1 + 0.02 * u - flat.length();
-                if inside > 0.0 {
-                    push(part, p, from.normalize_or(self.trunk * Vec3::NEG_Z), inside);
-                }
-                let from = p - s.head;
-                let inside = r + 0.125 - from.length();
-                if inside > 0.0 {
-                    push(part, p, from.normalize_or(Vec3::NEG_Z), inside);
-                }
-            };
-            clear(Part::Elbow, l.elbow, 0.05);
-            clear(Part::Fore, l.elbow.lerp(l.wrist, 0.5), 0.045);
-            clear(Part::Fore, l.wrist, 0.045);
-            clear(Part::Hand, l.hand, 0.05);
-            if k == 0 && t.length > 0.0 {
-                // The blade past the head and the body.
-                for (a, b, r) in [
-                    (s.head, s.head + Vec3::Y * 0.06, 0.15),
-                    (line * 0.1, s.neck, 0.15),
-                    (Vec3::NEG_Y * 0.45, Vec3::ZERO, 0.13),
-                ] {
-                    let (gap, u, v) = crate::nearest(l.hand, l.hand + l.blade * t.length, a, b);
-                    let p = l.hand + l.blade * t.length * u;
-                    if gap < r && u > 0.06 {
-                        push(
-                            Part::Hand,
-                            p,
-                            (p - a.lerp(b, v)).normalize_or(Vec3::NEG_Z),
-                            r - gap,
-                        );
-                    }
-                }
-            }
+    /// Everything solid about him in this pose.
+    fn figure(&self, t: &Task, s: &Shape) -> Figure {
+        let half = t.stand.hips.slerp(self.trunk, 0.5);
+        let face = self.trunk.slerp(t.stand.look, 0.75);
+        let (r, l) = (&s.arms[0], &s.arms[1]);
+        Figure {
+            arms: [r, l].map(|l| [l.shoulder, l.elbow, l.wrist, l.hand]),
+            weapon: solid::weapon(r.hand, r.blade, t.length, t.butt),
+            both: t.haft.is_some(),
+            board: t.board.map(|b| {
+                let (face, up) = Board::frame(l.palm);
+                (b, l.hand, face, up)
+            }),
+            head: solid::head(s.neck, self.trunk.slerp(face, 0.5), face),
+            chest: solid::chest(s.chest, self.trunk),
+            waist: solid::waist(Vec3::ZERO, s.chest, half),
+            hips: solid::hips(Vec3::ZERO, t.stand.hips),
+            thighs: t.stand.thighs.map(|(hip, knee)| solid::thigh(hip, knee)),
         }
     }
 
-    /// The arms out of each other's way, and the left one out of the weapon's.
-    fn keeps_apart(&self, t: &Task, s: &Shape, sum: &mut Sum) {
-        let arms = [0, 1].map(|k| {
-            let l = &s.arms[k];
-            [l.shoulder, l.elbow, l.wrist, l.hand]
-        });
-        let (r, l) = (&s.arms[0], &s.arms[1]);
-        // A hand with nothing to do makes way; two that are busy share it.
-        let idle = t.errands[1].blade.is_none() && t.haft.is_none();
-        for m in meets(arms, r.blade, t.length, t.haft.is_some()) {
-            // An idle arm begins to give way before it is touched.
-            let (by, early) = (m.deep + APART, m.deep + EARLY);
-            if by <= 0.0 && !(idle && early > 0.0) {
+    /// How fast two things come apart with each freedom.
+    fn parting(&self, t: &Task, s: &Shape, touch: &Touch) -> [f32; FREE] {
+        let mut d = [0.0; FREE];
+        for (of, p, sign) in [
+            (touch.of.0, touch.at.0, 1.0),
+            (touch.of.1, touch.at.1, -1.0),
+        ] {
+            if of == Of::Legs {
                 continue;
             }
-            let mut d = [(0usize, Vec3::ZERO); 2 * ARM];
-            let theirs = l.moves(m.parts.1, m.at.1);
-            let ours = r.moves(m.parts.0.unwrap_or(Part::Hand), m.at.0);
-            for n in 0..ARM {
-                let own = if idle { 0.0 } else { ours[n].dot(m.way) };
-                d[n] = (TRUNK + n, m.way * own);
-                d[ARM + n] = (TRUNK + ARM + n, -m.way * theirs[n].dot(m.way));
+            for (n, axis) in Vec3::AXES.into_iter().enumerate() {
+                d[n] += sign * axis.cross(p).dot(touch.way);
             }
-            if by > 0.0 {
-                sum.all(&d, m.way * by.min(0.06), 40.0);
+            if let Of::Arm(k, part) = of {
+                let part = [Part::Elbow, Part::Fore, Part::Hand][part];
+                let moves = s.arms[k].moves(part, p);
+                // The board is strapped on: it does not slant in the fist.
+                let last = if k == 1 && t.board.is_some() {
+                    SLANT
+                } else {
+                    ARM
+                };
+                for n in 0..last {
+                    d[TRUNK + ARM * k + n] += sign * moves[n].dot(touch.way);
+                }
             }
-            if idle {
-                sum.all(&d, m.way * early.min(0.1), 12.0);
+        }
+        d
+    }
+
+    /// Pushes out whatever is in anything else, by the least turn of the joints that does it, and
+    /// no further from where he was than `reach` allows.
+    fn part(&mut self, t: &Task, from: Option<(&Upper, f32)>) {
+        for _ in 0..4 {
+            let s = self.shape();
+            let mut rows: Vec<([f32; FREE], f32, f32)> = Vec::new();
+            self.figure(t, &s).touches(0.0, |touch| {
+                if touch.deep > 0.002 {
+                    let d = self.parting(t, &s, &touch);
+                    let gives: f32 = d.iter().enumerate().map(|(n, x)| x * x * ease(n)).sum();
+                    if gives > 1e-4 {
+                        rows.push((d, touch.deep, gives));
+                    }
+                }
+            });
+            if rows.is_empty() {
+                return;
             }
+            let (mut low, mut high) = self.room(t);
+            if let Some((was, dt)) = from {
+                for (n, gone) in was.to(self).into_iter().enumerate() {
+                    let most = fast(n) * dt;
+                    low[n] = low[n].max((-most - gone).min(0.0));
+                    high[n] = high[n].min((most - gone).max(0.0));
+                }
+            }
+            let mut x = [0.0f32; FREE];
+            let mut pressed = vec![0.0f32; rows.len()];
+            for _ in 0..16 {
+                for ((d, deep, gives), p) in rows.iter().zip(&mut pressed) {
+                    let gone: f32 = d.iter().zip(&x).map(|(a, b)| a * b).sum();
+                    let more = ((deep - gone) / gives).max(-*p);
+                    *p += more;
+                    for n in 0..FREE {
+                        x[n] = (x[n] + d[n] * ease(n) * more).clamp(low[n], high[n]);
+                    }
+                }
+            }
+            *self = self.moved(&x.map(|x| x.clamp(-0.35, 0.35))).held();
         }
     }
 
@@ -896,8 +934,9 @@ impl Upper {
                 (TILT, a.tilt),
                 (SLANT, a.slant),
             ] {
-                low[at + n] = low[at + n].max(RANGE[n].0 - x).min(0.0);
-                high[at + n] = high[at + n].min(RANGE[n].1 - x).max(0.0);
+                let (least, most) = self.range(k, n);
+                low[at + n] = low[at + n].max(least - x).min(0.0);
+                high[at + n] = high[at + n].min(most - x).max(0.0);
             }
             let side = [1.0f32, -1.0][k];
             let (now, least, most) = twist(a.shoulder, side);
@@ -922,13 +961,37 @@ impl Upper {
                 sum.one(n, 0.0, 0.25);
             }
             let (low, high) = self.room(t);
-            let mut d = sum.solve(&low, &high);
+            let mut d = sum.solve_apart(&low, &high, &self.apart(t, &s, 0.05));
             let most = d.iter().fold(0.0f32, |m, x| m.max(x.abs()));
             if most > 0.4 {
                 d = d.map(|x| x * 0.4 / most);
             }
             *self = self.moved(&d).held();
         }
+        self.part(t, None);
+    }
+
+    /// No joint further from where it was than it turns in `dt`, wherever its range or a push
+    /// would have sent it.
+    fn unhurried(&mut self, was: &Upper, dt: f32) {
+        for (a, was) in self.arms.iter_mut().zip(&was.arms) {
+            let turn = log(was.shoulder.inverse() * a.shoulder);
+            let most = ARM_TURNS * dt;
+            if turn.length() > most {
+                let turn = Quat::from_scaled_axis(turn.clamp_length_max(most));
+                a.shoulder = (was.shoulder * turn).normalize();
+            }
+        }
+    }
+
+    /// What must not come nearer, or has to open: by how much, no more than `most` at once.
+    fn apart(&self, t: &Task, s: &Shape, most: f32) -> Vec<([f32; FREE], f32)> {
+        let mut rows = Vec::new();
+        self.figure(t, s).touches(WATCH, |touch| {
+            let opens = (touch.deep + APART).min(most);
+            rows.push((self.parting(t, s, &touch), opens));
+        });
+        rows
     }
 
     /// How far this is from all he is asked and from comfort: less is better.
@@ -940,7 +1003,7 @@ impl Upper {
             if let Some((at, w)) = e.hand {
                 c += (w * at.distance(l.hand)).powi(2);
             }
-            for (now, want) in [(l.blade, e.blade), (l.edge, e.edge)] {
+            for (now, want) in [(l.blade, e.blade), (l.edge, e.edge), (l.back(k), e.face)] {
                 if let Some((to, w)) = want {
                     c += (w * now.angle_between(to)).powi(2);
                 }
@@ -964,11 +1027,9 @@ impl Upper {
             c += (34.0 * (r.hand + r.blade * (self.slide - gap)).distance(l.hand)).powi(2);
             c += (5.0 * r.blade.angle_between(l.blade)).powi(2);
         }
-        let mut sum = Sum::new();
-        self.keeps_clear(t, &s, &mut sum);
-        self.keeps_apart(t, &s, &mut sum);
-        // What presses on him presses on something.
-        c + sum.b.iter().map(|b| b.abs()).fold(0.0, f32::max) * 0.2
+        self.figure(t, &s)
+            .touches(0.0, |touch| c += (120.0 * touch.deep.max(0.0)).powi(2));
+        c
     }
 }
 
@@ -991,6 +1052,7 @@ fn easiest(t: &Task, rounds: usize) -> Upper {
     starts()
         .into_iter()
         .map(|mut u| {
+            u.strapped = t.board.is_some();
             u.settle(t, rounds);
             u
         })
@@ -1059,6 +1121,7 @@ impl Moving {
     }
 
     fn step(&mut self, t: &Task, dt: f32) {
+        self.at.strapped = t.board.is_some();
         let s = self.at.shape();
         let mut sum = Sum::new();
         self.unwind(t, &s, dt);
@@ -1070,6 +1133,7 @@ impl Moving {
                     blade: e.blade.map(|(to, w)| (to, w * 0.15)),
                     edge: None,
                     elbow: e.elbow,
+                    face: e.face,
                 }),
                 ..*t
             };
@@ -1090,13 +1154,12 @@ impl Moving {
                 [3.0, 3.0, 2.4, 1.0, 2.4, 1.6, 0.7, 0.8, 0.8, 0.5][(n - TRUNK) % ARM]
             };
             sum.one(n, self.speed[n] * dt * 0.94, part * slow * 0.55);
-            let (fast, kick) = if n < TRUNK {
-                (6.5, 300.0)
-            } else if n == SLIDE {
-                (2.5, 60.0)
-            } else {
-                (FAST[(n - TRUNK) % ARM], KICK)
+            let kick = match n {
+                0..TRUNK => 300.0,
+                SLIDE => 60.0,
+                _ => KICK,
             };
+            let fast = fast(n);
             let v = self.speed[n];
             let l = (v - kick * dt).max(-fast).min(v.max(0.0)) * dt;
             let h = (v + kick * dt).min(fast).max(v.min(0.0)) * dt;
@@ -1107,9 +1170,12 @@ impl Moving {
             low[n] = l.clamp(low[n], high[n].max(low[n]));
             high[n] = h.clamp(low[n], high[n].max(low[n]));
         }
-        let d = sum.solve(&low, &high);
+        let apart = self.at.apart(t, &s, 2.0 * dt);
+        let d = sum.solve_apart(&low, &high, &apart);
         let was = self.at;
         self.at = self.at.moved(&d).held();
+        self.at.part(t, Some((&was, dt)));
+        self.at.unhurried(&was, dt);
         self.speed = was.to(&self.at).map(|x| x / dt);
     }
 }
@@ -1154,6 +1220,15 @@ mod tests {
             ],
             haft: None,
             length: 0.86,
+            butt: 0.0,
+            board: None,
+            stand: Stand {
+                thighs: [1.0, -1.0].map(|x| {
+                    let hip = Vec3::new(0.11 * x, 0.0, 0.0);
+                    (hip, hip + Vec3::new(0.02 * x, -0.42, -0.06))
+                }),
+                ..Stand::default()
+            },
         }
     }
 

@@ -1,0 +1,389 @@
+//! What of a man is solid: helmet, trunk, legs, arms, what he strikes with and his shield, as thick
+//! as the figures are drawn (measured on the models, sleeves and mail and all). The arms are moved
+//! so that none of it goes into anything else ([`crate::upper`]), and the same shapes tell
+//! afterwards whether it did.
+
+use crate::body::{Body, FIST, PALM};
+use glam::{Mat3, Quat, Vec3};
+
+/// A shield as the figures carry it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Board {
+    Kite,
+    /// Its radius, metres.
+    Round(f32),
+}
+
+/// A box or a disc with rounded edges.
+#[derive(Clone, Copy, Debug)]
+pub struct Solid {
+    pub at: Vec3,
+    pub turn: Quat,
+    /// Half its size without the rounding; of a disc its radius and half its thickness (z).
+    half: Vec3,
+    round: f32,
+    disc: bool,
+}
+
+impl Solid {
+    pub fn block(at: Vec3, turn: Quat, half: Vec3, round: f32) -> Self {
+        Self {
+            at,
+            turn,
+            half,
+            round,
+            disc: false,
+        }
+    }
+
+    pub fn rod(a: Vec3, b: Vec3, round: f32) -> Self {
+        let turn = Quat::from_rotation_arc(Vec3::Y, (b - a).normalize_or(Vec3::Y));
+        let half = Vec3::Y * (a.distance(b) * 0.5);
+        Self::block((a + b) * 0.5, turn, half, round)
+    }
+
+    fn reach(&self) -> f32 {
+        self.half.length() + self.round
+    }
+
+    /// How far outside a point of its own frame is; less than nothing inside.
+    fn beyond(&self, p: Vec3) -> f32 {
+        let q = if self.disc {
+            Vec3::new(p.x.hypot(p.y) - self.half.x, p.z.abs() - self.half.z, -1.0)
+        } else {
+            p.abs() - self.half
+        };
+        q.max(Vec3::ZERO).length() + q.max_element().min(0.0) - self.round
+    }
+
+    /// The nearest a line from `a` to `b` comes: how far along it, how far outside, and the way out.
+    fn near(&self, a: Vec3, b: Vec3) -> (f32, f32, Vec3) {
+        let back = self.turn.inverse();
+        let (a, b) = (back * (a - self.at), back * (b - self.at));
+        // The distance from a convex thing has one lowest place along a line.
+        let (mut lo, mut hi) = (0.0f32, 1.0f32);
+        if a.distance_squared(b) > 1e-6 {
+            for _ in 0..14 {
+                let (l, r) = (lo + (hi - lo) * 0.382, lo + (hi - lo) * 0.618);
+                if self.beyond(a.lerp(b, l)) < self.beyond(a.lerp(b, r)) {
+                    hi = r;
+                } else {
+                    lo = l;
+                }
+            }
+        }
+        let t = [0.0, (lo + hi) * 0.5, 1.0]
+            .into_iter()
+            .min_by(|x, y| {
+                self.beyond(a.lerp(b, *x))
+                    .total_cmp(&self.beyond(a.lerp(b, *y)))
+            })
+            .unwrap_or(0.0);
+        let p = a.lerp(b, t);
+        let e = 1e-3;
+        let slope = Vec3::new(
+            self.beyond(p + Vec3::X * e) - self.beyond(p - Vec3::X * e),
+            self.beyond(p + Vec3::Y * e) - self.beyond(p - Vec3::Y * e),
+            self.beyond(p + Vec3::Z * e) - self.beyond(p - Vec3::Z * e),
+        );
+        (t, self.beyond(p), self.turn * slope.normalize_or(Vec3::NEG_Z))
+    }
+}
+
+/// How thick upper arm, forearm and hand are from the bone. Sleeves are wider and give.
+const LIMB: [f32; 3] = [0.062, 0.05, 0.045];
+/// Half a blade or a haft.
+const STEEL: f32 = 0.016;
+
+/// The trunk and what stands on it, in the frames that carry it.
+pub fn head(neck: Vec3, bent: Quat, head: Quat) -> Solid {
+    let at = neck + bent * crate::body::HEAD + head * Vec3::new(0.0, 0.035, -0.02);
+    Solid::block(at, head, Vec3::Y * 0.055, 0.125)
+}
+
+pub fn chest(at: Vec3, trunk: Quat) -> Solid {
+    let half = Vec3::new(0.08, 0.07, 0.03);
+    Solid::block(at + trunk * Vec3::new(0.0, 0.004, -0.073), trunk, half, 0.115)
+}
+
+pub fn waist(pelvis: Vec3, chest: Vec3, bent: Quat) -> Solid {
+    let at = (pelvis + chest) * 0.5 + bent * Vec3::new(0.0, -0.06, -0.05);
+    Solid::block(at, bent, Vec3::new(0.065, 0.06, 0.025), 0.11)
+}
+
+pub fn hips(at: Vec3, hips: Quat) -> Solid {
+    let half = Vec3::new(0.08, 0.02, 0.025);
+    Solid::block(at + hips * Vec3::new(0.0, 0.0, -0.02), hips, half, 0.115)
+}
+
+pub fn thigh(hip: Vec3, knee: Vec3) -> Solid {
+    Solid::rod(hip, knee, 0.08)
+}
+
+impl Board {
+    /// How the board stands on a left hand: the way it faces and its upward edge.
+    pub fn frame(palm: Quat) -> (Vec3, Vec3) {
+        (palm * Vec3::NEG_X, palm * Vec3::NEG_Z)
+    }
+
+    /// What it is made of, on a fist at `at`.
+    pub fn solids(self, at: Vec3, face: Vec3, up: Vec3) -> ([Solid; 2], usize) {
+        let z = -face;
+        let x = up.cross(z).normalize_or(Vec3::X);
+        let turn = Quat::from_mat3(&Mat3::from_cols(x, z.cross(x), z)).normalize();
+        let put = |c: Vec3, half: Vec3, round: f32| Solid::block(at + turn * c, turn, half, round);
+        match self {
+            // Bowed about its length and pointed below.
+            Board::Kite => (
+                [
+                    put(
+                        Vec3::new(0.0, 0.17, -0.022),
+                        Vec3::new(0.225, 0.17, 0.018),
+                        0.03,
+                    ),
+                    put(
+                        Vec3::new(0.0, -0.22, -0.035),
+                        Vec3::new(0.1, 0.23, 0.005),
+                        0.03,
+                    ),
+                ],
+                2,
+            ),
+            Board::Round(r) => {
+                let disc = Solid {
+                    at: at + turn * Vec3::new(0.0, 0.0, -0.062),
+                    turn,
+                    half: Vec3::new(r - 0.03, 0.0, 0.008),
+                    round: 0.03,
+                    disc: true,
+                };
+                ([disc, disc], 1)
+            }
+        }
+    }
+
+    /// Places of its rim and middle, to keep it out of his own body.
+    fn rim(self, at: Vec3, face: Vec3, up: Vec3) -> [Vec3; 9] {
+        let right = face.cross(up);
+        let local: [(f32, f32, f32); 9] = match self {
+            Board::Kite => [
+                (0.0, 0.38, 0.065),
+                (0.25, 0.32, -0.03),
+                (-0.25, 0.32, -0.03),
+                (0.26, 0.1, -0.03),
+                (-0.26, 0.1, -0.03),
+                (0.17, -0.2, 0.02),
+                (-0.17, -0.2, 0.02),
+                (0.0, -0.49, 0.065),
+                (0.0, -0.2, 0.065),
+            ],
+            Board::Round(r) => {
+                let d = r * 0.707;
+                [
+                    (0.0, r, 0.03),
+                    (d, d, 0.03),
+                    (r, 0.0, 0.03),
+                    (d, -d, 0.03),
+                    (0.0, -r, 0.03),
+                    (-d, -d, 0.03),
+                    (-r, 0.0, 0.03),
+                    (-d, d, 0.03),
+                    (0.0, 0.0, 0.08),
+                ]
+            }
+        };
+        local.map(|(x, y, z)| at + right * x + up * y + face * z)
+    }
+}
+
+/// What moves a thing: the trunk or legs, or an arm (right first) from its shoulder, elbow or
+/// wrist on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Of {
+    Body,
+    /// Of the body, but not turned by the trunk's own freedoms.
+    Legs,
+    Arm(usize, usize),
+}
+
+/// Two things too near each other.
+#[derive(Clone, Copy, Debug)]
+pub struct Touch {
+    pub what: (&'static str, &'static str),
+    pub of: (Of, Of),
+    pub at: (Vec3, Vec3),
+    /// From the second to the first.
+    pub way: Vec3,
+    /// How far they are in each other, metres; less than nothing with room between.
+    pub deep: f32,
+}
+
+/// Everything solid about a man at one moment.
+#[derive(Clone, Copy, Debug)]
+pub struct Figure {
+    /// Shoulder, elbow, wrist and fist.
+    pub arms: [[Vec3; 4]; 2],
+    /// The butt, the fist's upper side and the point of what the right hand holds.
+    pub weapon: Option<[Vec3; 2]>,
+    /// The left hand is on it as well.
+    pub both: bool,
+    /// The shield: its fist, the way it faces and its upward edge.
+    pub board: Option<(Board, Vec3, Vec3, Vec3)>,
+    pub head: Solid,
+    pub chest: Solid,
+    pub waist: Solid,
+    pub hips: Solid,
+    pub thighs: [Solid; 2],
+}
+
+const PARTS: [[&str; 3]; 2] = [
+    ["right upper arm", "right forearm", "right hand"],
+    ["left upper arm", "left forearm", "left hand"],
+];
+
+impl Figure {
+    /// Tells `each` of everything nearer than `room`.
+    pub fn touches(&self, room: f32, mut each: impl FnMut(Touch)) {
+        // Past the knuckles.
+        let part = |k: usize, n: usize| {
+            let a = &self.arms[k];
+            match n {
+                2 => (a[2], a[3] + (a[3] - a[2]) * 0.2),
+                _ => (a[n], a[n + 1]),
+            }
+        };
+        let mut meets = |what: (&'static str, &'static str),
+                         of: (Of, Of),
+                         (a, b): (Vec3, Vec3),
+                         thick: f32,
+                         s: &Solid| {
+            let far = (b - a).length() * 0.5 + thick + room + s.reach();
+            if ((a + b) * 0.5).distance_squared(s.at) > far * far {
+                return;
+            }
+            let (t, out, way) = s.near(a, b);
+            let deep = thick - out;
+            if deep > -room {
+                let p = a.lerp(b, t);
+                each(Touch {
+                    what,
+                    of,
+                    at: (p, p - way * out),
+                    way,
+                    deep,
+                });
+            }
+        };
+        let trunk = [
+            ("head", Of::Body, &self.head),
+            ("chest", Of::Body, &self.chest),
+            ("waist", Of::Body, &self.waist),
+            ("hips", Of::Legs, &self.hips),
+            ("right thigh", Of::Legs, &self.thighs[0]),
+            ("left thigh", Of::Legs, &self.thighs[1]),
+        ];
+        let steel = self.weapon.map(|[from, to]| (from, to));
+        for (name, of, s) in trunk {
+            for k in 0..2 {
+                for n in 0..3 {
+                    let (mut a, b) = part(k, n);
+                    if n == 0 && name != "head" {
+                        // It grows out of the chest.
+                        a = a.lerp(b, 0.6);
+                    }
+                    meets((PARTS[k][n], name), (Of::Arm(k, n), of), (a, b), LIMB[n], s);
+                }
+            }
+            if let Some(line) = steel {
+                meets(("weapon", name), (Of::Arm(0, 2), of), line, STEEL, s);
+            }
+        }
+        // Arm and arm, and what the right one holds.
+        for n in 0..4 {
+            let Some((line, thick, of, name)) = (if n < 3 {
+                Some((part(0, n), LIMB[n], Of::Arm(0, n), PARTS[0][n]))
+            } else {
+                steel.map(|l| (l, STEEL, Of::Arm(0, 2), "weapon"))
+            }) else {
+                continue;
+            };
+            for m in 0..3 {
+                // Hands on one haft are where they should be.
+                if self.both && n + m > 2 && !(n == 3 && m == 0) {
+                    continue;
+                }
+                let (a, b) = part(1, m);
+                let s = Solid::rod(a, b, LIMB[m]);
+                meets((name, PARTS[1][m]), (of, Of::Arm(1, m)), line, thick, &s);
+            }
+            if n == 3 {
+                let (a, b) = part(0, 0);
+                let s = Solid::rod(a, b, LIMB[0]);
+                meets((name, PARTS[0][0]), (of, Of::Arm(0, 0)), line, thick, &s);
+            }
+        }
+        let Some((board, at, face, up)) = self.board else {
+            return;
+        };
+        let (solids, count) = board.solids(at, face, up);
+        for s in &solids[..count] {
+            for n in 0..3 {
+                let (mut a, b) = part(0, n);
+                if n == 0 {
+                    a = a.lerp(b, 0.3);
+                }
+                let of = (Of::Arm(0, n), Of::Arm(1, 2));
+                meets((PARTS[0][n], "shield"), of, (a, b), LIMB[n], s);
+            }
+            if let Some(line) = steel {
+                let of = (Of::Arm(0, 2), Of::Arm(1, 2));
+                meets(("weapon", "shield"), of, line, STEEL, s);
+            }
+        }
+        for p in board.rim(at, face, up) {
+            for (name, of, s) in trunk {
+                meets(("shield", name), (Of::Arm(1, 2), of), (p, p), 0.01, s);
+            }
+        }
+    }
+
+    /// The deepest anything is in anything else, and what.
+    pub fn worst(&self) -> Option<Touch> {
+        let mut most: Option<Touch> = None;
+        self.touches(0.0, |t| {
+            if most.is_none_or(|m| t.deep > m.deep) {
+                most = Some(t);
+            }
+        });
+        most
+    }
+}
+
+/// The butt and point of a weapon in a fist.
+pub fn weapon(fist: Vec3, blade: Vec3, length: f32, butt: f32) -> Option<[Vec3; 2]> {
+    (length > 0.0).then(|| [fist - blade * (butt + 0.05), fist + blade * length])
+}
+
+/// The figure a posed body makes.
+pub fn figure(body: &Body, length: f32, butt: f32, both: bool, board: Option<Board>) -> Figure {
+    let (j, f) = (&body.joints, &body.frames);
+    let arms = [0, 1].map(|k| [j.shoulder[k], j.elbow[k], j.wrist[k], j.hand[k]]);
+    Figure {
+        arms,
+        weapon: weapon(j.hand[0], body.point[0], length, butt),
+        both,
+        board: board
+            .zip(body.held.shield)
+            .map(|(b, (at, face, up))| (b, at, face, up)),
+        head: head(j.neck, f.trunk.slerp(f.head, 0.5), f.head),
+        chest: chest(j.chest, f.trunk),
+        waist: waist(j.pelvis, j.chest, f.hips.slerp(f.trunk, 0.5)),
+        hips: hips(j.pelvis, f.hips),
+        thighs: [0, 1].map(|k| thigh(j.hip[k], j.knee[k])),
+    }
+}
+
+/// From a wrist to the middle of its fist, in the hand's frame. `side` is 1 for the right.
+pub fn fist(side: f32) -> Vec3 {
+    Vec3::new(-side * PALM, -FIST, 0.0)
+}
