@@ -26,7 +26,8 @@ for (const arena of [true, false]) {
   assert.equal(start.points.length === 0, arena);
   g.command(1);
   for (let i = 0; i < 150; i++) {
-    g.tick(0, 0, 0, i < 20 ? 1 : 0, i < 40 ? 1 : 0, 1);
+    // A flick to the right, then a held button.
+    g.tick(0, 0, 0, i < 20 ? 1 : 0, i > 1 && i < 40 ? 1 : 0, i < 2 ? 30 : 0, 0);
   }
   const result = JSON.parse(g.frame());
   assert.ok(result.time > 2);

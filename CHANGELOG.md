@@ -46,7 +46,13 @@
   dead horse throws its rider, who fights on afoot. Shields stop what they visibly stand
   before, whatever their bearer is doing. Beside the game's assets the fight can
   take place in lists on one of the battlefields.
-  The battles still use the four attack directions.
+
+- Battles are fought with those slashes too: hold and pull the mouse to any side round the circle
+  to wind up there, let go to strike, click to stab. A wound blow can still be led round to
+  another side, and blows go up and down with the look. A guard without a shield covers an
+  eighth of the circle to each side; arcs round the crosshair show your blow, your guard and
+  where it has to go. Soldiers strike from everywhere as well, riders from the saddle upward.
+  The browser and the desktop pose every blow from the simulation's own.
 
 - Added a WebGL 2 / WebAssembly client on GitHub Pages with 24-a-side conquest
   and configurable single-life sandbox rounds. Both use the Rust battle simulation.
@@ -56,7 +62,7 @@
   countdown, proportional scoring at time and overtime for complete ties.
 - Added a synchronized day and night cycle with fixed lighting choices.
 - Earn larger detachments by taking banners and defeating enemies. The map shows
-  your troops in green. Multiplayer requires wire version 4 on both ends.
+  your troops in green. Multiplayer requires wire version 5 on both ends.
 
 - Added distant ridges, moving daylight clouds, terrain variation, woven clothing and
   tensioned tent roofs. Retuned sunlight and haze and pulled the mounted camera back.

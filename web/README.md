@@ -15,8 +15,8 @@ Try [**Cavalry**](https://moritzbrantner.github.io/crusader/?preset=cavalry) **â
 | Input | Action |
 | --- | --- |
 | WASD, Shift, Space | Move, sprint, jump |
-| Mouse or arrows | Look and choose an attack or guard direction |
-| Hold and release left mouse | Wind up and swing or draw and shoot |
+| Mouse or arrows | Look; while striking or guarding, pull the weapon to any side |
+| Hold and release left mouse | Wind up and slash, or draw and shoot; a click stabs |
 | Right mouse | Guard or time a parry |
 | F, Q, G | Kick, change weapon, operate a siege engine |
 | 1, 2, 3 | Follow, hold, charge |

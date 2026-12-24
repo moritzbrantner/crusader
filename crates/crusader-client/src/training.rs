@@ -8,7 +8,7 @@ use glam::{Vec2, Vec3};
 use render_engine::world::World;
 
 use crusader_sim::battle::Event;
-use crusader_sim::soldier::{Action, AttackDir, Class, GALLOP, classes};
+use crusader_sim::soldier::{Action, AttackDir, Class, GALLOP, Side, classes};
 use crusader_sim::training::{Ground, keep, muster, place_dummy, rearm, wake_partner};
 use crusader_sim::{Battle, Team};
 
@@ -76,13 +76,13 @@ impl Lesson {
                 "Step up to the straw man the gold marker shows, within a pace of him."
             }
             (Lesson::Strikes, _) => {
-                "Move the mouse toward a side, then hold {attack} to wind the blow and release to strike. Left, right, from above (mouse up) and a thrust (mouse down). Stand close."
+                "Hold {attack} and move the mouse to a side to draw the blow back there, any way round the circle, then release to strike. A quick click stabs. Land one from the left, the right and above, and a stab. Stand close."
             }
             (Lesson::Kick, _) => {
                 "A kick breaks a turtling enemy's guard and staggers him. Press {kick} close to the straw man."
             }
             (Lesson::Block, _) => {
-                "Your sparring partner attacks. Hold {guard} to block. Without a shield, move the mouse toward the side the red marker shows. Block four blows."
+                "Your sparring partner attacks. Hold {guard} to block. Without a shield, move the mouse to where the red marker is. Block four blows."
             }
             (Lesson::Spar, _) => {
                 "Match the red marker and raise your guard just before impact to parry. Strike back while he recovers. Defeat your partner."
@@ -145,7 +145,7 @@ pub struct Drill {
     /// Paces run and whether a jump was made (first lesson).
     pub ran: f32,
     pub jumped: bool,
-    /// Which of [`AttackDir::ALL`] have landed on the straw man.
+    /// Which of [`BLOWS`] have landed on the straw man.
     pub struck: [bool; 4],
     pub blocks: u32,
     pub shots: u32,
@@ -203,7 +203,7 @@ impl Drill {
                     a => a.attacking(),
                 };
                 if let Some(dir) = dir
-                    && let Some(k) = AttackDir::ALL.iter().position(|d| *d == dir)
+                    && let Some(k) = BLOWS.iter().position(|(_, d)| like(*d, dir))
                 {
                     self.struck[k] = true;
                 }
@@ -428,8 +428,7 @@ impl Drill {
         if self.lesson == Lesson::Strikes {
             // Each side: lit once it has landed.
             let mut x = pos.x + w - 20.0 * k;
-            for (d, done) in AttackDir::ALL.iter().zip(self.struck).rev() {
-                let name = dir_name(*d);
+            for ((name, _), done) in BLOWS.iter().zip(self.struck).rev() {
                 ui.text(
                     world,
                     fonts,
@@ -491,12 +490,19 @@ impl Drill {
     }
 }
 
-fn dir_name(d: AttackDir) -> &'static str {
-    match d {
-        AttackDir::Left => "Left",
-        AttackDir::Right => "Right",
-        AttackDir::Overhead => "Overhead",
-        AttackDir::Thrust => "Thrust",
+/// The blows to learn.
+const BLOWS: [(&str, AttackDir); 4] = [
+    ("Left", AttackDir::Slash(Side::LEFT)),
+    ("Right", AttackDir::Slash(Side::RIGHT)),
+    ("Above", AttackDir::Slash(Side::ABOVE)),
+    ("Stab", AttackDir::Thrust),
+];
+
+/// Whether a blow is one like `wanted`.
+fn like(wanted: AttackDir, blow: AttackDir) -> bool {
+    match (wanted, blow) {
+        (AttackDir::Slash(a), AttackDir::Slash(b)) => a.apart(b) <= 45.0,
+        (a, b) => a == b,
     }
 }
 
@@ -530,7 +536,7 @@ mod tests {
                 let target = d.target(&b).unwrap_or(here + ground.toward * 20.0);
                 let to = target - here;
                 let yaw = f32::atan2(-to.x, -to.z);
-                let dir = AttackDir::ALL[dir_k % 4];
+                let (_, dir) = BLOWS[dir_k % 4];
                 let phase = tick % 70;
                 let mut c = Controls {
                     yaw,
@@ -562,8 +568,8 @@ mod tests {
                             .hands
                             .action
                             .attacking()
-                            .map(|a| a.mirrored())
-                            .or(Some(AttackDir::Overhead));
+                            .map(|a| a.guard())
+                            .or(Some(Side::ABOVE));
                         c.movement = Vec2::ZERO;
                     }
                     Lesson::Bow | Lesson::Mounted => {

@@ -7,7 +7,7 @@ use crusader_sim::Battle;
 use crusader_sim::army::{Fighter, Soldier};
 use crusader_sim::battle::Event;
 use crusader_sim::soldier::*;
-use glam::{Quat, Vec2, Vec3};
+use glam::{Quat, Vec3};
 
 /// Where a soldier is drawn, and which way he looks.
 #[derive(Clone, Copy, Debug)]
@@ -39,19 +39,15 @@ pub fn cue(s: Soldier<'_>, at: Stand, late: f32) -> Cue {
     }
 }
 
-/// How each weapon is held and how far it reaches from the fist; as modelled in
-/// art/figures/dress.py.
+/// How each weapon is held and how far it reaches from the fist.
 pub fn hold(w: MeleeWeapon) -> (Hold, f32) {
-    match w {
-        MeleeWeapon::ArmingSword => (Hold::One, 0.86),
-        MeleeWeapon::Falchion | MeleeWeapon::Mace => (Hold::One, 0.72),
-        MeleeWeapon::Sabre => (Hold::One, 0.84),
-        MeleeWeapon::Dagger => (Hold::One, 0.4),
-        MeleeWeapon::GreatSword => (Hold::Two, 1.12),
-        MeleeWeapon::BeardedAxe => (Hold::Two, 0.92),
-        MeleeWeapon::Spear => (Hold::Pole, 1.55),
-        MeleeWeapon::Lance => (Hold::Pole, 3.0),
-    }
+    let stats = melee_stats(w);
+    let hold = match w {
+        MeleeWeapon::Spear | MeleeWeapon::Lance => Hold::Pole,
+        _ if stats.two_handed => Hold::Two,
+        _ => Hold::One,
+    };
+    (hold, stats.length)
 }
 
 /// Whom `e` shakes, and which way it pushes him.
@@ -85,52 +81,24 @@ pub fn jolts(b: &Battle, e: &Event) -> impl Iterator<Item = (usize, Vec3)> {
     shaken.into_iter().flatten()
 }
 
-fn side(d: AttackDir) -> (Vec2, bool) {
-    match d {
-        AttackDir::Left => (Vec2::NEG_X, false),
-        AttackDir::Right => (Vec2::X, false),
-        AttackDir::Overhead => (Vec2::Y, false),
-        AttackDir::Thrust => (Vec2::NEG_Y, true),
-    }
-}
-
-/// What a soldier is doing, `late` seconds before the simulation's last word on it.
+/// What he is doing, `late` seconds before the simulation's last word on it.
 fn show(s: Fighter<'_>, late: f32) -> Show {
-    let stats = s.role.melee();
     let since = |t: f32| (t - late).max(0.0);
     if let Some((_, tip)) = s.lance_world() {
-        let back = Quat::from_rotation_y(-s.motion.yaw);
-        let tip = back * (tip - s.motion.pos) - Vec3::Y * s.saddle.rise();
-        return Show::Couched { tip };
+        let tip = Quat::from_rotation_y(-s.motion.yaw).mul_vec3(tip - s.motion.pos);
+        return Show::Couched {
+            tip: tip - Vec3::Y * s.saddle.rise(),
+        };
+    }
+    if let Some(blow) = s.blow(late) {
+        return match s.hands.action {
+            Action::Swing { .. } => Show::Strike(blow),
+            _ => Show::Wind(blow),
+        };
     }
     match s.hands.action {
-        Action::Ready { dir, t } => {
-            let u = (since(t) / stats.windup).min(1.0);
-            let (hilt, tip) = blade(dir, BladePhase::Ready(u), stats.reach);
-            let (side, thrust) = side(dir);
-            Show::Wind {
-                side,
-                thrust,
-                blade: (tip - hilt).normalize_or(Vec3::NEG_Z),
-                tip,
-            }
-        }
-        Action::Swing { dir, t, .. } => {
-            let u = (since(t) / stats.swing).min(1.0);
-            let (hilt, tip) = blade(dir, BladePhase::Swing(u), stats.reach);
-            let (side, thrust) = side(dir);
-            Show::Strike {
-                side,
-                thrust,
-                blade: (tip - hilt).normalize_or(Vec3::NEG_Z),
-                tip,
-                u,
-            }
-        }
         Action::Recover { t, dur, .. } => Show::Recover { u: since(t) / dur },
-        Action::Block { dir, .. } => Show::Guard {
-            side: side(dir).0 * if dir == AttackDir::Thrust { 0.6 } else { 1.0 },
-        },
+        Action::Block { dir, .. } => Show::Guard { side: dir.vec() },
         Action::Kick { t, .. } => Show::Kick { u: since(t) / 0.5 },
         Action::Stagger { t, dur } => Show::Stagger { u: since(t) / dur },
         Action::Aim { t } => Show::Aim {
@@ -141,6 +109,6 @@ fn show(s: Fighter<'_>, late: f32) -> Show {
                 .map_or(1.0, |r| (since(t) / ranged_stats(r).draw).min(1.0)),
         },
         Action::Reload { t, dur } => Show::Reload { u: since(t) / dur },
-        Action::Idle | Action::Switch { .. } => Show::Idle,
+        _ => Show::Idle,
     }
 }

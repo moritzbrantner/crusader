@@ -36,7 +36,7 @@ pub struct Brain {
     threat: Option<usize>,
     threat_t: f32,
     will_block: bool,
-    block_dir: AttackDir,
+    block_dir: Side,
     block_hold: f32,
     strafe: f32,
     strafe_t: f32,
@@ -71,7 +71,7 @@ impl Brain {
             threat: None,
             threat_t: 0.0,
             will_block: false,
-            block_dir: AttackDir::Overhead,
+            block_dir: Side::ABOVE,
             block_hold: 0.0,
             strafe: if rng.chance(0.5) { 1.0 } else { -1.0 },
             strafe_t: rng.range(1.0, 3.0),
@@ -270,7 +270,7 @@ pub(crate) fn think(b: &Battle, me: Soldier<'_>, rng: &mut Rng) -> (Brain, Contr
             }
             let d = pos - o.pos;
             let dist = d.length();
-            if dist > o.role.melee().reach + 1.2 {
+            if dist > o.role.melee().reach() + 1.2 {
                 return;
             }
             let j = o.id();
@@ -298,16 +298,16 @@ pub(crate) fn think(b: &Battle, me: Soldier<'_>, rng: &mut Rng) -> (Brain, Contr
             brain.will_block = rng.chance(base.min(0.93));
             let (_, dir, _) = threat.unwrap();
             brain.block_dir = if rng.chance(0.25 + 0.7 * skill) {
-                dir.mirrored()
+                dir.guard()
             } else {
-                *rng.pick(&AttackDir::ALL)
+                side(rng)
             };
         }
         Some((_, dir, _)) => {
             brain.threat_t += DT;
             // A good fighter follows a feint into the real blow.
             if brain.threat_t > 0.3 && rng.chance(skill * 0.05) {
-                brain.block_dir = dir.mirrored();
+                brain.block_dir = dir.guard();
             }
         }
         None => {
@@ -401,9 +401,10 @@ pub(crate) fn think(b: &Battle, me: Soldier<'_>, rng: &mut Rng) -> (Brain, Contr
             }
         } else if wield == Wield::Melee {
             fighting = dist < 24.0;
-            let reach = stats.reach;
+            let reach = stats.reach();
             let ideal = reach * 0.78;
             face = Some(angle_to(pos, t.motion.pos));
+            face_pitch = level(&me, &t);
             let dir2 = Vec2::new(to.x, to.z).normalize_or_zero();
             if dist > ideal + 0.35 {
                 let rush = if dist > 6.0 { 1.0 } else { 0.85 };
@@ -441,17 +442,15 @@ pub(crate) fn think(b: &Battle, me: Soldier<'_>, rng: &mut Rng) -> (Brain, Contr
                 }
                 Action::Idle | Action::Block { .. } if !blocking && brain.block_hold <= 0.0 => {
                     if in_reach && brain.attack_cool <= 0.0 {
-                        let dirs: Vec<AttackDir> = AttackDir::ALL
-                            .into_iter()
-                            .filter(|d| stats.damage[d.index()] > 0.0)
-                            .collect();
-                        let dir = if stats.damage[AttackDir::Thrust.index()]
-                            > stats.damage[AttackDir::Left.index()]
-                            && rng.chance(0.7)
-                        {
+                        let thrusts = match stats.thrust {
+                            t if t > stats.cut => 0.8,
+                            t if t > 0.0 => 0.25,
+                            _ => 0.0,
+                        };
+                        let dir = if rng.chance(thrusts) {
                             AttackDir::Thrust
                         } else {
-                            *rng.pick(&dirs)
+                            AttackDir::Slash(side(rng))
                         };
                         let hold = stats.windup + rng.range(0.0, 0.45) * (1.2 - skill);
                         brain.windup = Some((dir, hold));
@@ -718,9 +717,10 @@ fn ride(
         let vel = t.motion.vel;
         let lead = Vec2::new(vel.x, vel.z) * (dist / m.speed.max(3.0)).min(1.0) * 0.5;
         *want = (dir2 * dist + lead).normalize_or_zero();
-        c.sprint = dist > 6.0 || stats.reach > 2.0;
+        c.sprint = dist > 6.0 || stats.reach() > 2.0;
     }
     *face = Some(angle_to(me.motion.pos, t.motion.pos));
+    *face_pitch = level(me, t);
     if info.melee == MeleeWeapon::Lance {
         // Couch the lance for the charge; it strikes by itself at the gallop.
         let charging = dist < 26.0 && ahead > 0.3 && brain.pass_t <= 0.0;
@@ -732,9 +732,9 @@ fn ride(
         // Cut on the side the foe passes.
         let side = Vec2::new(-heading.y, heading.x).dot(dir2);
         let dir = if side > 0.0 {
-            AttackDir::Left
+            AttackDir::Slash(Side::LEFT)
         } else {
-            AttackDir::Right
+            AttackDir::Slash(Side::RIGHT)
         };
         match action {
             Action::Idle if dist < 7.0 && ahead > 0.0 && brain.attack_cool <= 0.0 => {
@@ -742,7 +742,7 @@ fn ride(
                 c.attack_dir = Some(dir);
             }
             Action::Ready { t: held, .. } => {
-                c.attack = !(dist < stats.reach + 1.0 && held >= stats.windup) && held < 2.5;
+                c.attack = !(dist < stats.reach() + 1.0 && held >= stats.windup) && held < 2.5;
                 if !c.attack {
                     brain.attack_cool = rng.range(0.6, 1.4);
                 }
@@ -751,6 +751,23 @@ fn ride(
         }
     }
     true
+}
+
+/// How far up or down he strikes at a man who stands or sits higher or lower than himself.
+fn level(me: &Soldier, t: &Fighter) -> f32 {
+    let to = t.motion.pos - me.motion.pos;
+    (to.y + t.saddle.rise() - me.saddle.rise()).angle(to.with_y(0.0).length().max(0.5))
+}
+
+/// A side to strike or guard at, more often a high one than a low one.
+fn side(rng: &mut Rng) -> Side {
+    let side = Side::from_degrees(rng.range(0.0, 360.0));
+    if side.apart(Side::ABOVE) > 90.0 && rng.chance(0.5) {
+        // Its like above.
+        Side::from_degrees(180.0 - side.degrees())
+    } else {
+        side
+    }
 }
 
 /// What the player can command the men around him.

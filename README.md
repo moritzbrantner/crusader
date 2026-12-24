@@ -196,8 +196,8 @@ Default controls
 | --- | --- |
 | Mouse | look |
 | W A S D | move; Shift runs; Space jumps |
-| Left button | **strike**: move the mouse toward a side (left, right, up for overhead, down for a thrust), then hold to wind the blow and release to strike. A fully wound blow lands harder; running into it adds weight |
-| Right button | **block**: a shield stops any blow from the front until it splinters (axes, maces and great swords hew shields apart; the blue shield gauge); without one, block toward the side the blow comes from (the red marker by the crosshair) |
+| Left button | **strike**: hold and pull the mouse to any side round the circle to wind up a slash from there, release to strike; a quick click stabs. While you hold, the mouse leads the weapon and turns the view only a little. Running into a blow adds weight; spears always stab |
+| Right button | **block**: a shield stops any blow from the front until it splinters (axes, maces and great swords hew shields apart; the blue shield gauge); without one, pull the guard to the side the blow comes from (the red arc by the crosshair; it covers an eighth of the circle to each side), and low against a stab |
 | G | fire a nearby siege engine at the indicated banner |
 | F (or E) | kick: breaks a blocking enemy's guard |
 | F1 / F2 / F3 | order the men of your side within earshot: follow me, hold this ground, charge |
@@ -247,7 +247,7 @@ and the [campaign north to Beirut](https://en.wikipedia.org/wiki/Crusade_of_1197
 | | |
 | --- | --- |
 | `crates/crusader-sim` | the battle, independent of drawing: maps and terrain, layout (walls, houses, tents, vegetation), physics adapter, soldiers and combat, navigation, the soldiers' minds, banners, tickets and waves, siege engines, the training ground, and the wire format of inputs and snapshots |
-| `crates/crusader-melee` | hand-to-hand combat, the skeleton and the puppets: where every joint of a soldier is for what he is doing |
+| `crates/crusader-melee` | hand-to-hand combat, the strokes a weapon is swung in, the skeleton and the puppets: where every joint of a soldier is for what he is doing |
 | `crates/crusader-cues` | what a soldier of the battle does, told to the puppet that shows him; used by both games |
 | `crates/crusader-server` | the battle hosted on game-server (people take soldiers from bots, a rotation of fields), serving it, dedicated or from the game, the server query (local network, server list), and the client's connection |
 | `crates/crusader-client` | the desktop game: window and input, menus and HUD, the campaign, the tutorial, the network pages and sessions, options, scenery and props, soldiers and horses, effects and sound |

@@ -103,7 +103,13 @@
         <span id="opponent"></span
         ><meter id="enemyHealth" min="0" max="1"></meter>
       </div>
-      <div id="cross">✧</div>
+      <svg id="cross" viewBox="-64 -64 128 128" aria-hidden="true">
+        <circle r="2.4" />
+        <path id="aimRing" />
+        <path id="aimOwn" />
+        <path id="aimThreat" />
+        <path id="aimStab" />
+      </svg>
       <div id="damage"></div>
       <div id="notice"></div>
       <div id="stats">

@@ -4,7 +4,7 @@
 use crate::body::{Body, Intent, Play};
 use crate::cloth::Cloth;
 use crate::rig::{Held, HeldBow, palette, seat, string_rest};
-use crate::strokes::{self, STAB};
+use crate::strokes::{Blow, ELBOW, LUNGE};
 use crate::{rotate_toward, smooth};
 use glam::{Mat4, Quat, Vec2, Vec3};
 
@@ -21,20 +21,8 @@ pub enum Hold {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Show {
     Idle,
-    /// The blade's direction and point in the soldier's own frame, `u` through the movement.
-    Wind {
-        side: Vec2,
-        thrust: bool,
-        blade: Vec3,
-        tip: Vec3,
-    },
-    Strike {
-        side: Vec2,
-        thrust: bool,
-        blade: Vec3,
-        tip: Vec3,
-        u: f32,
-    },
+    Wind(Blow),
+    Strike(Blow),
     Recover {
         u: f32,
     },
@@ -102,7 +90,7 @@ pub struct Puppet {
     draw: f32,
     fresh: bool,
     /// The last blow, from which he recovers.
-    struck: Option<(Vec2, bool)>,
+    struck: Option<usize>,
     /// How high he carries his arms before his own eyes, 0..1: for a view from inside the head,
     /// which the common stance leaves empty. The blows stay where they are.
     pub raised: f32,
@@ -129,18 +117,6 @@ impl Default for Puppet {
 
 fn near(a: Vec3, b: Vec3, rate: f32, dt: f32) -> Vec3 {
     a + (b - a) * (1.0 - (-rate * dt).exp())
-}
-
-/// The recorded blow for one from this side of the view.
-fn blow(side: Vec2, thrust: bool, stage: f32) -> Play {
-    Play::Blow {
-        stroke: if thrust {
-            STAB
-        } else {
-            strokes::pick(side, None)
-        },
-        stage,
-    }
 }
 
 impl Puppet {
@@ -214,6 +190,7 @@ impl Puppet {
         let mut ready = 0.25;
         let mut play = Play::Stand;
         let mut firm = 1.0;
+        let mut elbow = None;
         let mut draw = if c.ranged == Some(true) && c.loaded {
             1.0
         } else {
@@ -222,77 +199,37 @@ impl Puppet {
         let mut aim = look;
         let mut bow_at = None;
         let mut nocked = c.loaded;
-        let socket = if c.hold == Hold::Two {
-            Vec3::new(0.07, 1.34, -0.03)
-        } else {
-            Vec3::new(0.17, 1.38, 0.0)
-        };
-        let axis = |side: Vec2| side.extend(0.0).cross(look).normalize_or(Vec3::Y);
-
         match c.show {
             Show::Idle => {}
-            Show::Wind {
-                side,
-                thrust,
-                blade: b,
-                tip,
-            } => {
-                if thrust {
-                    hand = tip - b * c.length;
-                    hand.z = hand.z.clamp(-0.2, 0.2);
-                    blade = b;
-                } else {
-                    let arm = Quat::from_axis_angle(axis(side), 0.62) * b;
-                    hand = socket + arm * 0.37;
-                    blade = b;
-                    lead = axis(side).cross(b);
-                }
-                play = blow(side, thrust, 1.0);
-                lean = (0.0, 0.0);
+            Show::Wind(b) => {
+                (hand, blade, lead) = (b.hand, b.blade, b.edge);
+                elbow = b.elbow.map(|e| (e, ELBOW));
+                play = Play::Blow {
+                    stroke: b.stroke,
+                    stage: 1.0,
+                };
                 (rate, spin) = (18.0, 16.0);
             }
-            Show::Strike {
-                side,
-                thrust,
-                blade: b,
-                tip,
-                u,
-            } => {
-                if thrust {
-                    hand = tip - b * c.length;
-                    blade = b;
-                    shift = 0.08;
-                } else {
-                    // As the greybox swings: the hand leads the blade in and trails it out.
-                    let front = 0.6;
-                    let (ahead, reach) = if u < front {
-                        let v = u / front;
-                        (0.62 * (1.0 - v), 0.37 + 0.2 * smooth(v))
-                    } else {
-                        let v = (u - front) / (1.0 - front);
-                        (-0.45 * smooth(v), 0.57 - 0.15 * smooth(v))
-                    };
-                    let arm = Quat::from_axis_angle(axis(side), ahead) * b;
-                    hand = socket + arm * reach;
-                    blade = (tip - hand).normalize_or(b);
-                    lead = axis(side).cross(b);
-                }
-                let front = 0.6;
-                let stage = if u < front {
-                    1.0 + u / front
-                } else {
-                    firm = 1.0 - 0.75 * smooth((u - front) / 0.2);
-                    2.0 + (u - front) / (1.0 - front)
+            Show::Strike(b) => {
+                (hand, blade, lead) = (b.hand, b.blade, b.edge);
+                elbow = b.elbow.map(|e| (e, ELBOW));
+                firm = 1.0 - 0.75 * smooth((b.stage - 1.0) * 2.7);
+                shift = if riding { 0.0 } else { LUNGE * smooth(b.stage) };
+                self.struck = Some(b.stroke);
+                play = Play::Blow {
+                    stroke: b.stroke,
+                    stage: 1.0 + b.stage,
                 };
-                self.struck = Some((side, thrust));
-                play = blow(side, thrust, stage);
-                lean = (0.0, 0.0);
-                (rate, spin) = (60.0, 60.0);
+                // The blow itself is smooth.
+                (rate, spin) = (240.0, 240.0);
             }
             Show::Recover { u } => {
                 (rate, spin) = (4.0 + 6.0 * u, 4.0 + 5.0 * u);
-                if let Some((side, thrust)) = self.struck {
-                    play = blow(side, thrust, 3.0 + 0.6 * u);
+                if let Some(stroke) = self.struck {
+                    play = Play::Blow {
+                        stroke,
+                        stage: 3.0 + 0.6 * u,
+                    };
                 }
             }
             Show::Guard { side } => {
@@ -482,7 +419,7 @@ impl Puppet {
                 ],
             },
             edge: c.ranged.is_none().then_some(self.edge),
-            elbow: None,
+            elbow,
             firm,
             length: if c.ranged.is_none() { c.length } else { 0.0 },
             slide: (c.hold == Hold::Two && left.is_none()).then_some((0.0, 0.07)),

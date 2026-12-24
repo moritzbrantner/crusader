@@ -3,13 +3,10 @@
 
 use crate::arms::Grip;
 use crate::body::{self, Intent, Play};
-use crate::fighter::{FOLLOW, LIES, LUNGE, RISES, stage};
-use crate::strokes::STAB;
+use crate::fighter::{LIES, RISES};
+use crate::strokes::{ELBOW, FOLLOW, LUNGE, STAB, stage};
 use crate::{Act, Fighter, Horse, Zone, puppet, rig, rotate_toward, smooth};
 use glam::Vec3;
-
-/// How much the elbow keeps to its stroke.
-const ELBOW: f32 = 2.5;
 
 impl Fighter {
     /// With the bow in hand the body is posed as an archer's.

@@ -15,7 +15,7 @@ use crate::session::Session;
 /// (idle, ready, swing, block, aim, ride, dead), for inspecting the figures; `close` before one of
 /// them.
 pub(super) fn lineup(s: &mut Session, pose: &str, close: Option<crusader_sim::soldier::Class>) {
-    use crusader_sim::soldier::{Action, AttackDir, Class, Wield, class_info};
+    use crusader_sim::soldier::{Action, AttackDir, Class, Side, Wield, class_info};
     let b = &mut s.battle;
     let at = b.points[1].pos;
     let classes = [
@@ -70,9 +70,9 @@ pub(super) fn lineup(s: &mut Session, pose: &str, close: Option<crusader_sim::so
             Wield::Melee
         };
         let dirs = [
-            AttackDir::Right,
-            AttackDir::Left,
-            AttackDir::Overhead,
+            AttackDir::Slash(Side::RIGHT),
+            AttackDir::Slash(Side::LEFT),
+            AttackDir::Slash(Side::from_degrees(135.0)),
             AttackDir::Thrust,
         ];
         sol.hands.action = match pose {
@@ -86,7 +86,7 @@ pub(super) fn lineup(s: &mut Session, pose: &str, close: Option<crusader_sim::so
                 hit: false,
             },
             "block" => Action::Block {
-                dir: dirs[k % 4],
+                dir: dirs[k % 4].guard(),
                 t: 1.0,
             },
             "aim" => Action::Aim { t: 1.0 },

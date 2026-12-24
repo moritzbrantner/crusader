@@ -13,7 +13,7 @@ use std::time::Instant;
 
 use crusader_sim::maps::MapId;
 use crusader_sim::maths::Exact;
-use crusader_sim::soldier::{AttackDir, Controls};
+use crusader_sim::soldier::{AttackDir, Controls, Side};
 use crusader_sim::wire::encode_snapshot;
 use crusader_sim::{Battle, BattleConfig};
 use glam::Vec2;
@@ -91,7 +91,7 @@ fn fight(map: MapId, army_size: usize, ticks: usize, who: &str) -> (f64, [f64; 3
                 },
                 sprint: true,
                 attack: tick % 50 < 30,
-                attack_dir: Some(AttackDir::Right),
+                attack_dir: Some(AttackDir::Slash(Side::RIGHT)),
                 ..Controls::default()
             };
         }

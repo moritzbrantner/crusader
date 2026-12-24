@@ -184,7 +184,7 @@ mod tests {
     use super::*;
     use crate::BattleConfig;
     use crate::battle::Event;
-    use crate::soldier::{AttackDir, Controls};
+    use crate::soldier::{AttackDir, Controls, Side};
 
     #[test]
     fn the_dummy_stands_in_reach_and_the_partner_fights_when_woken() {
@@ -213,7 +213,7 @@ mod tests {
                     glam::Vec2::ZERO
                 },
                 attack: k % 50 < 30,
-                attack_dir: Some(AttackDir::Right),
+                attack_dir: Some(AttackDir::Slash(Side::RIGHT)),
                 ..Controls::default()
             };
             b.tick();

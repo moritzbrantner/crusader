@@ -8,6 +8,7 @@ use crate::soldier::*;
 impl Battle {
     /// The action state machine of soldier `i`.
     pub(super) fn act(&mut self, i: usize, dt: f32) {
+        let riding = self.soldiers.at(i).saddle.mount.is_some();
         let mut s = self.soldiers.arms(i);
         if !s.vitals.alive {
             return;
@@ -46,11 +47,14 @@ impl Battle {
                     }
                 } else if c.block {
                     action = Action::Block {
-                        dir: c.block_dir.unwrap_or(AttackDir::Overhead),
+                        dir: c.block_dir.unwrap_or(Side::ABOVE),
                         t: 0.0,
                     };
                 } else if c.attack {
-                    let dir = valid_dir(stats, c.attack_dir.unwrap_or(AttackDir::Right));
+                    let dir = stats.able(
+                        c.attack_dir.unwrap_or(AttackDir::Slash(Side::RIGHT)),
+                        riding,
+                    );
                     action = Action::Ready { dir, t: 0.0 };
                 } else if c.kick {
                     action = Action::Kick {
@@ -64,20 +68,29 @@ impl Battle {
                 if c.block && *t < stats.windup * 0.9 {
                     // A feint: abandon the blow and block.
                     action = Action::Block {
-                        dir: c.block_dir.unwrap_or(AttackDir::Overhead),
+                        dir: c.block_dir.unwrap_or(Side::ABOVE),
                         t: 0.0,
                     };
+                } else if !c.attack && *t < TAP && stats.thrust > 0.0 {
+                    *dir = AttackDir::Thrust;
+                } else if let (AttackDir::Slash(from), Some(want)) = (*dir, c.attack_dir)
+                    && let AttackDir::Slash(to) = stats.able(want, riding)
+                    && from != to
+                {
+                    // Half the circle takes as long as winding up.
+                    let most = f32::from(Side::STEPS / 2) * dt / stats.windup;
+                    *dir = AttackDir::Slash(from.turned(to, most.ceil() as i16));
                 } else if !c.attack && *t >= stats.windup {
                     start_swing = Some(*dir);
                 }
             }
-            Action::Swing { t, .. } => {
+            Action::Swing { dir, t, .. } => {
                 *t += dt;
                 if *t >= stats.swing {
                     action = Action::Recover {
                         t: 0.0,
                         dur: stats.recover,
-                        dir: AttackDir::Right,
+                        dir: *dir,
                         bounced: false,
                     };
                 }
@@ -96,7 +109,10 @@ impl Battle {
                 if !c.block {
                     action = Action::Idle;
                 } else if c.attack && *t > 0.15 {
-                    let d = valid_dir(stats, c.attack_dir.unwrap_or(AttackDir::Right));
+                    let d = stats.able(
+                        c.attack_dir.unwrap_or(AttackDir::Slash(Side::RIGHT)),
+                        riding,
+                    );
                     action = Action::Ready { dir: d, t: 0.0 };
                 }
             }
@@ -168,7 +184,7 @@ impl Battle {
             self.events.push(Event::Swing {
                 soldier: i,
                 pos: pos + Vec3::Y * 1.4,
-                heavy: stats.two_handed || dir == AttackDir::Overhead,
+                heavy: stats.two_handed || dir.slash().is_some_and(|s| s.apart(Side::ABOVE) < 30.0),
             });
         }
         s.hands.action = action;
@@ -182,19 +198,5 @@ impl Battle {
         if kick_now {
             self.kick(i);
         }
-    }
-}
-
-fn valid_dir(stats: MeleeStats, want: AttackDir) -> AttackDir {
-    if stats.damage[want.index()] > 0.0 {
-        return want;
-    }
-    // Weapons that cannot strike so fall back to their best blow.
-    if stats.damage[AttackDir::Thrust.index()] > 0.0
-        && matches!(want, AttackDir::Left | AttackDir::Right)
-    {
-        AttackDir::Thrust
-    } else {
-        AttackDir::Overhead
     }
 }

@@ -380,7 +380,31 @@ meter::-webkit-meter-optimum-value {
 #cross {
   top: 50%;
   transform: translate(-50%, -50%);
-  font: 32px Georgia;
+  width: 144px;
+  fill: none;
+  stroke: #fffc;
+  stroke-width: 4;
+  stroke-linecap: round;
+  filter: drop-shadow(0 0 1px #000b);
+}
+#cross circle {
+  fill: #fff7e6;
+  stroke: none;
+}
+#aimRing {
+  stroke-width: 1.2;
+  opacity: 0.35;
+}
+#aimOwn.ready {
+  stroke: #ffd777;
+}
+#aimOwn.guard {
+  stroke: #8cc8ff;
+}
+#aimThreat,
+#aimStab {
+  stroke: #f0402c;
+  stroke-width: 6;
 }
 #damage {
   top: 39%;

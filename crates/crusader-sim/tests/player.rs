@@ -6,7 +6,7 @@ use crusader_sim::Battle;
 use crusader_sim::BattleConfig;
 use crusader_sim::battle::Event;
 use crusader_sim::maths::Exact;
-use crusader_sim::soldier::{Action, AttackDir, Class, Controls, Wield};
+use crusader_sim::soldier::{Action, AttackDir, Class, Controls, Side, Wield};
 use glam::Vec3;
 
 /// A battle with only the player and one enemy training dummy standing face to face.
@@ -80,7 +80,8 @@ fn blow(b: &mut Battle, dir: AttackDir) -> Vec<Event> {
 
 #[test]
 fn blows_from_every_side_land() {
-    for dir in AttackDir::ALL {
+    let slashes = (0..24).map(|k| AttackDir::Slash(Side::from_degrees(k as f32 * 15.0)));
+    for dir in slashes.chain([AttackDir::Thrust]) {
         let (mut b, e) = duel(Class::Knight, Class::Archer);
         let events = blow(&mut b, dir);
         assert!(
@@ -96,10 +97,10 @@ fn blows_from_every_side_land() {
 fn a_raised_shield_stops_a_blow() {
     let (mut b, e) = duel(Class::Knight, Class::Knight);
     b.soldiers.at_mut(e).hands.action = Action::Block {
-        dir: AttackDir::Overhead,
+        dir: Side::ABOVE,
         t: 0.5,
     };
-    let events = blow(&mut b, AttackDir::Overhead);
+    let events = blow(&mut b, AttackDir::Slash(Side::ABOVE));
     assert!(
         events
             .iter()
@@ -122,10 +123,10 @@ fn a_parry_must_match_the_blow() {
     // Without a shield, a block toward the wrong side does not stop the blow.
     let (mut b, e) = duel(Class::Knight, Class::Ghulam);
     b.soldiers.at_mut(e).hands.action = Action::Block {
-        dir: AttackDir::Overhead,
+        dir: Side::ABOVE,
         t: 0.5,
     };
-    let events = blow(&mut b, AttackDir::Right);
+    let events = blow(&mut b, AttackDir::Slash(Side::RIGHT));
     assert!(
         events
             .iter()
@@ -138,7 +139,7 @@ fn a_parry_must_match_the_blow() {
 fn a_kick_staggers() {
     let (mut b, e) = duel(Class::Knight, Class::Knight);
     b.soldiers.at_mut(e).hands.action = Action::Block {
-        dir: AttackDir::Overhead,
+        dir: Side::ABOVE,
         t: 0.5,
     };
     let mut events = Vec::new();
@@ -213,10 +214,10 @@ fn a_parry_toward_the_side_the_blow_comes_from_stops_it() {
     // to the left stops it (no shield).
     let (mut b, e) = duel(Class::Knight, Class::Ghulam);
     b.soldiers.at_mut(e).hands.action = Action::Block {
-        dir: AttackDir::Left,
+        dir: Side::LEFT,
         t: 0.5,
     };
-    let events = blow(&mut b, AttackDir::Right);
+    let events = blow(&mut b, AttackDir::Slash(Side::RIGHT));
     assert!(
         events.iter().any(
             |ev| matches!(ev, Event::Blocked { defender, shield: false, .. } if *defender == e)
@@ -232,16 +233,74 @@ fn a_parry_toward_the_side_the_blow_comes_from_stops_it() {
 }
 
 #[test]
+fn a_guard_covers_an_eighth_of_the_circle_to_each_side() {
+    for (off, stops) in [(0.0, true), (40.0, true), (-40.0, true), (55.0, false)] {
+        let (mut b, e) = duel(Class::Knight, Class::Ghulam);
+        let from = Side::from_degrees(130.0);
+        b.soldiers.at_mut(e).hands.action = Action::Block {
+            dir: Side::from_degrees(from.mirrored().degrees() + off),
+            t: 0.5,
+        };
+        let events = blow(&mut b, AttackDir::Slash(from));
+        let stopped = events.iter().any(|e| matches!(e, Event::Blocked { .. }));
+        assert_eq!(stopped, stops, "{off}° beside the blow: {events:?}");
+    }
+}
+
+#[test]
+fn a_tap_stabs_and_a_wound_blow_is_led_round() {
+    let (mut b, _) = duel(Class::Knight, Class::Archer);
+    let mut events = Vec::new();
+    let hold = |deg: f32| Controls {
+        attack: true,
+        attack_dir: Some(AttackDir::Slash(Side::from_degrees(deg))),
+        ..Controls::default()
+    };
+    run(&mut b, 4, hold(90.0), &mut events);
+    run(&mut b, 17, Controls::default(), &mut events);
+    assert!(
+        matches!(
+            b.player().hands.action,
+            Action::Swing {
+                dir: AttackDir::Thrust,
+                ..
+            }
+        ),
+        "{:?}",
+        b.player().hands.action
+    );
+    run(&mut b, 60, Controls::default(), &mut events);
+    run(&mut b, 25, hold(90.0), &mut events);
+    run(&mut b, 3, hold(270.0), &mut events);
+    let Action::Ready {
+        dir: AttackDir::Slash(side),
+        ..
+    } = b.player().hands.action
+    else {
+        panic!("{:?}", b.player().hands.action);
+    };
+    assert!(side.apart(Side::RIGHT) > 10.0 && side.apart(Side::LEFT) > 90.0);
+    run(&mut b, 20, hold(270.0), &mut events);
+    assert!(matches!(
+        b.player().hands.action,
+        Action::Ready {
+            dir: AttackDir::Slash(Side::LEFT),
+            ..
+        }
+    ));
+}
+
+#[test]
 fn an_axe_splinters_a_shield() {
     let (mut b, e) = duel(Class::Ghulam, Class::Knight);
     b.soldiers.at_mut(e).vitals.health = 1000.0;
     let mut broke = false;
     for _ in 0..8 {
         b.soldiers.at_mut(e).hands.action = Action::Block {
-            dir: AttackDir::Overhead,
+            dir: Side::ABOVE,
             t: 0.5,
         };
-        let events = blow(&mut b, AttackDir::Overhead);
+        let events = blow(&mut b, AttackDir::Slash(Side::ABOVE));
         if events
             .iter()
             .any(|ev| matches!(ev, Event::ShieldBroken { soldier, .. } if *soldier == e))
@@ -268,14 +327,14 @@ fn a_fresh_directional_guard_opens_a_counterattack() {
             30,
             Controls {
                 attack: true,
-                attack_dir: Some(AttackDir::Overhead),
+                attack_dir: Some(AttackDir::Slash(Side::ABOVE)),
                 ..Controls::default()
             },
             &mut events,
         );
         run(&mut b, 6, Controls::default(), &mut events);
         b.soldiers.at_mut(e).hands.action = Action::Block {
-            dir: AttackDir::Overhead,
+            dir: Side::ABOVE,
             t: 0.05,
         };
         let hp = b.soldiers.at(e).vitals.shield_hp;
