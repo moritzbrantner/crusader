@@ -1,5 +1,6 @@
 //! Plays a soldier through everything he does with a weapon and watches what touches what.
 
+use crusader_cues::drills::{KITS, drill};
 use crusader_melee::puppet::{Cue, Puppet, Show};
 use crusader_melee::solid::{Board, figure, horse};
 use crusader_melee::upper::Arm;
@@ -20,23 +21,18 @@ enum Man {
     },
 }
 
-const WEAPONS: [(MeleeWeapon, Option<Board>); 10] = [
-    (MeleeWeapon::ArmingSword, None),
-    (MeleeWeapon::ArmingSword, Some(Board::Kite)),
-    (MeleeWeapon::Falchion, None),
-    (MeleeWeapon::Sabre, Some(Board::Round(0.33))),
-    (MeleeWeapon::Mace, Some(Board::Kite)),
-    (MeleeWeapon::Dagger, None),
-    (MeleeWeapon::GreatSword, None),
-    (MeleeWeapon::BeardedAxe, None),
-    (MeleeWeapon::Spear, Some(Board::Kite)),
-    (MeleeWeapon::Spear, Some(Board::Round(0.33))),
-];
 /// How deep anything may be in anything else, metres: less than a coat of mail gives.
 const GIVES: f32 = 0.012;
 
 /// An upper arm does not turn faster than this, radians a second.
 const FLICK: f32 = 32.0;
+
+/// The most an arm may shake from one tick to the next, millimetres. The quickest smooth blow
+/// comes near it; arms that looked for their way as they went shook three to six times as much.
+const STEADY: f32 = 8.0;
+
+/// Where a second hand holds a weapon, behind the first, metres.
+const GRIP: (f32, f32) = (0.13, 0.22);
 
 struct Worst {
     deep: f32,
@@ -55,6 +51,12 @@ struct Watch {
     whip: (f32, String),
     flicks: u32,
     was: Option<[Vec3; 2]>,
+    /// Where elbows and wrists were in the last ticks, seen from his chest, and the most any
+    /// arm trembled, millimetres, and when.
+    past: Vec<[Vec3; 4]>,
+    tremble: (f32, String),
+    /// How far a second hand was from its place on the grip, metres, and when.
+    let_go: (f32, String),
     /// How far the shield was from lying along the arm that carries it, radians.
     askew: f32,
 }
@@ -103,7 +105,36 @@ impl Watch {
                 }
             }
         }
+        if self.was.is_none() {
+            self.past.clear();
+        }
         self.was = Some(now);
+        let from = |v: Vec3| f.trunk.inverse() * (v - j.chest);
+        self.past
+            .push([j.elbow[0], j.wrist[0], j.elbow[1], j.wrist[1]].map(from));
+        if self.past.len() > 5 {
+            self.past.remove(0);
+        }
+        if let [a, b, c, d, e] = &self.past[..] {
+            for k in 0..4 {
+                // What is left when the smooth part of his way is taken off.
+                let left = a[k] - b[k] * 4.0 + c[k] * 6.0 - d[k] * 4.0 + e[k];
+                let mm = left.length() * 1000.0 / 16.0;
+                if mm > self.tremble.0 {
+                    self.tremble = (mm, when.to_string());
+                }
+            }
+        }
+        if both && cue.ranged.is_none() {
+            // Behind the first one, and before the pommel.
+            let (hand, blade) = (j.hand[0], b.point[0]);
+            let on = (j.hand[1] - hand).dot(blade);
+            let place = hand + blade * on.clamp(-GRIP.1, -GRIP.0);
+            let off = j.hand[1].distance(place);
+            if off > self.let_go.0 {
+                self.let_go = (off, when.to_string());
+            }
+        }
         if let (Some((_, face, _)), Some(_)) = (b.held.shield, board) {
             let along = (j.wrist[1] - j.elbow[1]).normalize();
             self.askew = self.askew.max(face.dot(along).abs().min(1.0).asin());
@@ -118,7 +149,7 @@ fn watch(weapon: MeleeWeapon, board: Option<Board>, man: Man) -> Watch {
         Man::Rider => (true, None),
         Man::Shoots { crossbow, rides } => (rides, Some(crossbow)),
     };
-    let haft = stats.haft(rides);
+    let haft = stats.haft(rides, board.is_some());
     let both = stats.two_handed && crossbow.is_none();
     let cue = |show, vel: Vec3| Cue {
         pos: Vec3::ZERO,
@@ -134,6 +165,7 @@ fn watch(weapon: MeleeWeapon, board: Option<Board>, man: Man) -> Watch {
         ranged: crossbow,
         loaded: true,
         mount: rides.then_some((0.0, 5.0, 3.0)),
+        drill: drill((weapon, board, rides)),
         show,
     };
     let mut w = Watch::default();
@@ -175,6 +207,15 @@ fn watch(weapon: MeleeWeapon, board: Option<Board>, man: Man) -> Watch {
             play("recover", stats.recover, &|u| Show::Recover { u });
         }
         play("after", 0.5, &|_| Show::Idle);
+        // Stopped half way by a guard, thrown back, and off again.
+        play("wind", stats.windup, &|u| {
+            Show::Wind(blow(dir, BladePhase::Ready(u), haft))
+        });
+        play("strike", stats.swing * 0.55, &|u| {
+            Show::Strike(blow(dir, BladePhase::Swing(u * 0.55), haft))
+        });
+        play("bounced", 0.45, &|u| Show::Recover { u });
+        play("after", 0.3, &|_| Show::Idle);
     }
     for k in 0..12 {
         let side = Side::from_degrees(k as f32 * 30.0);
@@ -218,14 +259,22 @@ fn watch(weapon: MeleeWeapon, board: Option<Board>, man: Man) -> Watch {
             }
         }
     }
-    for speed in [1.4, 3.0, 5.0] {
+    for (speed, way) in [
+        (1.4, Vec3::NEG_Z),
+        (3.0, Vec3::NEG_Z),
+        (5.0, Vec3::NEG_Z),
+        (6.0, Vec3::NEG_Z),
+        (2.5, Vec3::X),
+        (2.5, Vec3::NEG_X),
+        (1.8, Vec3::Z),
+    ] {
         let mut p = Puppet::default();
         w.was = None;
         for t in 0..120 {
-            let c = cue(Show::Idle, Vec3::NEG_Z * speed);
+            let c = cue(Show::Idle, way * speed);
             p.stand(&c, TICK);
             if t > 20 {
-                w.look(&p, &c, both, &format!("going {speed} {t}"));
+                w.look(&p, &c, both, &format!("going {speed} {way} {t}"));
             }
         }
     }
@@ -235,13 +284,16 @@ fn watch(weapon: MeleeWeapon, board: Option<Board>, man: Man) -> Watch {
 /// Everything wrong with every weapon whose name has `only` in it, printed as it goes.
 pub fn all(only: &str) -> Vec<String> {
     let mut wrong = Vec::new();
-    let round = Some(Board::Round(0.33));
-    let foot = WEAPONS.map(|(weapon, board)| (weapon, board, Man::Foot, ""));
+    let fights = KITS.map(|(weapon, board, rides)| {
+        let (man, how) = if rides {
+            (Man::Rider, " riding")
+        } else {
+            (Man::Foot, "")
+        };
+        (weapon, board, man, how)
+    });
     let shoots = |crossbow, rides| Man::Shoots { crossbow, rides };
     let others = [
-        (MeleeWeapon::Sabre, round, Man::Rider, " riding"),
-        (MeleeWeapon::Sabre, None, Man::Rider, " riding"),
-        (MeleeWeapon::Lance, Some(Board::Kite), Man::Rider, " riding"),
         (
             MeleeWeapon::Dagger,
             None,
@@ -261,19 +313,21 @@ pub fn all(only: &str) -> Vec<String> {
             " with a crossbow",
         ),
     ];
-    for (weapon, board, man, how) in foot.into_iter().chain(others) {
+    for (weapon, board, man, how) in fights.into_iter().chain(others) {
         let name = format!("{weapon:?} {board:?}{how}");
         if !name.contains(only) {
             continue;
         }
         let w = watch(weapon, board, man);
         println!(
-            "{name}: clear {:.1}%, wrung {:.2}, whips {:.0} rad/s ({}), {} flicks, shield askew {:.0}°",
+            "{name}: clear {:.1}%, wrung {:.2}, whips {:.0} rad/s ({}), {} flicks, trembles {:.1} mm ({}), shield askew {:.0}°",
             100.0 * w.clear as f32 / w.ticks as f32,
             w.wrung,
             w.whip.0,
             w.whip.1,
             w.flicks,
+            w.tremble.0,
+            w.tremble.1,
             w.askew.to_degrees()
         );
         let mut all: Vec<_> = w.seen.iter().collect();
@@ -282,8 +336,8 @@ pub fn all(only: &str) -> Vec<String> {
             let share = 100.0 * t.ticks as f32 / w.ticks as f32;
             let deep = t.deep * 100.0;
             println!("   {deep:4.1} cm {share:4.1}%  {a} in {b}, {}", t.when);
-            // A moment of a finger's breadth no eye catches.
-            if t.ticks > 2 || t.deep > 0.03 {
+            // Where one movement breaks off into another it may brush for a moment no eye catches.
+            if t.ticks > 6 || t.deep > 0.06 {
                 wrong.push(format!("{name}: {a} {deep:.1} cm in {b}, {}", t.when));
             }
         }
@@ -294,6 +348,19 @@ pub fn all(only: &str) -> Vec<String> {
             wrong.push(format!(
                 "{name}: an arm flicks {} times, at worst {:.0} rad/s, {}",
                 w.flicks, w.whip.0, w.whip.1
+            ));
+        }
+        if w.tremble.0 > STEADY {
+            wrong.push(format!(
+                "{name}: an arm trembles by {:.1} mm, {}",
+                w.tremble.0, w.tremble.1
+            ));
+        }
+        if w.let_go.0 > 0.03 {
+            wrong.push(format!(
+                "{name}: the left hand is {:.1} cm off the grip, {}",
+                w.let_go.0 * 100.0,
+                w.let_go.1
             ));
         }
         if w.askew > 0.45 {

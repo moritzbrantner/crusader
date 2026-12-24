@@ -28,6 +28,7 @@ impl Fighter {
             ranged: Some(bow.crossbow),
             loaded: self.loaded,
             mount: self.steed().map(|h| (h.heading, h.speed, h.gait)),
+            drill: None,
             show: match self.act {
                 Act::Draw { .. } => Show::Aim { draw: self.drawn() },
                 Act::Load { t, dur } => Show::Reload { u: t / dur },
@@ -205,6 +206,9 @@ impl Fighter {
             holds: [Some(self.blade), off],
             edge: Some(self.edge),
             elbow,
+            plan: None,
+            stopped: false,
+            soft: false,
             slide,
             firm,
             length: self.kit.blade,

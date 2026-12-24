@@ -1,29 +1,17 @@
 //! What is seen is what hits: the weapon in a figure's hands stays by the one the battle strikes
 //! with, whatever the weapon and from whichever side the blow comes, and no arm is wrung.
 
+use crusader_cues::drills::{KITS, drill};
 use crusader_melee::puppet::{Cue, Puppet, Show};
-use crusader_melee::solid::Board;
 use crusader_melee::upper::Arm;
 use crusader_sim::battle::TICK;
 use crusader_sim::soldier::*;
 use glam::Vec3;
 
-const WEAPONS: [(MeleeWeapon, bool); 9] = [
-    (MeleeWeapon::ArmingSword, false),
-    (MeleeWeapon::ArmingSword, true),
-    (MeleeWeapon::Falchion, false),
-    (MeleeWeapon::Sabre, true),
-    (MeleeWeapon::Mace, true),
-    (MeleeWeapon::Dagger, false),
-    (MeleeWeapon::GreatSword, false),
-    (MeleeWeapon::BeardedAxe, false),
-    (MeleeWeapon::Spear, true),
-];
-
 #[test]
 fn the_drawn_weapon_is_where_it_strikes() {
     let mut worst = Vec::new();
-    for (weapon, shield) in WEAPONS {
+    for kit @ (weapon, shield, _) in KITS.into_iter().filter(|k| !k.2) {
         let stats = melee_stats(weapon);
         let sides = (0..24).map(|k| AttackDir::Slash(Side::from_degrees(k as f32 * 15.0)));
         for dir in sides.chain([false, true].map(|high| AttackDir::Stab { high })) {
@@ -40,10 +28,11 @@ fn the_drawn_weapon_is_where_it_strikes() {
                 length: stats.length,
                 butt: stats.butt,
                 across: stats.across,
-                shield: shield.then_some(Board::Kite),
+                shield,
                 ranged: None,
                 loaded: true,
                 mount: None,
+                drill: drill(kit),
                 show,
             };
             let mut p = Puppet::default();
@@ -57,7 +46,7 @@ fn the_drawn_weapon_is_where_it_strikes() {
                     &cue(Show::Wind(blow(
                         dir,
                         BladePhase::Ready(u),
-                        stats.haft(false),
+                        stats.haft(false, shield.is_some()),
                     ))),
                     TICK,
                 );
@@ -66,7 +55,11 @@ fn the_drawn_weapon_is_where_it_strikes() {
             let mut most = 0.0f32;
             for t in 0..(stats.swing / TICK) as usize {
                 let u = t as f32 * TICK / stats.swing;
-                let b = blow(dir, BladePhase::Swing(u), stats.haft(false));
+                let b = blow(
+                    dir,
+                    BladePhase::Swing(u),
+                    stats.haft(false, shield.is_some()),
+                );
                 p.stand(&cue(Show::Strike(b)), TICK);
                 let (j, f) = (&p.body.joints, &p.body.frames);
                 for (k, side) in [1.0f32, -1.0].into_iter().enumerate() {
@@ -87,9 +80,9 @@ fn the_drawn_weapon_is_where_it_strikes() {
         }
     }
     let mean = worst.iter().map(|w| w.0).sum::<f32>() / worst.len() as f32;
-    assert!(mean < 0.07, "{mean:.3} m off on the whole");
+    assert!(mean < 0.06, "{mean:.3} m off on the whole");
     for (off, most, wrung, weapon, shield, dir) in worst {
-        let what = format!("{weapon:?}, shield {shield}, {dir:?}: {off:.2} m, at most {most:.2}");
+        let what = format!("{weapon:?}, shield {shield:?}, {dir:?}: {off:.2} m, at most {most:.2}");
         // His own shield is in the way of some cuts, and two hands on one haft reach the ends of
         // their wrists far to the side.
         let (off_most, at_most) = if melee_stats(weapon).two_handed {

@@ -91,6 +91,8 @@ impl Battle {
                     // A spear stabs from above or below, as it is held.
                     *dir = led;
                 } else if !c.attack && *t >= stats.windup {
+                    // Led round below he may be where nobody strikes from.
+                    *dir = stats.able(*dir, riding);
                     start_swing = Some(*dir);
                 }
             }

@@ -14,6 +14,7 @@ pub mod arms;
 pub mod army;
 pub mod body;
 pub mod cloth;
+pub mod drill;
 mod fighter;
 pub mod horse;
 pub mod mind;
@@ -250,7 +251,7 @@ fn rotate_toward(from: Vec3, to: Vec3, most: f32) -> Vec3 {
     (Quat::from_axis_angle(axis.normalize_or(Vec3::X), most) * from).normalize()
 }
 
-fn smooth(t: f32) -> f32 {
+pub fn smooth(t: f32) -> f32 {
     let t = t.clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }

@@ -6,6 +6,7 @@ use crusader_sim::Battle;
 use crusader_sim::BattleConfig;
 use crusader_sim::battle::Event;
 use crusader_sim::maths::Exact;
+use crusader_sim::soldier;
 use crusader_sim::soldier::{Action, AttackDir, Class, Controls, Side, Wield};
 use glam::Vec3;
 
@@ -81,7 +82,9 @@ fn blow(b: &mut Battle, dir: AttackDir) -> Vec<Event> {
 #[test]
 fn blows_from_every_side_land() {
     let slashes = (0..24).map(|k| AttackDir::Slash(Side::from_degrees(k as f32 * 15.0)));
-    for dir in slashes.chain([false, true].map(|high| AttackDir::Stab { high })) {
+    let sword = soldier::melee_stats(soldier::MeleeWeapon::ArmingSword);
+    let all = slashes.chain([false, true].map(|high| AttackDir::Stab { high }));
+    for dir in all.filter(|d| sword.able(*d, false) == *d) {
         let (mut b, e) = duel(Class::Knight, Class::Archer);
         let events = blow(&mut b, dir);
         assert!(
@@ -90,6 +93,26 @@ fn blows_from_every_side_land() {
         );
         let struck = b.soldiers.at(e).vitals;
         assert!(struck.health < 85.0 || !struck.alive, "{dir:?}");
+    }
+}
+
+#[test]
+fn a_blow_from_straight_below_comes_from_beside_it() {
+    let (mut b, _) = duel(Class::Knight, Class::Archer);
+    let mut events = Vec::new();
+    for (wanted, comes) in [(170.0, 160.0), (185.0, 200.0)] {
+        let up = Controls {
+            attack: true,
+            attack_dir: Some(AttackDir::Slash(Side::from_degrees(wanted))),
+            ..Controls::default()
+        };
+        run(&mut b, 30, up, &mut events);
+        run(&mut b, 2, Controls::default(), &mut events);
+        let Action::Swing { dir, .. } = b.player().hands.action else {
+            panic!("{:?}", b.player().hands.action);
+        };
+        assert_eq!(dir, AttackDir::Slash(Side::from_degrees(comes)));
+        run(&mut b, 60, Controls::default(), &mut events);
     }
 }
 

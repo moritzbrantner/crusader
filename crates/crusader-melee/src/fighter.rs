@@ -201,10 +201,7 @@ impl Fighter {
             let (hand, blade, _) = self.thrust(0.0);
             return (hand, blade);
         }
-        let blade = self.tilt()
-            * self
-                .stroke()
-                .blade(self.stroke().back(self.kit.way), self.side);
+        let blade = self.tilt() * strokes::blade(self.stroke().back(self.kit.way), self.side);
         (self.fist(0.0).0, blade)
     }
 
@@ -225,6 +222,8 @@ impl Fighter {
             two_handed: self.kit.two_handed(),
             pole: self.kit.grip == Grip::Pole,
             riding: self.rides(),
+            // His shield arm drops out of the way of a backhand.
+            shielded: false,
             way: self.kit.way,
         }
     }

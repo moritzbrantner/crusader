@@ -3,9 +3,11 @@
 
 use crate::body::{Body, Intent, Play};
 use crate::cloth::Cloth;
+use crate::drill::{Drill, Part, RAISING, Stance, mix};
 use crate::rig::{Held, HeldBow, palette, seat, string_rest};
 use crate::solid::{Across, Board};
-use crate::strokes::{Blow, ELBOW, LEVEL_BACKHAND, LUNGE};
+use crate::strokes::{Blow, ELBOW, LUNGE, STAB};
+use crate::upper::{Planned, Task, Upper};
 use crate::{rotate_toward, smooth};
 use glam::{Mat4, Quat, Vec2, Vec3};
 
@@ -75,6 +77,8 @@ pub struct Cue {
     pub loaded: bool,
     /// The horse's heading, speed and distance gone.
     pub mount: Option<(f32, f32, f32)>,
+    /// What he has practised with what he holds; without it his arms find their own way.
+    pub drill: Option<&'static Drill>,
     pub show: Show,
 }
 
@@ -96,6 +100,16 @@ pub struct Puppet {
     fresh: bool,
     /// The last blow, from which he recovers.
     struck: Option<usize>,
+    /// Where he is in what he has practised.
+    act: Act,
+    /// Counts the movements that did not begin where the last one was.
+    movement: u32,
+    /// The swing of his arms as he walks, and how far up he aims.
+    stride: f32,
+    run: f32,
+    aims: f32,
+    /// He is still coming to rest after a blow that was stopped.
+    settles: bool,
     /// How high he carries his arms before his own eyes, 0..1: for a view from inside the head,
     /// which the common stance leaves empty. The blows stay where they are.
     pub raised: f32,
@@ -115,19 +129,69 @@ impl Default for Puppet {
             draw: 0.0,
             fresh: true,
             struck: None,
+            act: Act::Stand,
+            movement: 0,
+            stride: 0.0,
+            run: 0.0,
+            aims: 0.0,
+            settles: false,
             raised: 0.0,
         }
     }
 }
 
 /// Where the shield goes while he strikes, and the way it faces: out of the way of his own blow.
-/// Under a blade drawn back level on that side the arm drops.
-fn aside(stroke: usize) -> (Vec3, Vec3) {
-    if stroke == LEVEL_BACKHAND {
-        (Vec3::new(-0.42, 0.84, -0.1), Vec3::new(-0.9, 0.0, -0.45))
+const ASIDE: (Vec3, Vec3) = (Vec3::new(-0.4, 1.22, -0.28), Vec3::new(-0.75, 0.0, -0.65));
+
+/// How long a stopped weapon recoils, seconds.
+const RECOIL: f32 = 0.18;
+/// How long it takes to draw a stopped stab all the way back.
+const DRAWN: f32 = 0.32;
+
+/// How far through its strike a blow is that was stopped `t` seconds ago: it bites a little deeper
+/// and goes back the way it came, a stab all of it.
+fn recoil(b: &Blow, over: f32, fast: f32, t: f32) -> f32 {
+    let back = if b.stroke >= STAB { 1.0 } else { 0.6 };
+    let deeper = fast * t * (-t / 0.022).exp();
+    (over * (1.0 - back * smooth(t / RECOIL)) + deeper).clamp(0.0, 1.0)
+}
+
+/// What he is in the middle of.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Act {
+    Stand,
+    Wind,
+    /// How much of the strike is over, and how much of it a tick took.
+    Strike(Blow, f32, f32),
+    /// Stopped by shield or blade so far through the strike, how fast it went, a second, and how
+    /// long ago.
+    Bounced(Blow, f32, f32, f32),
+    /// A stab drawn back the way it was wound up, 1 to 0.
+    Drawn(Blow, f32),
+    /// On the way back from a blow, 0..1.
+    Back(Blow, f32),
+    /// Which guard, and how far up it is; going down again if he no longer wants it.
+    Guard(usize, f32),
+    Lower(usize, f32),
+    Reel,
+}
+
+/// The arms swung with the stride: the right one forward when the left foot is.
+pub fn swung(rest: &Upper, stride: f32, hold: Hold) -> Upper {
+    let mut o = *rest;
+    // A long shaft is carried stiller.
+    let right = stride * if hold == Hold::Pole { 0.6 } else { 1.1 };
+    let by = if hold == Hold::Two {
+        [stride * 0.35; 2]
+    } else if rest.strapped {
+        [right, -stride * 0.35]
     } else {
-        (Vec3::new(-0.4, 1.22, -0.28), Vec3::new(-0.75, 0.0, -0.65))
+        [right, -stride * 1.7]
+    };
+    for (a, by) in o.arms.iter_mut().zip(by) {
+        a.shoulder = (Quat::from_rotation_x(by) * a.shoulder).normalize();
     }
+    o
 }
 
 fn near(a: Vec3, b: Vec3, rate: f32, dt: f32) -> Vec3 {
@@ -147,6 +211,149 @@ impl Puppet {
             .map(|(heading, speed, gait)| seat(SADDLE, heading, speed, gait));
         self.cloth.update(&self.body, seat, c.pos.y, dt);
         palette(&self.body, &held, &self.cloth, c.pos)
+    }
+
+    /// What is asked of the arms while he does these things one after the other, a tick each.
+    /// With it goes how far his stride swings them.
+    pub fn rehearse(&mut self, cues: impl Iterator<Item = Cue>, dt: f32) -> Vec<(Task, f32)> {
+        self.body.rehearse();
+        let mut strides = vec![];
+        for c in cues {
+            self.stand(&Cue { drill: None, ..c }, dt);
+            strides.push(self.stride);
+        }
+        // Whatever else he does, he holds his weapon.
+        let held = |t| Task { grips: 220.0, ..t };
+        self.body
+            .rehearsed()
+            .into_iter()
+            .map(held)
+            .zip(strides)
+            .collect()
+    }
+
+    /// The pose of what he has practised, for what he does now.
+    fn practised(&mut self, c: &Cue, run: f32, stride: f32, dt: f32) -> Option<Planned> {
+        self.stride += (stride - self.stride) * (1.0 - (-14.0 * dt).exp());
+        let d = c.drill.filter(|_| c.ranged.is_none());
+        let (Some(d), false) = (d, matches!(c.show, Show::Couched { .. })) else {
+            self.act = Act::Stand;
+            return None;
+        };
+        let still = d.stance(Stance::Rest);
+        self.run += (run - self.run) * (1.0 - (-6.0 * dt).exp());
+        let mut rest = mix(still, d.stance(Stance::Run), smooth(self.run));
+        rest = swung(&rest, self.stride, c.hold);
+        rest = mix(&rest, d.stance(Stance::Raised), self.raised);
+        let was = self.act;
+        let mut haste = 20.0;
+        // The way back goes on whatever he is told next, unless he does something else.
+        let on = |b: Blow, t: f32| {
+            if t < 1.0 { Act::Back(b, t) } else { Act::Stand }
+        };
+        let lower = |n: usize, up: f32| {
+            let up = up - dt / (RAISING * 1.3);
+            if up > 0.0 {
+                Act::Lower(n, up)
+            } else {
+                Act::Stand
+            }
+        };
+        self.act = match (c.show, was) {
+            (Show::Wind(_), _) => Act::Wind,
+            (Show::Strike(b), Act::Strike(_, was, _)) if b.over > was => {
+                Act::Strike(b, b.over, b.over - was)
+            }
+            (Show::Strike(b), _) => Act::Strike(b, b.over, b.over),
+            (Show::Guard { side }, Act::Guard(_, up) | Act::Lower(_, up)) => {
+                Act::Guard(Drill::nearest(side), (up + dt / RAISING).min(1.0))
+            }
+            (Show::Guard { side }, _) => Act::Guard(Drill::nearest(side), 0.0),
+            // His guard is beaten down.
+            (Show::Stagger { .. }, Act::Guard(n, up) | Act::Lower(n, up)) => match lower(n, up) {
+                Act::Stand => Act::Reel,
+                down => down,
+            },
+            (Show::Stagger { .. }, _) => Act::Reel,
+            (Show::Recover { .. }, Act::Strike(b, over, tick)) if over > 0.7 => {
+                // What is left of this tick once the strike was through.
+                let left = 1.0 - (1.0 - over) / tick.max(1e-3);
+                on(b, left.clamp(0.0, 1.0) * dt / d.back)
+            }
+            (Show::Recover { .. }, Act::Strike(b, over, tick)) => {
+                Act::Bounced(b, over, tick / dt, dt)
+            }
+            (Show::Recover { .. } | Show::Idle, Act::Bounced(b, over, fast, t)) => {
+                if t < RECOIL {
+                    Act::Bounced(b, over, fast, t + dt)
+                } else if b.stroke >= STAB {
+                    Act::Drawn(b, 1.0 - dt / DRAWN)
+                } else {
+                    Act::Stand
+                }
+            }
+            (Show::Recover { .. } | Show::Idle, Act::Drawn(b, t)) if t > dt / DRAWN => {
+                Act::Drawn(b, t - dt / DRAWN)
+            }
+            (Show::Recover { .. } | Show::Idle, Act::Back(b, t)) => on(b, t + dt / d.back),
+            (Show::Idle, Act::Guard(n, up) | Act::Lower(n, up)) => lower(n, up),
+            _ => Act::Stand,
+        };
+        let goes_on = match (was, self.act) {
+            (Act::Wind, Act::Wind | Act::Strike(..)) | (Act::Strike(..), Act::Back(..)) => true,
+            (Act::Strike(_, a, _), Act::Strike(_, b, _)) => b >= a,
+            (Act::Back(..), Act::Back(..) | Act::Stand) => true,
+            (Act::Stand, Act::Wind | Act::Guard(..)) => true,
+            (Act::Guard(a, _) | Act::Lower(a, _), Act::Guard(b, _) | Act::Lower(b, _)) => a == b,
+            (Act::Lower(..) | Act::Drawn(..), Act::Stand) => true,
+            (Act::Strike(..), Act::Bounced(..)) | (Act::Bounced(..), Act::Drawn(..)) => true,
+            (a, b) => std::mem::discriminant(&a) == std::mem::discriminant(&b),
+        };
+        if !goes_on {
+            self.movement += 1;
+        }
+        if matches!(was, Act::Bounced(..)) || matches!(self.act, Act::Stand) && self.settles {
+            // From there he takes his time.
+            haste = 13.0;
+        }
+        self.settles = haste < 20.0;
+        // Planned from standing still: what he is away from that he brings along or takes up.
+        let away = still.to(&rest);
+        let bring = |pose: Upper, much: f32| pose.moved(&away.map(|x| x * much));
+        let reel = |show| match show {
+            Show::Stagger { u } => mix(d.stance(Stance::Reel), &rest, smooth(u)),
+            _ => rest,
+        };
+        let pose = match (self.act, c.show) {
+            (Act::Wind, Show::Wind(b)) => {
+                bring(d.blow(&b, Part::Wind(b.over)), 1.0 - smooth(b.over * 1.5))
+            }
+            (Act::Strike(b, over, _), _) => d.blow(&b, Part::Strike(over)),
+            (Act::Bounced(b, over, fast, t), _) => {
+                d.blow(&b, Part::Strike(recoil(&b, over, fast, t)))
+            }
+            (Act::Drawn(b, t), _) => bring(d.blow(&b, Part::Wind(smooth(t))), 1.0 - t),
+            (Act::Back(b, t), _) => bring(d.blow(&b, Part::Back(t)), smooth(t * 1.6 - 0.6)),
+            (Act::Guard(n, up) | Act::Lower(n, up), _) => {
+                haste = 28.0;
+                bring(d.guard(n, up), 1.0 - smooth(up))
+            }
+            (Act::Reel, _) => reel(c.show),
+            _ => rest,
+        };
+        let pitch = if matches!(self.act, Act::Wind | Act::Strike(..)) {
+            c.pitch.clamp(-0.7, 0.7)
+        } else {
+            0.0
+        };
+        self.aims += (pitch - self.aims) * (1.0 - (-18.0 * dt).exp());
+        Some(Planned {
+            pose,
+            movement: self.movement,
+            haste,
+            pitch: self.aims,
+            easy: matches!(self.act, Act::Stand) && !self.settles,
+        })
     }
 
     /// Poses the body and says how what it holds lies in the world.
@@ -217,7 +424,7 @@ impl Puppet {
         match c.show {
             Show::Idle => {}
             Show::Wind(b) => {
-                (shield, facing) = aside(b.stroke);
+                (shield, facing) = ASIDE;
                 (hand, blade, lead) = (b.hand, b.blade, b.edge);
                 elbow = b.elbow.map(|e| (e, ELBOW));
                 play = Play::Blow {
@@ -227,7 +434,7 @@ impl Puppet {
                 (rate, spin) = (18.0, 16.0);
             }
             Show::Strike(b) => {
-                (shield, facing) = aside(b.stroke);
+                (shield, facing) = ASIDE;
                 (hand, blade, lead) = (b.hand, b.blade, b.edge);
                 elbow = b.elbow.map(|e| (e, ELBOW));
                 firm = 1.0 - 0.75 * smooth((b.stage - 1.0) * 2.7);
@@ -411,7 +618,28 @@ impl Puppet {
         let seat = c
             .mount
             .map(|(heading, speed, gait)| seat(SADDLE, heading, speed, gait));
+        let plan = self.practised(c, run, stride, dt);
+        // Hips and legs go back with the blow that was stopped.
+        let stopped = match self.act {
+            Act::Bounced(b, over, fast, t) => {
+                let left = recoil(&b, over, fast, t) / over.max(0.1);
+                Some((b, b.stage * left.min(1.1)))
+            }
+            Act::Drawn(b, _) => Some((b, 0.0)),
+            _ => None,
+        };
+        if let Some((b, stage)) = stopped {
+            // It was not carried through, so there is nothing to come back from.
+            self.struck = None;
+            play = Play::Blow {
+                stroke: b.stroke,
+                stage: 1.0 + stage,
+            };
+        }
         let intent = Intent {
+            plan,
+            stopped: stopped.is_some(),
+            soft: true,
             pos: c.pos,
             vel: c.vel,
             yaw: c.yaw,
@@ -535,6 +763,7 @@ mod tests {
             ranged: None,
             loaded: true,
             mount: None,
+            drill: None,
             show: Show::Idle,
         };
         let shows = [

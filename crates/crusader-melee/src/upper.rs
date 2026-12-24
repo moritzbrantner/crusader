@@ -12,6 +12,8 @@ use crate::solid::{self, Across, Board, Figure, Of, Touch};
 use glam::{Quat, Vec3};
 use std::f32::consts::PI;
 
+pub mod plan;
+
 /// Freedoms: three of the trunk, ten of each arm, and the left hand's place on a haft.
 pub const TRUNK: usize = 3;
 pub const ARM: usize = 10;
@@ -407,6 +409,8 @@ impl Limb {
     }
 }
 
+/// How much a second hand minds being off the haft as he finds his way.
+pub const GRIPS: f32 = 34.0;
 /// How much an elbow above a low hand is minded.
 const LOW: f32 = 3.0;
 /// The room things that could touch keep, metres, and from how far they are watched.
@@ -452,6 +456,8 @@ pub struct Task {
     /// The left hand closes on what the right one holds, this far behind it, and may slide so far
     /// down and up it.
     pub haft: Option<(f32, f32, f32)>,
+    /// How much that matters, a metre.
+    pub grips: f32,
     /// How far what the right hand holds goes past it either way, so that it is not drawn
     /// through himself.
     pub length: f32,
@@ -750,7 +756,7 @@ impl Upper {
                 d[TRUNK + ARM + n] = (TRUNK + ARM + n, lm[n]);
             }
             d[SLIDE] = (SLIDE, -r.blade);
-            sum.all(&d, (at - l.hand).clamp_length_max(0.3), 34.0);
+            sum.all(&d, (at - l.hand).clamp_length_max(0.3), t.grips);
             let (lt, gap) = (l.turns(l.blade), r.blade - l.blade);
             for n in 0..ARM {
                 d[TRUNK + n].1 = -rt[n];
@@ -1041,7 +1047,7 @@ impl Upper {
         }
         if let Some((gap, ..)) = t.haft {
             let (r, l) = (&s.arms[0], &s.arms[1]);
-            c += (34.0 * (r.hand + r.blade * (self.slide - gap)).distance(l.hand)).powi(2);
+            c += (t.grips * (r.hand + r.blade * (self.slide - gap)).distance(l.hand)).powi(2);
             c += (5.0 * r.blade.angle_between(l.blade)).powi(2);
         }
         self.figure(t, &s)
@@ -1050,10 +1056,194 @@ impl Upper {
     }
 }
 
-/// The upper body in motion: joints have speed, and gather and lose it only so fast.
-#[derive(Clone, Copy, Debug, Default)]
+/// A pose worked out beforehand, and which movement it is of.
+#[derive(Clone, Copy, Debug)]
+pub struct Planned {
+    pub pose: Upper,
+    /// Another number for every movement that does not begin where the last one is.
+    pub movement: u32,
+    /// How quickly he comes over from the last one, a second.
+    pub haste: f32,
+    /// How far up he aims, radians.
+    pub pitch: f32,
+    /// He only walks or stands: his arms give way to his legs without haste.
+    pub easy: bool,
+}
+
+/// The upper body as it is seen: on its way through a planned movement, or after what the joints
+/// find for themselves where nothing is planned. It never jumps: whatever it was off when a
+/// movement began it loses smoothly, with the speed it had.
+#[derive(Clone, Debug, Default)]
 pub struct Moving {
     pub at: Upper,
+    seeking: Seeking,
+    speed: [f32; FREE],
+    /// How far he still is from the movement, and how fast that goes.
+    off: ([f32; FREE], [f32; FREE]),
+    was: Upper,
+    /// What keeps him out of himself where nothing is planned for it, between one movement and
+    /// the next, and how fast that goes.
+    clear: ([f32; FREE], [f32; FREE]),
+    movement: Option<u32>,
+    placed: bool,
+    /// Only writes down what is asked.
+    pub(crate) tape: Option<Vec<Task>>,
+}
+
+/// How quickly he goes after a pose that he has to find as he goes, a second.
+const SOFT: f32 = 36.0;
+/// No planned movement turns a joint faster, radians a second: this is another pose.
+const LEAP: f32 = 45.0;
+
+/// How quickly he gives way to what he would touch, a second, and how much more so when he has
+/// far to go, a radian.
+const GIVES: (f32, f32) = (80.0, 280.0);
+/// And as he walks.
+const GIVES_WALKING: (f32, f32) = (26.0, 0.0);
+
+/// `off` and its speed `dt` later, drawn to nothing without swinging over.
+fn settled(off: &mut f32, v: &mut f32, haste: f32, dt: f32) {
+    let k = *v + haste * *off;
+    let fades = (-haste * dt).exp();
+    *off = (*off + k * dt) * fades;
+    *v = (k - haste * (*off / fades)) * fades;
+}
+
+impl Moving {
+    /// Nothing planned: the joints find their way to what is asked.
+    /// `soft`ly he comes a little later, and without a tremble.
+    pub fn go(&mut self, t: &Task, soft: bool, dt: f32) {
+        if let Some(tape) = &mut self.tape {
+            tape.push(*t);
+            return;
+        }
+        if self.placed && self.movement.is_some() {
+            self.seeking.take(&self.at, self.speed);
+        }
+        self.seeking.go(t, dt);
+        if !self.placed {
+            self.at = self.seeking.at;
+            self.placed = true;
+        }
+        self.movement = None;
+        let was = self.at;
+        if !soft {
+            self.at = self.seeking.at;
+            self.speed = self.seeking.speed;
+            return;
+        }
+        let mut off = self.seeking.at.to(&was);
+        let mut v = self.speed;
+        for (off, v) in off.iter_mut().zip(&mut v) {
+            settled(off, v, SOFT, dt);
+        }
+        let mut goes = self.seeking.at.moved(&off).held();
+        goes.strapped = t.board.is_some();
+        self.at = self.cleared(goes, t, GIVES, dt);
+        self.speed = was.to(&self.at).map(|x| x / dt.max(1e-4));
+    }
+
+    /// Out of whatever he would touch, softly.
+    fn cleared(&mut self, goes: Upper, t: &Task, gives: (f32, f32), dt: f32) -> Upper {
+        let mut apart = goes;
+        apart.part(t, None);
+        let want = goes.to(&apart);
+        let far = (0..FREE).fold(0.0f32, |m, n| m.max((self.clear.0[n] - want[n]).abs()));
+        let haste = gives.0 + gives.1 * far.min(0.25);
+        for n in 0..FREE {
+            let mut off = self.clear.0[n] - want[n];
+            settled(&mut off, &mut self.clear.1[n], haste, dt);
+            self.clear.0[n] = off + want[n];
+        }
+        goes.moved(&self.clear.0).held()
+    }
+
+    /// On through a planned movement. `right` is his right hand's side as he aims.
+    pub fn follow(&mut self, p: &Planned, t: &Task, right: Vec3, dt: f32) {
+        let pose = p.pose.aimed(right, p.pitch);
+        let dt = dt.max(1e-4);
+        if !self.placed {
+            (self.at, self.was, self.placed) = (pose, pose, true);
+            self.at.part(t, None);
+            self.clear.0 = pose.to(&self.at);
+            self.movement = Some(p.movement);
+            return;
+        }
+        let leap = self
+            .was
+            .to(&pose)
+            .iter()
+            .any(|x| x.abs() > LEAP * dt + 0.02);
+        if self.movement != Some(p.movement) || leap {
+            self.off = (pose.to(&self.at), self.speed);
+            self.clear = Default::default();
+            self.movement = Some(p.movement);
+        }
+        for n in 0..FREE {
+            settled(&mut self.off.0[n], &mut self.off.1[n], p.haste, dt);
+        }
+        let was = self.at;
+        let mut goes = pose.moved(&self.off.0).held();
+        if let Some((gap, down, up)) = t.haft {
+            goes.grasp(gap, down, up);
+        }
+        let gives = if p.easy { GIVES_WALKING } else { GIVES };
+        self.at = self.cleared(goes, t, gives, dt);
+        self.speed = was.to(&self.at).map(|x| x / dt);
+        self.was = pose;
+    }
+}
+
+impl Upper {
+    /// The left hand to its place on the haft, by shoulder and elbow: between two poses that both
+    /// hold it, it would let go a little.
+    fn grasp(&mut self, gap: f32, down: f32, up: f32) {
+        self.slide = self.slide.clamp(-down, up);
+        for _ in 0..4 {
+            let s = self.shape();
+            let (r, l) = (&s.arms[0], &s.arms[1]);
+            let off = r.hand + r.blade * (self.slide - gap) - l.hand;
+            // As planned it holds well enough.
+            let off = off * crate::smooth((off.length() - 0.015) / 0.03);
+            let moves = l.moves(Part::Hand, l.hand);
+            let arm = &moves[SWING..=FLEX];
+            // The least turn of these joints that does it.
+            let mut m = glam::Mat3::from_diagonal(Vec3::splat(4e-4));
+            for d in arm {
+                m += glam::Mat3::from_cols(*d * d.x, *d * d.y, *d * d.z);
+            }
+            let by = m.inverse() * off;
+            let mut d = [0.0; FREE];
+            for (n, x) in arm.iter().enumerate() {
+                d[TRUNK + ARM + SWING + n] = x.dot(by).clamp(-0.5, 0.5);
+            }
+            *self = self.moved(&d);
+            let flex = &mut self.arms[1].flex;
+            *flex = flex.clamp(RANGE[FLEX].0, RANGE[FLEX].1);
+        }
+    }
+
+    /// The same, aiming so far up: half with the back, and all of it with the arms.
+    fn aimed(&self, right: Vec3, pitch: f32) -> Self {
+        if pitch.abs() < 1e-3 {
+            return *self;
+        }
+        let mut o = *self;
+        o.trunk = (Quat::from_axis_angle(right, pitch * 0.4) * self.trunk).normalize();
+        let up = o.trunk.inverse() * Quat::from_axis_angle(right, pitch) * self.trunk;
+        for (k, a) in o.arms.iter_mut().enumerate() {
+            if k == 0 || !self.strapped {
+                a.shoulder = (up * a.shoulder).normalize();
+            }
+        }
+        o
+    }
+}
+
+/// Joints that find a pose for themselves: they have speed, and gather and lose it only so fast.
+#[derive(Clone, Copy, Debug, Default)]
+struct Seeking {
+    at: Upper,
     speed: [f32; FREE],
     placed: bool,
     /// How long what he holds has not been where he wants it, seconds, and the way of holding it
@@ -1077,7 +1267,17 @@ fn easiest(t: &Task, rounds: usize) -> Upper {
         .unwrap_or_default()
 }
 
-impl Moving {
+impl Seeking {
+    /// Goes on from another pose and speed.
+    fn take(&mut self, at: &Upper, speed: [f32; FREE]) {
+        *self = Self {
+            at: *at,
+            speed,
+            placed: true,
+            ..Self::default()
+        };
+    }
+
     /// Going the shortest way can end with the elbow in the air and every joint at its end, the
     /// blade upside down, and no small step better. Then he looks for another way to hold it.
     fn unwind(&mut self, t: &Task, s: &Shape, dt: f32) {
@@ -1117,7 +1317,7 @@ impl Moving {
 
     /// `dt` on, in steps no longer than the joints stay steady in: at sixty a second a fast blow
     /// throws them out of their way.
-    pub fn go(&mut self, t: &Task, dt: f32) {
+    fn go(&mut self, t: &Task, dt: f32) {
         if !self.placed {
             self.at = easiest(t, 12);
             self.at.settle(t, 40);
@@ -1245,6 +1445,7 @@ mod tests {
                 Errand::default(),
             ],
             haft: None,
+            grips: GRIPS,
             length: 0.86,
             butt: 0.0,
             across: Across::guard(0.066, 0.095),
@@ -1319,14 +1520,14 @@ mod tests {
         let mut m = Moving::default();
         let t = task(Vec3::new(0.25, 0.18, -0.35), Vec3::new(-0.2, 0.7, -0.6));
         for _ in 0..120 {
-            m.go(&t, 1.0 / 120.0);
+            m.go(&t, false, 1.0 / 120.0);
         }
         let l = m.at.shape().arms[0];
         assert!(l.hand.distance(t.errands[0].hand.unwrap().0) < 0.03);
         // Behind his own neck, blade into his back: he goes as far as he can.
         let t = task(Vec3::new(-0.3, 0.48, 0.3), Vec3::new(0.3, -1.0, 0.0));
         for _ in 0..240 {
-            m.go(&t, 1.0 / 120.0);
+            m.go(&t, false, 1.0 / 120.0);
             assert_eq!(m.at.held().to(&m.at).map(|x| x.abs() < 0.02), [true; FREE]);
         }
     }

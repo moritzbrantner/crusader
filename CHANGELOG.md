@@ -45,6 +45,13 @@
   and stops blows where that arm holds it. Every stroke was fitted to these shapes, two-handed
   ones apart. A test plays every weapon, shield, stroke, guard and ride, and fails when anything
   touches, a joint leaves its range or an arm flicks (`--example clear` in `crusader-cues`).
+- Arms no longer shake. In the battles every slash, stab, guard and stance is worked out beforehand
+  as one smooth movement within the joints' ranges, and played; the arms used to look for their
+  way anew every frame. Between two movements they pass over with the speed they had, a stopped
+  blow recoils the way it came, and the weapon is within a hand's breadth of the one that strikes.
+- Attack angles have limits (`docs/attacks.md`): nobody cuts upward between his own feet
+  (160–200°), riders strike from no lower than 100°, and from one angle to the next a blow
+  changes little by little instead of by strokes.
 - Coats, robes and cloaks are cloth. Each garment was cut roomy and fell once on its wearer in
   a simulation, which gives it its folds; in the fight it swings, opens at its slits, drapes
   over the saddle and settles on the ground. Mail collars lie on the shoulders.

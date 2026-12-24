@@ -505,6 +505,7 @@ fn lying(c: &Corpse) -> Cue {
         ranged: None,
         loaded: false,
         mount: None,
+        drill: None,
         show: Show::Idle,
     }
 }

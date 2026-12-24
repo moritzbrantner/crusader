@@ -71,6 +71,8 @@ pub struct Haft {
     /// Levelled with the left hand leading, the right one by the hip.
     pub pole: bool,
     pub riding: bool,
+    /// A shield on the left arm.
+    pub shielded: bool,
     pub way: Way,
 }
 
@@ -79,6 +81,10 @@ pub struct Haft {
 pub struct Blow {
     /// Which of [`STROKES`], or [`STAB`].
     pub stroke: usize,
+    /// The side a slash comes from, x right and y up.
+    pub side: Vec2,
+    /// How much of the winding or the striking is over in time, 0..1.
+    pub over: f32,
     /// 0 drawn back, 1 at the crosshair, 2 followed through.
     pub stage: f32,
     pub hand: Vec3,
@@ -98,6 +104,8 @@ impl Blow {
         let (hand, blade, elbow) = STABS[usize::from(high)].at(out, haft);
         Self {
             stroke: STAB + usize::from(high),
+            side: Vec2::Y,
+            over: 0.0,
             stage: if out < 1.0 {
                 out
             } else {
@@ -112,22 +120,93 @@ impl Blow {
 
     /// The slash from `side` when the blade has gone `done` of its way, 0..1.
     pub fn slash(side: Vec2, done: f32, haft: Haft) -> Self {
-        let stroke = pick(side, None);
-        let s = &STROKES[stroke];
-        let front = s.back(haft.way);
+        let front = back(side, haft);
         let swept = done * (front + haft.way.through);
         let stage = haft.way.stage(swept - front, front);
-        let (hand, elbow) = s.held(stage, side, haft);
+        let (hand, elbow) = held(stage, side, haft);
         let (sin, cos) = libm::sincosf(front - swept);
         Self {
-            stroke,
+            stroke: pick(side, None),
+            side,
+            over: 0.0,
             stage,
             hand,
-            blade: s.blade(front - swept, side),
+            blade: blade(front - swept, side),
             edge: (side * -cos).extend(-sin),
             elbow: Some(elbow),
         }
     }
+}
+
+/// The lowest side a man on foot can strike from, degrees from straight above: past it he would
+/// have to cut upward between his own feet, with an arm that has nowhere to go.
+pub const LOWEST: f32 = 160.0;
+/// And a rider, over his horse.
+pub const LOWEST_RIDING: f32 = 100.0;
+
+/// The nearest side he can strike from to one at `at` degrees clockwise from above.
+pub fn possible(at: f32, riding: bool) -> f32 {
+    let lowest = if riding { LOWEST_RIDING } else { LOWEST };
+    round(0.0, at).clamp(-lowest, lowest).rem_euclid(360.0)
+}
+
+/// The two strokes a side lies between and how far it is from the first to the second, 0..1:
+/// from one to the next there is no jump. Between the two that rise there is no way across.
+fn between(side: Vec2) -> (usize, usize, f32) {
+    let at = clock(side);
+    let n = STROKES.len();
+    for (a, one) in STROKES.iter().enumerate() {
+        let b = (a + 1) % n;
+        let (from, wide) = (one.side, round(one.side, STROKES[b].side));
+        let past = round(from, at);
+        if past < 0.0 || past >= wide {
+            continue;
+        }
+        return if wide > 60.0 {
+            let one = if past < wide * 0.5 { a } else { b };
+            (one, one, 0.0)
+        } else {
+            (a, b, smooth(past / wide))
+        };
+    }
+    (LEVEL_FOREHAND, LEVEL_FOREHAND, 0.0)
+}
+
+/// How far a man draws back a low or level backhand beside a shield, degrees: further, the blade
+/// would have to go where the shield is.
+const BESIDE_SHIELD: f32 = 58.0;
+
+/// How far behind the crosshair such a weapon is drawn for a slash from this side, radians.
+pub fn back(side: Vec2, haft: Haft) -> f32 {
+    let (a, b, t) = between(side);
+    let deg = STROKES[a].back + (STROKES[b].back - STROKES[a].back) * t;
+    let mut deg = deg * haft.way.back;
+    if haft.shielded {
+        // Over the shoulder, from 320 degrees on, there is room again.
+        let low = smooth((320.0 - clock(side)) / 40.0) * smooth((clock(side) - 180.0) / 20.0);
+        deg += (BESIDE_SHIELD.min(deg) - deg) * low;
+    }
+    deg.to_radians()
+}
+
+/// The blade's direction when it is still so many radians from the crosshair.
+pub fn blade(before: f32, side: Vec2) -> Vec3 {
+    let (s, c) = libm::sincosf(before);
+    (side * s).extend(-c)
+}
+
+/// Fist and elbow of a slash from `side` for a man with this in his hands, at `stage`: 0 drawn
+/// back, 1 at the crosshair, 2 followed through.
+pub fn held(stage: f32, side: Vec2, haft: Haft) -> (Vec3, Vec3) {
+    let (a, b, t) = between(side);
+    let (one, two) = (
+        STROKES[a].held(stage, side, haft),
+        STROKES[b].held(stage, side, haft),
+    );
+    (
+        one.0.lerp(two.0, t),
+        one.1.lerp(two.1, t).normalize_or(Vec3::NEG_Y),
+    )
 }
 
 /// Hand and elbow at four moments: drawn back, half way, at the crosshair and followed through.
@@ -535,12 +614,6 @@ impl Stroke {
         self.back.to_radians() * way.back
     }
 
-    /// The blade's direction when it is still so many radians from the crosshair.
-    pub fn blade(&self, before: f32, side: Vec2) -> Vec3 {
-        let (s, c) = libm::sincosf(before);
-        (side * s).extend(-c)
-    }
-
     /// Fist and elbow as [`Stroke::at`], for a man with this in his hands.
     pub fn held(&self, stage: f32, side: Vec2, haft: Haft) -> (Vec3, Vec3) {
         let hands = if haft.two_handed {
@@ -642,6 +715,43 @@ mod tests {
         let edge = |d: f32| Vec2::new(d.to_radians().sin(), d.to_radians().cos());
         assert_eq!(pick(edge(119.0), Some(LEVEL_FOREHAND)), LEVEL_FOREHAND);
         assert_eq!(pick(edge(130.0), Some(LEVEL_FOREHAND)), 3);
+    }
+
+    #[test]
+    fn a_little_further_round_is_nearly_the_same_blow() {
+        for two_handed in [false, true] {
+            let haft = Haft {
+                length: 0.86,
+                two_handed,
+                pole: false,
+                riding: false,
+                shielded: false,
+                way: Way::SWORD,
+            };
+            for d in (0..360).filter(|d| !(178..=181).contains(d)) {
+                let side = |d: i32| {
+                    let a = (d as f32).to_radians();
+                    Vec2::new(a.sin(), a.cos())
+                };
+                for n in 0..=20 {
+                    let done = n as f32 / 20.0;
+                    let (a, b) = (
+                        Blow::slash(side(d), done, haft),
+                        Blow::slash(side(d + 1), done, haft),
+                    );
+                    assert!(a.hand.distance(b.hand) < 0.03, "{d}: {} {}", a.hand, b.hand);
+                    assert!(a.blade.distance(b.blade) < 0.06, "{d}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn nobody_strikes_upward_between_his_feet() {
+        assert_eq!(possible(45.0, false), 45.0);
+        assert_eq!(possible(175.0, false), 160.0);
+        assert_eq!(possible(185.0, false), 200.0);
+        assert_eq!(possible(200.0, true), 260.0);
     }
 
     #[test]
