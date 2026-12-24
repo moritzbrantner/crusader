@@ -3,7 +3,7 @@
 use crate::arms::{Grip, Kit};
 use crate::body::Body;
 use crate::solid::Board;
-use crate::strokes::{self, Haft, STABS};
+use crate::strokes::{self, Haft, STABS, STROKES, Stroke};
 use crate::{
     Act, Controls, Cut, Event, GRAVITY, HEALTH, Horse, Mind, STAMINA, Tuning, cloth, puppet, rig,
     rotate_toward, smooth,
@@ -201,14 +201,18 @@ impl Fighter {
             let (hand, blade, _) = self.thrust(0.0);
             return (hand, blade);
         }
-        let blade = self.tilt() * strokes::blade(strokes::back(self.side, self.haft()), self.side);
+        let blade = self.tilt() * strokes::blade(self.stroke().back(self.kit.way), self.side);
         (self.fist(0.0).0, blade)
+    }
+
+    fn stroke(&self) -> &'static Stroke {
+        &STROKES[self.kind]
     }
 
     /// Where the fist of the stroke he makes is and the way his elbow points, at this stage of it:
     /// 0 drawn back, 1 at the crosshair, 2 followed through.
     pub(crate) fn fist(&self, stage: f32) -> (Vec3, Vec3) {
-        let (fist, elbow) = strokes::held(stage, self.side, self.haft());
+        let (fist, elbow) = self.stroke().held(stage, self.side, self.haft());
         (self.tilted(fist), self.tilt() * elbow)
     }
 

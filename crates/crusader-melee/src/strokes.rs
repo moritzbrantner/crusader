@@ -609,8 +609,13 @@ impl Way {
 }
 
 impl Stroke {
+    /// How far behind the crosshair such a weapon is drawn, radians.
+    pub fn back(&self, way: Way) -> f32 {
+        self.back.to_radians() * way.back
+    }
+
     /// Fist and elbow as [`Stroke::at`], for a man with this in his hands.
-    fn held(&self, stage: f32, side: Vec2, haft: Haft) -> (Vec3, Vec3) {
+    pub fn held(&self, stage: f32, side: Vec2, haft: Haft) -> (Vec3, Vec3) {
         let hands = if haft.two_handed {
             &self.both
         } else {
