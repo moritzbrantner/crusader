@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- The dedicated server names the variable it cannot use, refuses half a certificate, and listens on
+  one address with `CRUSADER_BIND`. `docs/configuration.md` lists every variable.
+- `CRUSADER_EV` and `CRUSADER_TONEMAP` stop the game when they cannot be used; they were ignored.
 - Soldiers no longer stop dead walking uphill along a wall, a trunk or a rock.
 - Crates, barrels and weapon racks no longer stand so near a wall that soldiers catch between.
 - Replaced the Ranger figures with the game's own: a new skeleton and eleven classes with

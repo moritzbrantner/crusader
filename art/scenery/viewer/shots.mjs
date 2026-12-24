@@ -3,7 +3,7 @@
 //   node shots.mjs OUT_DIR shots.json     (its variables: docs/configuration.md)
 //
 // shots.json: [{ "name", "map", "arena", "light", "eye", "look", ... }] as viewer.js reads
-// them; "bench": true measures frame time instead. Build web/dist first. Wrap in heavy --gpu.
+// them; "bench": true measures frame time instead. Build web/dist first.
 import { createServer } from "node:http";
 import { readFileSync, writeFileSync, mkdirSync, statSync } from "node:fs";
 import { createRequire } from "node:module";

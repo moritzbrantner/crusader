@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/crusader-sim", "crates/crusader-server", "crates/crusader-client", "crates/crusader-web", "crates/crusader-melee", "crates/crusader-greybox"]
+members = ["crates/crusader-sim", "crates/crusader-server", "crates/crusader-client", "crates/crusader-web", "crates/crusader-melee", "crates/crusader-cues", "crates/crusader-greybox"]
 resolver = "3"
 
 [workspace.package]
@@ -12,6 +12,7 @@ publish = false
 [workspace.dependencies]
 crusader-sim = { path = "crates/crusader-sim" }
 crusader-melee = { path = "crates/crusader-melee" }
+crusader-cues = { path = "crates/crusader-cues" }
 crusader-server = { path = "crates/crusader-server" }
 # The owner's stack: physics (characters, terrain, rays), rendering (PBR, sky, shadows,
 # particles, HUD overlay), procedural kernels (terrain noise, hashing) and audio.
