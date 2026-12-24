@@ -51,7 +51,15 @@ fn main() {
                 }
                 let board = f.board();
                 let length = if f.bow_out { 0.0 } else { kit.blade };
-                let touch = figure(&f.body, length, kit.butt, kit.two_handed(), board).worst();
+                let touch = figure(
+                    &f.body,
+                    length,
+                    kit.butt,
+                    kit.across,
+                    kit.two_handed(),
+                    board,
+                )
+                .worst();
                 through.push(touch.map_or(0.0, |t| t.deep * 100.0));
                 if let Some(t) = touch.filter(|t| t.deep > worst.0) {
                     worst = (t.deep, format!("{} in {}, {:?}", t.what.0, t.what.1, f.act));

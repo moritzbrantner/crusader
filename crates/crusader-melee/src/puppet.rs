@@ -4,7 +4,7 @@
 use crate::body::{Body, Intent, Play};
 use crate::cloth::Cloth;
 use crate::rig::{Held, HeldBow, palette, seat, string_rest};
-use crate::solid::Board;
+use crate::solid::{Across, Board};
 use crate::strokes::{Blow, ELBOW, LEVEL_BACKHAND, LUNGE};
 use crate::{rotate_toward, smooth};
 use glam::{Mat4, Quat, Vec2, Vec3};
@@ -66,6 +66,8 @@ pub struct Cue {
     /// From the fist to the point, and to the end behind it, metres.
     pub length: f32,
     pub butt: f32,
+    /// Its crossguard or head.
+    pub across: Across,
     /// The shield on his left arm.
     pub shield: Option<Board>,
     /// A missile weapon in hand: true for a crossbow.
@@ -438,6 +440,7 @@ impl Puppet {
             firm,
             length: if c.ranged.is_none() { c.length } else { 0.0 },
             butt: c.butt,
+            across: c.across,
             board: c
                 .shield
                 .filter(|_| c.ranged.is_none())
@@ -527,6 +530,7 @@ mod tests {
             hold: Hold::One,
             length: 0.86,
             butt: 0.13,
+            across: Across::guard(0.066, 0.095),
             shield: Some(Board::Kite),
             ranged: None,
             loaded: true,

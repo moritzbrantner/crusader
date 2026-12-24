@@ -39,6 +39,7 @@ fn the_drawn_weapon_is_where_it_strikes() {
                 hold: crusader_cues::hold(weapon).0,
                 length: stats.length,
                 butt: stats.butt,
+                across: stats.across,
                 shield: shield.then_some(Board::Kite),
                 ranged: None,
                 loaded: true,

@@ -1,5 +1,6 @@
 //! What the fighters hold.
 
+use crate::solid::Across;
 use crate::strokes::Way;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -20,6 +21,8 @@ pub struct Kit {
     pub blade: f32,
     /// What sticks out behind the hand and still stops a blow, metres.
     pub butt: f32,
+    /// Its crossguard or head, as modelled in art/figures/dress.py.
+    pub across: Across,
     /// Where the edge or head begins, as a fraction of `blade`: closer in is only haft.
     pub edge_from: f32,
     /// Heft: slower to wind up, hits and pushes harder.
@@ -76,6 +79,7 @@ const SWORD: Kit = Kit {
     grip: Grip::One,
     blade: 0.86,
     butt: 0.0,
+    across: Across::guard(0.066, 0.095),
     edge_from: 0.12,
     weight: 1.0,
     swing: 10.6,
@@ -93,6 +97,7 @@ const MACE: Kit = Kit {
     name: "Mace",
     way: Way::AXE,
     blade: 0.7,
+    across: Across::head(0.64, 0.045, 0.045, 0.0),
     edge_from: 0.6,
     weight: 1.15,
     swing: 11.0,
@@ -123,6 +128,7 @@ pub const KITS: [Kit; 16] = [
         way: Way::GREAT_SWORD,
         grip: Grip::Two,
         blade: 1.12,
+        across: Across::guard(0.066, 0.125),
         butt: 0.22,
         edge_from: 0.15,
         weight: 1.6,
@@ -138,6 +144,7 @@ pub const KITS: [Kit; 16] = [
         way: Way::GREAT_AXE,
         grip: Grip::Two,
         blade: 0.92,
+        across: Across::head(0.83, 0.15, 0.02, 0.115),
         butt: 0.22,
         edge_from: 0.66,
         weight: 1.55,
@@ -152,6 +159,7 @@ pub const KITS: [Kit; 16] = [
         name: "Spear",
         grip: Grip::Pole,
         blade: 1.55,
+        across: Across::NONE,
         butt: 0.5,
         edge_from: 0.8,
         weight: 1.35,
@@ -166,6 +174,7 @@ pub const KITS: [Kit; 16] = [
         name: "Dagger",
         way: Way::DAGGER,
         blade: 0.4,
+        across: Across::guard(0.055, 0.042),
         edge_from: 0.1,
         weight: 0.45,
         swing: 13.0,
@@ -180,6 +189,7 @@ pub const KITS: [Kit; 16] = [
         name: "Sabre",
         way: Way::SABRE,
         blade: 0.84,
+        across: Across::guard(0.064, 0.062),
         weight: 0.88,
         swing: 11.6,
         ready: 11.8,
@@ -200,6 +210,7 @@ pub const KITS: [Kit; 16] = [
         name: "Axe and shield",
         way: Way::AXE,
         blade: 0.7,
+        across: Across::head(0.61, 0.15, 0.02, 0.115),
         edge_from: 0.58,
         weight: 1.15,
         swing: 10.2,
@@ -214,6 +225,7 @@ pub const KITS: [Kit; 16] = [
         name: "Spear and shield",
         grip: Grip::Pole,
         blade: 1.25,
+        across: Across::NONE,
         butt: 0.5,
         edge_from: 0.76,
         weight: 1.3,
@@ -230,6 +242,7 @@ pub const KITS: [Kit; 16] = [
         way: Way::GLAIVE,
         grip: Grip::Two,
         blade: 1.35,
+        across: Across::NONE,
         butt: 0.3,
         edge_from: 0.66,
         weight: 1.75,
@@ -245,6 +258,7 @@ pub const KITS: [Kit; 16] = [
         way: Way::STAFF,
         grip: Grip::Two,
         blade: 1.15,
+        across: Across::NONE,
         butt: 0.35,
         edge_from: 0.45,
         weight: 0.95,
@@ -260,6 +274,7 @@ pub const KITS: [Kit; 16] = [
         name: "Bow",
         way: Way::DAGGER,
         blade: 0.4,
+        across: Across::guard(0.055, 0.042),
         edge_from: 0.1,
         weight: 0.5,
         swing: 12.5,
@@ -281,6 +296,7 @@ pub const KITS: [Kit; 16] = [
     Kit {
         name: "Crossbow",
         blade: 0.72,
+        across: Across::guard(0.062, 0.06),
         cut: 29.0,
         thrust: 14.0,
         shoots: Some(Bow {
@@ -299,6 +315,7 @@ pub const KITS: [Kit; 16] = [
         name: "Lance",
         grip: Grip::Pole,
         blade: 2.6,
+        across: Across::NONE,
         butt: 0.55,
         edge_from: 0.88,
         weight: 1.6,

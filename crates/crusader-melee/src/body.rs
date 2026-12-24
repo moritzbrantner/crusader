@@ -7,7 +7,7 @@
 use crate::motion::{Pose, moves};
 use crate::ragdoll::{Blow, Ragdoll};
 use crate::rig::Held;
-use crate::solid::Board;
+use crate::solid::{Across, Board};
 use crate::strokes::{BLOWS, STAB};
 use crate::upper::{Errand, Limb, Moving, Stand, Task};
 use glam::{Quat, Vec2, Vec3};
@@ -143,6 +143,8 @@ pub struct Intent {
     /// How far what the right hand holds reaches, and sticks out behind it, metres.
     pub length: f32,
     pub butt: f32,
+    /// Its crossguard or head.
+    pub across: Across,
     /// The shield on his left arm, and the way it is to face.
     pub board: Option<(Board, Vec3)>,
     /// How far the left hand may slide down and up the haft both hold.
@@ -190,6 +192,7 @@ impl Default for Intent {
             firm: 1.0,
             length: 0.0,
             butt: 0.0,
+            across: Across::NONE,
             board: None,
             twist: 0.0,
             sink: 0.0,
@@ -717,6 +720,7 @@ impl Body {
                     .map(|((down, up), g)| ((i.hands[0] - i.hands[1]).dot(g), down, up)),
                 length: i.length,
                 butt: i.butt,
+                across: i.across,
                 board: i.board.map(|(b, _)| b),
                 stand: Stand {
                     hips: (back * hips).normalize(),
