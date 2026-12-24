@@ -435,7 +435,7 @@ impl Ring {
         if !cut.thrust && cut.swept < 0.35 {
             return;
         }
-        if cut.thrust && !(0.15..1.0).contains(&cut.swept) {
+        if cut.thrust && cut.swept < 0.15 {
             return;
         }
         let [h0, p0, _] = me.arms_before;
@@ -450,6 +450,10 @@ impl Ring {
             }
         }
         let Some(contact) = found else { return };
+        // An arm that is out drives the point no further, but wood and steel still stop it.
+        if cut.thrust && cut.swept >= 1.0 && matches!(contact, Contact::Flesh { .. }) {
+            return;
+        }
         let speed_at = |s: f32| (h1.lerp(p1, s) - h0.lerp(p0, s)) / dt;
         let kit = me.kit;
         // Full force is a sword's edge at speed: about 12 m/s near the point.

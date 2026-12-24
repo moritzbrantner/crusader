@@ -45,7 +45,7 @@ impl Way {
     pub const SABRE: Way = Way::new(1.0, 1.55, 0.04);
     pub const GREAT_SWORD: Way = Way::new(1.0, 1.5, 0.08);
     /// Head-heavy: it bites and stays.
-    pub const AXE: Way = Way::new(1.0, 1.1, 0.2);
+    pub const AXE: Way = Way::new(1.0, 1.1, 0.12);
     pub const GREAT_AXE: Way = Way::new(0.95, 1.2, 0.18);
     /// Short and quick, near the body.
     pub const DAGGER: Way = Way::new(0.7, 0.95, 0.0);
@@ -430,15 +430,11 @@ pub const STABS: [Stab; 2] = [
         },
         both: Hands {
             fist: [
-                v(0.12, 1.18, -0.28),
-                v(0.13, 1.19, -0.29),
-                v(0.13, 1.10, -0.47),
+                v(0.34, 0.98, -0.20),
+                v(0.27, 1.12, -0.36),
+                v(0.12, 1.27, -0.56),
             ],
-            elbow: [
-                v(0.64, -0.47, 0.97),
-                v(0.84, -0.88, 0.16),
-                v(0.30, -0.58, 0.09),
-            ],
+            elbow: [v(0.6, -0.7, 0.4), v(0.7, -0.7, 0.0), v(0.55, -0.45, -0.6)],
         },
     },
     Stab {
