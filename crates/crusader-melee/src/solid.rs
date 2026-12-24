@@ -42,6 +42,16 @@ impl Solid {
         Self::block((a + b) * 0.5, turn, half, round)
     }
 
+    /// The same with everything behind it.
+    fn and_behind(&self) -> Self {
+        let far = 0.3;
+        Self {
+            at: self.at + self.turn * Vec3::Z * far,
+            half: self.half + Vec3::Z * far,
+            ..*self
+        }
+    }
+
     fn reach(&self) -> f32 {
         self.half.length() + self.round
     }
@@ -338,6 +348,13 @@ impl Figure {
             }
         }
         for (name, of, s) in trunk {
+            // What both hands hold is before him: pushed out behind his back it would never come
+            // round again.
+            let wide = if self.both && matches!(name, "chest" | "waist" | "hips") {
+                s.and_behind()
+            } else {
+                *s
+            };
             for (k, names) in PARTS.iter().enumerate() {
                 for n in 0..3 {
                     let (mut a, b) = part(k, n);
@@ -345,11 +362,17 @@ impl Figure {
                         // It grows out of the chest.
                         a = a.lerp(b, 0.6);
                     }
-                    meets((names[n], name), (Of::Arm(k, n), of), (a, b), LIMB[n], s);
+                    meets(
+                        (names[n], name),
+                        (Of::Arm(k, n), of),
+                        (a, b),
+                        LIMB[n],
+                        if n == 2 { &wide } else { s },
+                    );
                 }
             }
             if let Some(line) = steel {
-                meets(("weapon", name), (Of::Arm(0, 2), of), line, STEEL, s);
+                meets(("weapon", name), (Of::Arm(0, 2), of), line, STEEL, &wide);
             }
         }
         // Arm and arm, and what the right one holds.

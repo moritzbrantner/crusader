@@ -68,6 +68,8 @@ pub struct Haft {
     /// From the fist to the point, metres.
     pub length: f32,
     pub two_handed: bool,
+    /// Levelled with the left hand leading, the right one by the hip.
+    pub pole: bool,
     pub riding: bool,
     pub way: Way,
 }
@@ -416,9 +418,9 @@ pub const STABS: [Stab; 2] = [
         name: "Stab from the hip",
         one: Hands {
             fist: [
-                v(0.36, 0.95, -0.07),
-                v(0.27, 1.03, -0.34),
-                v(0.13, 1.13, -0.48),
+                v(0.27, 1.06, 0.06),
+                v(0.19, 1.2, -0.28),
+                v(0.08, 1.29, -0.56),
             ],
             elbow: [
                 v(0.54, -0.95, 0.76),
@@ -478,7 +480,7 @@ impl Stab {
                 + k[1] * (4.0 * t * (1.0 - t))
                 + k[2] * (t * (2.0 * t - 1.0))
         };
-        let hands = if haft.two_handed {
+        let hands = if haft.two_handed && !haft.pole {
             &self.both
         } else {
             &self.one

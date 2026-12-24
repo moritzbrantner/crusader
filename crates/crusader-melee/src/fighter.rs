@@ -223,6 +223,7 @@ impl Fighter {
         Haft {
             length: self.kit.blade,
             two_handed: self.kit.two_handed(),
+            pole: self.kit.grip == Grip::Pole,
             riding: self.rides(),
             way: self.kit.way,
         }

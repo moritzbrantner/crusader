@@ -236,6 +236,7 @@ impl MeleeStats {
         Haft {
             length: self.length,
             two_handed: self.two_handed,
+            pole: false,
             riding,
             way: self.way,
         }
