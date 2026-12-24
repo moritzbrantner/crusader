@@ -178,7 +178,13 @@ fn main() {
     };
     let mut fights: Vec<Fight> = vec![];
     if part("armies") {
+        // A second word gives a share of the battles, for a quick look.
+        let share = std::env::args()
+            .nth(2)
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(1.0f32);
         for (n, rounds) in [(20, 80), (40, 60), (60, 20)] {
+            let rounds = (rounds as f32 * share).ceil() as u32;
             for riders in [0.0, 0.2] {
                 let what = format!("Crusaders v Saracens, {n}, {:.0}% ride", riders * 100.0);
                 let sides = [cross.arms(n, 0.25, riders), moon.arms(n, 0.25, riders)];

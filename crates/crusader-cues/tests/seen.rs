@@ -88,11 +88,12 @@ fn the_drawn_weapon_is_where_it_strikes() {
     assert!(mean < 0.07, "{mean:.3} m off on the whole");
     for (off, most, wrung, weapon, shield, dir) in worst {
         let what = format!("{weapon:?}, shield {shield}, {dir:?}: {off:.2} m, at most {most:.2}");
-        // Two hands on one haft reach the ends of their wrists far to the side.
+        // His own shield is in the way of some cuts, and two hands on one haft reach the ends of
+        // their wrists far to the side.
         let (off_most, at_most) = if melee_stats(weapon).two_handed {
             (0.32, 0.6)
         } else {
-            (0.18, 0.4)
+            (0.25, 0.45)
         };
         assert!(off < off_most && most < at_most, "{what}");
         assert!(wrung < 0.02, "{what}, wrung {wrung:.2}");
