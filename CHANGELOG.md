@@ -39,8 +39,8 @@
   and then come round, sabres and great swords carry on far past the foe, daggers and staves
   move short and quick. Spears stab however they are held, in the greybox as in the battles, and
   harder when charged.
-- Nothing of a man goes through anything else of him. Head, trunk, legs, arms, weapon and shield are
-  solid, as thick as the models are drawn, and the arms move under conditions no pull overrules;
+- Nothing of a man goes through anything else of him. Head, trunk, legs, arms, shield and weapon,
+  crossguard and axe head included, are solid, as thick as the models are drawn, and the arms move under conditions no pull overrules;
   riders keep clear of their horse as well. A shield is strapped to its forearm and goes, turns
   and stops blows where that arm holds it. Every stroke was fitted to these shapes, two-handed
   ones apart. A test plays every weapon, shield, stroke, guard and ride, and fails when anything

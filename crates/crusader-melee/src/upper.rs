@@ -8,7 +8,7 @@
 //! up it, -z ahead.
 
 use crate::body::{CHEST, FOREARM, HEAD, NECK, SHOULDER, UPPER_ARM};
-use crate::solid::{self, Board, Figure, Of, Touch};
+use crate::solid::{self, Across, Board, Figure, Of, Touch};
 use glam::{Quat, Vec3};
 use std::f32::consts::PI;
 
@@ -456,6 +456,8 @@ pub struct Task {
     /// through himself.
     pub length: f32,
     pub butt: f32,
+    /// Its crossguard or head.
+    pub across: Across,
     pub board: Option<Board>,
     pub stand: Stand,
 }
@@ -771,6 +773,7 @@ impl Upper {
         Figure {
             arms: [r, l].map(|l| [l.shoulder, l.elbow, l.wrist, l.hand]),
             weapon: solid::weapon(r.hand, r.blade, t.length, t.butt),
+            across: solid::across(r.hand, r.blade, r.edge, t.length, t.across),
             both: t.haft.is_some(),
             board: t.board.map(|b| {
                 let (face, up) = Board::stands(l.palm * Vec3::NEG_Y, l.palm * Vec3::NEG_Z);
@@ -1244,6 +1247,7 @@ mod tests {
             haft: None,
             length: 0.86,
             butt: 0.0,
+            across: Across::guard(0.066, 0.095),
             board: None,
             stand: Stand {
                 thighs: [1.0, -1.0].map(|x| {

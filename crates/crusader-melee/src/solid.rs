@@ -14,6 +14,52 @@ pub enum Board {
     Round(f32),
 }
 
+/// What stands off the line of a weapon along its edge: a crossguard, or the head of an axe or a
+/// mace. Metres; all 0 for nothing.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Across {
+    /// How far before the fist.
+    at: f32,
+    /// How far out toward the leading edge, and the other way.
+    front: f32,
+    back: f32,
+    /// How far the cutting edge at its front runs up and down.
+    edge: f32,
+}
+
+impl Across {
+    pub const NONE: Self = Self::guard(0.0, 0.0);
+
+    pub const fn guard(at: f32, half: f32) -> Self {
+        Self {
+            at,
+            front: half,
+            back: half,
+            edge: 0.0,
+        }
+    }
+
+    /// The head of an axe or mace, the middle of it so far before the fist.
+    pub const fn head(at: f32, front: f32, back: f32, edge: f32) -> Self {
+        Self {
+            at,
+            front,
+            back,
+            edge,
+        }
+    }
+
+    /// Its lines in a fist that holds a weapon so.
+    fn lines(self, fist: Vec3, blade: Vec3, lead: Vec3) -> [Option<(Vec3, Vec3)>; 2] {
+        let (at, tip) = (fist + blade * self.at, lead * self.front);
+        let up = blade * self.edge;
+        [
+            (self.front > 0.0).then(|| (at - lead * self.back, at + tip)),
+            (self.edge > 0.0).then(|| (at + tip - up, at + tip + up)),
+        ]
+    }
+}
+
 /// A box or a disc with rounded edges.
 #[derive(Clone, Copy, Debug)]
 pub struct Solid {
@@ -108,6 +154,7 @@ impl Solid {
 const LIMB: [f32; 3] = [0.062, 0.05, 0.045];
 /// Half a blade or a haft.
 const STEEL: f32 = 0.016;
+const GUARD: f32 = 0.009;
 
 /// The trunk and what stands on it, in the frames that carry it.
 pub fn head(neck: Vec3, bent: Quat, head: Quat) -> Solid {
@@ -272,6 +319,8 @@ pub struct Figure {
     pub arms: [[Vec3; 4]; 2],
     /// The butt, the fist's upper side and the point of what the right hand holds.
     pub weapon: Option<[Vec3; 2]>,
+    /// The lines of its crossguard or head.
+    pub across: [Option<(Vec3, Vec3)>; 2],
     /// The left hand is on it as well.
     pub both: bool,
     /// The shield: its fist, the way it faces and its upward edge.
@@ -331,7 +380,18 @@ impl Figure {
             ("right thigh", Of::Legs, &self.thighs[0]),
             ("left thigh", Of::Legs, &self.thighs[1]),
         ];
-        let steel = self.weapon.map(|[from, to]| (from, to));
+        let line = self.weapon.map(|[from, to]| (from, to));
+        let [guard, edge] = self.across;
+        let steel = [
+            ("weapon", line, STEEL),
+            ("its crossguard or head", guard, GUARD),
+            ("its edge", edge, GUARD),
+        ];
+        let steel = || {
+            steel
+                .into_iter()
+                .filter_map(|(name, line, thick)| Some((name, line?, thick)))
+        };
         for (name, s) in self
             .horse
             .iter()
@@ -343,8 +403,8 @@ impl Figure {
                     meets((names[n], name), of, part(k, n), LIMB[n], s);
                 }
             }
-            if let Some(line) = steel {
-                meets(("weapon", name), (Of::Arm(0, 2), Of::Legs), line, STEEL, s);
+            for (what, line, thick) in steel() {
+                meets((what, name), (Of::Arm(0, 2), Of::Legs), line, thick, s);
             }
         }
         for (name, of, s) in trunk {
@@ -371,19 +431,16 @@ impl Figure {
                     );
                 }
             }
-            if let Some(line) = steel {
-                meets(("weapon", name), (Of::Arm(0, 2), of), line, STEEL, &wide);
+            for (what, line, thick) in steel() {
+                // The weapon's line keeps the rest of it before him.
+                let s = if what == "weapon" { &wide } else { s };
+                meets((what, name), (Of::Arm(0, 2), of), line, thick, s);
             }
         }
         // Arm and arm, and what the right one holds.
-        for n in 0..4 {
-            let Some((line, thick, of, name)) = (if n < 3 {
-                Some((part(0, n), LIMB[n], Of::Arm(0, n), PARTS[0][n]))
-            } else {
-                steel.map(|l| (l, STEEL, Of::Arm(0, 2), "weapon"))
-            }) else {
-                continue;
-            };
+        let right = (0..3).map(|n| (n, part(0, n), LIMB[n], Of::Arm(0, n), PARTS[0][n]));
+        let held = steel().map(|(name, line, thick)| (3, line, thick, Of::Arm(0, 2), name));
+        for (n, line, thick, of, name) in right.chain(held) {
             for m in 0..3 {
                 // Hands on one haft are where they should be.
                 if self.both && n + m > 2 && !(n == 3 && m == 0) {
@@ -412,9 +469,9 @@ impl Figure {
                 let of = (Of::Arm(0, n), Of::Arm(1, 2));
                 meets((PARTS[0][n], "shield"), of, (a, b), LIMB[n], s);
             }
-            if let Some(line) = steel {
+            for (what, line, thick) in steel() {
                 let of = (Of::Arm(0, 2), Of::Arm(1, 2));
-                meets(("weapon", "shield"), of, line, STEEL, s);
+                meets((what, "shield"), of, line, thick, s);
             }
         }
         for p in board.rim(at, face, up) {
@@ -445,13 +502,36 @@ pub fn weapon(fist: Vec3, blade: Vec3, length: f32, butt: f32) -> Option<[Vec3; 
     (length > 0.0).then(|| [fist - blade * butt.max(0.06), fist + blade * length])
 }
 
+/// The lines of a weapon's crossguard or head; none without the weapon.
+pub fn across(
+    fist: Vec3,
+    blade: Vec3,
+    lead: Vec3,
+    length: f32,
+    across: Across,
+) -> [Option<(Vec3, Vec3)>; 2] {
+    if length > 0.0 {
+        across.lines(fist, blade, lead)
+    } else {
+        [None; 2]
+    }
+}
+
 /// The figure a posed body makes.
-pub fn figure(body: &Body, length: f32, butt: f32, both: bool, board: Option<Board>) -> Figure {
+pub fn figure(
+    body: &Body,
+    length: f32,
+    butt: f32,
+    head_or_guard: Across,
+    both: bool,
+    board: Option<Board>,
+) -> Figure {
     let (j, f) = (&body.joints, &body.frames);
     let arms = [0, 1].map(|k| [j.shoulder[k], j.elbow[k], j.wrist[k], j.hand[k]]);
     Figure {
         arms,
         weapon: weapon(j.hand[0], body.point[0], length, butt),
+        across: across(j.hand[0], body.point[0], body.edge, length, head_or_guard),
         both,
         board: board
             .zip(body.held.shield)

@@ -47,7 +47,15 @@ fn main() {
                 wrung = arm.wrung(side).into_iter().fold(wrung, f32::max);
             }
             let board = f.board();
-            let touch = figure(&f.body, kit.blade, kit.butt, kit.two_handed(), board).worst();
+            let touch = figure(
+                &f.body,
+                kit.blade,
+                kit.butt,
+                kit.across,
+                kit.two_handed(),
+                board,
+            )
+            .worst();
             if let Some(t) = touch.filter(|t| t.deep > through.0) {
                 through = (t.deep, format!("{} in {}", t.what.0, t.what.1));
             }
