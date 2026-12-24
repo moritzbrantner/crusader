@@ -170,7 +170,7 @@ impl Nav {
     pub fn distance(&self, field: usize, p: Vec2) -> Option<f32> {
         let (i, j) = self.cell_of(p)?;
         let d = self.fields[field][j * self.n + i];
-        (d != u32::MAX).then(|| d as f32 / 10.0 * NAV_CELL)
+        (d != u32::MAX).then_some(d as f32 / 10.0 * NAV_CELL)
     }
 
     /// The direction to walk from `p` toward destination `field`, or `None` when there is no
