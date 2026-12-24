@@ -2,7 +2,7 @@
 //!
 //! The mouse holds the weapon through a *dial*, a point in the unit disc of the fighter's view.
 //! Winding up, the dial says from which side the blow will come, at any angle. Released, the
-//! blade turns about the shoulder through the crosshair, and moving the mouse across its path
+//! blade goes through the crosshair in the stroke of that side ([`strokes`]), and moving the mouse across its path
 //! bends the arc while moving along it drives the blade faster. Guarding, the dial moves the
 //! guard, and a blow is stopped only where the guarding blade or shield actually stands in its
 //! way. A guard raised just in time, or swept into the blow, parries it and opens the striker.
@@ -19,6 +19,7 @@ pub mod motion;
 pub mod puppet;
 pub mod ragdoll;
 pub mod rig;
+pub mod strokes;
 pub mod tuning;
 pub mod upper;
 
@@ -29,6 +30,7 @@ pub use mind::{Mind, Mode};
 pub use tuning::Tuning;
 
 use glam::{Quat, Vec2, Vec3};
+use strokes::{STAB, STROKES, Stroke};
 
 pub const TICK: f32 = 1.0 / 120.0;
 const SUBSTEPS: usize = 4;
@@ -36,6 +38,10 @@ pub const STAMINA: f32 = 100.0;
 pub const HEALTH: f32 = 100.0;
 /// How far past the crosshair a cut carries, radians.
 const FOLLOW: f32 = 1.35;
+/// How far his weight goes into a slash, metres.
+const LUNGE: f32 = 0.12;
+/// How much the elbow keeps to its stroke.
+const ELBOW: f32 = 2.5;
 /// The fastest a hand moves between blows, metres a second.
 const HASTE: f32 = 6.0;
 /// How long a man knocked down lies, and how long he takes to be up again.
@@ -269,6 +275,8 @@ pub struct Fighter {
     pub act: Act,
     /// Where the mouse holds the weapon, in the unit disc.
     pub dial: Vec2,
+    /// Which of [`STROKES`] a slash from there is.
+    pub kind: usize,
     /// The dial's last clear direction.
     pub side: Vec2,
     flick: Vec2,
@@ -324,14 +332,13 @@ fn rotate_toward(from: Vec3, to: Vec3, most: f32) -> Vec3 {
     (Quat::from_axis_angle(axis.normalize_or(Vec3::X), most) * from).normalize()
 }
 
-/// How far the hand leads the blade and how long the arm is, `past` radians beyond the crosshair.
-fn arm_at(past: f32, front: f32) -> (f32, f32) {
+/// Where in its stroke a blade is that is `past` radians beyond the crosshair, having begun `front`
+/// before it.
+fn stage(past: f32, front: f32) -> f32 {
     if past < 0.0 {
-        let u = 1.0 + past / front;
-        (0.78 - 0.44 * smooth(u), 0.4 + 0.2 * smooth(u))
+        1.0 + past / front
     } else {
-        let u = past / FOLLOW;
-        (0.34 - 0.44 * smooth(u), 0.6 - 0.14 * smooth(u))
+        1.0 + past / FOLLOW
     }
 }
 
@@ -362,6 +369,7 @@ impl Fighter {
             winded: 0.0,
             act: Act::Ready,
             dial: Vec2::ZERO,
+            kind: strokes::LEVEL_FOREHAND,
             side: Vec2::new(0.8, 0.6),
             flick: Vec2::ZERO,
             hand: Vec3::ZERO,
@@ -473,17 +481,43 @@ impl Fighter {
             return (hand, (at - hand).normalize());
         }
         let s = self.tilt() * self.side.extend(0.0);
-        let back = (105.0 - 25.0 * (-self.side.y).max(0.0)).to_radians();
+        let back = self.stroke().back.to_radians();
         let blade = f * back.cos() + s * back.sin();
-        let axis = s.cross(f).normalize();
-        let arm = Quat::from_axis_angle(axis, 0.78) * blade;
-        (self.socket() + arm * 0.4 + self.low(), blade)
+        (self.fist(0.0).0, blade)
     }
 
-    /// A blow that rises is drawn back to a low guard: the fist beside and ahead of the hip, where
-    /// a wrist can hold the blade down and back.
-    fn low(&self) -> Vec3 {
-        Vec3::new(0.02, -0.08, -0.25) * (-self.side.y).max(0.0)
+    fn stroke(&self) -> &'static Stroke {
+        &STROKES[self.kind]
+    }
+
+    /// Where the fist of the stroke he makes is and the way his elbow points, at this stage of it:
+    /// 0 drawn back, 1 at the crosshair, 2 followed through.
+    fn fist(&self, stage: f32) -> (Vec3, Vec3) {
+        let (mut fist, elbow) = self.stroke().at(stage, self.side);
+        if self.kit.two_handed() {
+            // The left hand has to reach the haft as well.
+            fist.x = 0.08 + (fist.x - 0.08) * 0.6;
+            fist.z = fist.z.min(-0.04);
+        }
+        if !self.rides() {
+            fist.z -= LUNGE * smooth(stage);
+        }
+        // Long weapons keep off the ground, and all of them off the horse.
+        let least = if self.rides() { 1.05 } else { 0.0 };
+        let reach = (self.kit.blade - 0.9).max(0.0) * 0.4 * smooth((1.3 - fist.y) * 3.0);
+        fist.y = (fist.y + reach).max(least);
+        let from = Vec3::new(0.13, 1.38, 0.0);
+        (
+            from + self.tilt() * (fist - from) + self.reel,
+            self.tilt() * elbow,
+        )
+    }
+
+    /// The side he strikes or guards from, and with it the kind of stroke.
+    fn turn_to(&mut self, side: Vec2) {
+        self.side = side;
+        let now = matches!(self.act, Act::Wind { .. }).then_some(self.kind);
+        self.kind = strokes::pick(side, now);
     }
 
     /// Hand and blade covering the dial's side: the blade stands across the line from the
@@ -573,18 +607,18 @@ impl Fighter {
     fn hold_dial(&mut self, mouse: Vec2) {
         self.dial = (self.dial + mouse).clamp_length_max(1.0);
         if self.dial.length() > 0.2 {
-            self.side = self.dial.normalize();
+            self.turn_to(self.dial.normalize());
         }
     }
 
     fn begin_wind(&mut self, thrust: bool) {
         let chained = matches!(self.act, Act::Recover { chain: true, .. });
         if self.flick.length() > 0.12 {
-            self.side = self.flick.normalize();
+            self.turn_to(self.flick.normalize());
         } else if chained {
             // The blade already lies on this side: go again from here.
             let b = Vec2::new(self.blade.x, self.blade.y);
-            self.side = b.normalize_or(self.side);
+            self.turn_to(b.normalize_or(self.side));
         }
         self.dial = self.side;
         self.pressed = 0.0;
@@ -665,7 +699,7 @@ impl Fighter {
                 let fresh = self.guard_rest > 0.3;
                 self.dial = self.flick.clamp_length_max(1.0);
                 if self.flick.length() > 0.12 {
-                    self.side = self.flick.normalize();
+                    self.turn_to(self.flick.normalize());
                     self.dial = self.side;
                 }
                 self.act = Act::Guard { t: 0.0, fresh };
@@ -983,7 +1017,7 @@ impl Fighter {
         self.blade = rotate_toward(self.blade, way, turn * dt * (gap * 3.0).clamp(0.15, 1.0));
     }
 
-    /// A cut: the blade turns about the shoulder, the hand leading it early and trailing late.
+    /// A cut: the blade turns through the crosshair while the hand goes the way of its stroke.
     fn turn_blade(
         &mut self,
         cut: &mut Cut,
@@ -1017,10 +1051,10 @@ impl Fighter {
         self.blade = (Quat::from_axis_angle(cut.axis, speed * dt) * self.blade).normalize();
         cut.swept += speed * dt;
         let past = cut.swept - cut.front;
-        let (lead, stretch) = arm_at(past, cut.front);
-        let arm = Quat::from_axis_angle(cut.axis, lead) * self.blade;
-        let low = self.low() * (1.0 - smooth(cut.swept / cut.front));
-        let hand = self.socket() + arm * stretch + low;
+        // Bent aside, the hand goes round with the blade.
+        let turn = Quat::from_axis_angle(self.tilt() * Vec3::NEG_Z, cut.bent);
+        let from = self.socket();
+        let hand = from + turn * (self.fist(stage(past, cut.front)).0 - from);
         self.hand += (hand - self.hand) * (1.0 - (-60.0 * dt).exp());
         past >= FOLLOW
     }
@@ -1202,9 +1236,16 @@ impl Fighter {
         let mut play = Play::Stand;
         let mut firm = 1.0;
         let blow = |thrust: bool, stage: f32| Play::Blow {
-            side: self.side,
-            thrust,
+            stroke: if thrust { STAB } else { self.kind },
             stage,
+        };
+        // The elbow of a slash, while he makes it.
+        let elbow = match self.act {
+            Act::Wind { thrust: false, .. } => Some((self.fist(0.0).1, ELBOW)),
+            Act::Cut(c) if !c.thrust => {
+                Some((self.fist(stage(c.swept - c.front, c.front)).1, ELBOW))
+            }
+            _ => None,
         };
         match self.act {
             Act::Wind { thrust, .. } => play = blow(thrust, 1.0),
@@ -1218,6 +1259,9 @@ impl Fighter {
                     firm = 1.0 - 0.75 * smooth((c.swept - c.front) / 0.5);
                     2.0 + (c.swept - c.front) / FOLLOW
                 };
+                if !c.thrust {
+                    shift = LUNGE * smooth(stage - 1.0);
+                }
                 play = blow(c.thrust, stage);
             }
             Act::Recover { t, dur, .. } => {
@@ -1284,6 +1328,7 @@ impl Fighter {
             hands: [hold + up, left + up],
             holds: [Some(self.blade), off],
             edge: Some(self.edge),
+            elbow,
             slide,
             firm,
             length: self.kit.blade,
@@ -1391,10 +1436,7 @@ impl Fighter {
             .map(|k| {
                 let go = (whole - done).max(0.0) * k as f32 / 20.0;
                 let blade = Quat::from_axis_angle(axis, go) * blade;
-                let (lead, stretch) = arm_at(done + go - front, front);
-                let low = self.low() * (1.0 - smooth((done + go) / front));
-                let hand =
-                    self.socket() + Quat::from_axis_angle(axis, lead) * blade * stretch + low;
+                let hand = self.fist(stage(done + go - front, front)).0;
                 self.base() + self.turn() * (hand + blade * self.kit.blade)
             })
             .collect()

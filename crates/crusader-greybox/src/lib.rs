@@ -2,6 +2,7 @@
 //! rules strike at; everything that decides a fight is in `crusader-melee`.
 
 use crusader_melee::army::{self, HOSTS, Man};
+use crusader_melee::strokes::STROKES;
 use crusader_melee::{
     Act, Controls, Event, Fighter, KITS, Mind, Mode, Ring, STAMINA, TICK, Tuning, horse,
 };
@@ -30,6 +31,8 @@ pub fn choices() -> String {
         "kits": KITS.map(|k| k.name),
         "modes": MODES.map(|m| m.0),
         "tuning": Tuning::default().list(),
+        // The kinds of slash and their parts of the circle, degrees clockwise from above.
+        "strokes": STROKES.iter().map(|s| json!([s.name, s.from, s.to])).collect::<Vec<_>>(),
     })
     .to_string()
 }

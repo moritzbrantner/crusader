@@ -321,7 +321,8 @@ fn the_blade_goes_where_its_path_was_drawn() {
         let f = &ring.fighters[0];
         match f.act {
             Act::Wind { .. } => drawn = f.path(),
-            Act::Cut(c) if c.swept > 0.4 => {
+            // Past the crosshair the arm runs out as it likes.
+            Act::Cut(c) if c.swept > 0.4 && c.swept < c.front + 0.5 => {
                 let near = drawn
                     .windows(2)
                     .map(|w| nearest(w[0], w[1], f.arms[1], f.arms[1] + Vec3::Y * 1e-3).0);
@@ -331,7 +332,7 @@ fn the_blade_goes_where_its_path_was_drawn() {
         }
     }
     assert!(
-        !drawn.is_empty() && off < 0.16,
+        !drawn.is_empty() && off < 0.1,
         "strays {off} m from the line shown"
     );
 }
