@@ -35,7 +35,7 @@ fn the_drawn_weapon_is_where_it_strikes() {
                 yaw: 0.0,
                 pitch: 0.0,
                 grounded: true,
-                hold: weapon.hold(),
+                hold: crusader_cues::hold(weapon).0,
                 length: stats.length,
                 shield,
                 ranged: None,

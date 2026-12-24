@@ -1,10 +1,10 @@
 //! What the browser draws of every soldier: his skeleton's matrices, posed by crusader-melee
 //! from what the battle says he is doing.
+use crusader_cues::{Stand, cue};
 use crusader_melee::puppet::{Puppet, Show};
 use crusader_melee::rig::rig;
 use crusader_sim::Battle;
-use crusader_sim::cue::cue;
-use crusader_sim::soldier::*;
+use crusader_sim::soldier::Class;
 use glam::Vec3;
 
 /// Numbers before each soldier's matrices: shown, x, y, z, footsteps taken, and the root of the
@@ -76,7 +76,12 @@ impl Figures {
                 f.puppet.body.lift();
                 continue;
             }
-            let mut cue = cue(s, 0.0);
+            let at = Stand {
+                pos: motion.pos,
+                yaw: motion.yaw,
+                pitch: motion.pitch,
+            };
+            let mut cue = cue(s, at, 0.0);
             if let Some((t, fall)) = f.fallen {
                 cue.show = Show::Dead { t, fall };
             }

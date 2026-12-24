@@ -14,11 +14,11 @@ use render_engine::world::{
     Appearance, Instance, MaterialId, MeshId, ShadowCasting, SkinId, World,
 };
 
+use crusader_cues::{self as cues, Stand};
 use crusader_melee::puppet::{self, Cue, Puppet, Show};
 use crusader_sim::Battle;
 use crusader_sim::army::Soldier;
 use crusader_sim::battle::Corpse;
-use crusader_sim::cue::cue;
 use crusader_sim::soldier::*;
 
 use crate::mesh::{Builder, cone, cuboid, limb, srgb};
@@ -470,7 +470,7 @@ impl Horse {
 }
 
 /// The cue for a living soldier, between the last two ticks.
-fn between(s: Soldier<'_>, v: &View, own: bool) -> Cue {
+fn cue(s: Soldier<'_>, v: &View, own: bool) -> Cue {
     let m = s.motion;
     let turned = (m.yaw - m.prev_yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU)
         - std::f32::consts::PI;
@@ -479,18 +479,18 @@ fn between(s: Soldier<'_>, v: &View, own: bool) -> Cue {
     } else {
         (m.prev_yaw + turned * v.alpha, m.pitch)
     };
-    Cue {
+    let at = Stand {
         pos: m.prev_pos.lerp(m.pos, v.alpha),
         yaw,
         pitch,
-        ..cue(s, (1.0 - v.alpha) * v.step)
-    }
+    };
+    cues::cue(s, at, (1.0 - v.alpha) * v.step)
 }
 
 /// The cue for a body nobody saw fall.
 fn lying(c: &Corpse) -> Cue {
     let info = class_info(c.class);
-    let (hold, length) = (info.melee.hold(), melee_stats(info.melee).length);
+    let (hold, length) = cues::hold(info.melee);
     Cue {
         pos: c.pos,
         vel: Vec3::ZERO,
@@ -731,7 +731,7 @@ impl Figures {
             if !s.vitals.alive || (!(own && v.first_person) && (behind || dist > 220.0)) {
                 continue;
             }
-            let next = between(s, v, own);
+            let next = cue(s, v, own);
             let changed = a.class != Some(s.role.class)
                 || a.cue.is_none_or(|q| {
                     q.pos.distance(next.pos) > 6.0 || (q.mount.is_none() && next.mount.is_some())
@@ -871,7 +871,7 @@ impl Figures {
         let (mesh, material) = self.missile;
         let turn = Quat::from_rotation_arc(Vec3::Y, dir.normalize_or(Vec3::Y));
         let at = Mat4::from_rotation_translation(turn, tail);
-        out.push(crate::game::inst(mesh, material, at, Vec3::ONE, false));
+        out.push(crate::view::inst(mesh, material, at, Vec3::ONE, false));
     }
 }
 

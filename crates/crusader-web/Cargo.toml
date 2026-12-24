@@ -11,6 +11,7 @@ publish.workspace = true
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+crusader-cues.workspace = true
 crusader-melee.workspace = true
 crusader-sim.workspace = true
 glam.workspace = true

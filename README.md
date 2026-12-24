@@ -40,6 +40,8 @@ Earlier clients and servers cannot join these battles. See the [changelog](CHANG
 
 ## Play
 
+Building needs stable Rust, and on Debian or Ubuntu the packages `libasound2-dev` and `libudev-dev`.
+
 ```sh
 scripts/fetch-kits.sh      # once: trees, bushes, rocks and houses (about 30 MB of asset-tooling releases)
 cargo run --release
@@ -140,9 +142,7 @@ the zone when your side captures a banner earns three.
 
 LAN hosts use the skirmish daylight selection. Dedicated servers accept
 `CRUSADER_HOUR=cycle` (default), `own`, `dawn`, `noon`, `dusk` or `night`.
-All clients sample the host’s battle clock. To tune the cycle, change the timed presets
-in `lighting_for` and compare the same view with `--cycle-at 14`, `15` and `16`.
-The capture option samples a minute of lighting without advancing the battle.
+All clients sample the host’s battle clock.
 
 ### Fighting and holding ground
 
@@ -240,107 +240,35 @@ the rider is thrown.
 
 These are playable interpretations of historical locations. The layouts and fighting
 are fictionalised. Historical context comes from the [account of the recapture of Jaffa](https://theses.gla.ac.uk/5727/1/2014charlandphd.pdf#page=63)
-and the [campaign north to Beirut](https://en.wikipedia.org/wiki/Crusade_of_1197). Existing saves through Arsuf continue at Jaffa. To add a field,
-append its ID to `MapId::ALL`, provide a seeded recipe, register its command-line name
-and add a campaign briefing. Supply a 1280 × 720 JPEG in `assets/vistas` and register it in
-`lobby::loading`. Refresh the image with the headless `--view vista` camera after building.
-Place a battery near a friendly camp banner using the
-layout builder. Its engines share targeting, damage and network replication. Run the
-all-map navigation and layout tests to check both camps and the battery placement.
-
+and the [campaign north to Beirut](https://en.wikipedia.org/wiki/Crusade_of_1197). Existing saves through Arsuf continue at Jaffa.
 
 ## Layout
 
-```
-crates/crusader-sim     the battle, independent of drawing: maps and terrain generation, layout
-                        (walls, houses, tents, vegetation), physics adapter, soldiers and combat,
-                        navigation flow fields, the soldiers' minds, banners, tickets and waves,
-                        the training ground, and the wire format of inputs and snapshots
-crates/crusader-server  the battle hosted on game-server (people take soldiers from bots, a field
-                        rotation), serving it (dedicated or from the game), the server query
-                        (LAN discovery, server list), and the client's connection
-crates/crusader-client  the game: window and input, menus and HUD, the campaign, the tutorial,
-                        the LAN and online pages and networked sessions, options (settings-core), scenery and props, the soldiers and
-                        horses (glTF reader, materials, levels of detail), effects and sound
-crates/crusader-melee   the strokes a weapon is swung in, the skeleton and the puppets: where every
-                        joint of a soldier is for what he is doing, in the browser and on the desktop
-art/figures             builds the soldiers' and horse's models, textures and skeleton
-art/motion              cuts recorded motion into what the figures play (motion.bin)
-scripts/                fetch-kits.sh (asset-tooling releases), import-textures.py (Poly Haven
-                        sets from asset-tooling's canonical sources)
-```
+| | |
+| --- | --- |
+| `crates/crusader-sim` | the battle, independent of drawing: maps and terrain, layout (walls, houses, tents, vegetation), physics adapter, soldiers and combat, navigation, the soldiers' minds, banners, tickets and waves, siege engines, the training ground, and the wire format of inputs and snapshots |
+| `crates/crusader-melee` | hand-to-hand combat, the strokes a weapon is swung in, the skeleton and the puppets: where every joint of a soldier is for what he is doing |
+| `crates/crusader-cues` | what a soldier of the battle does, told to the puppet that shows him; used by both games |
+| `crates/crusader-server` | the battle hosted on game-server (people take soldiers from bots, a rotation of fields), serving it, dedicated or from the game, the server query (local network, server list), and the client's connection |
+| `crates/crusader-client` | the desktop game: window and input, menus and HUD, the campaign, the tutorial, the network pages and sessions, options, scenery and props, soldiers and horses, effects and sound |
+| `crates/crusader-web`, `web/` | the browser game: the simulation in WebAssembly, and its own renderer, HUD and controls on Three.js |
+| `crates/crusader-greybox`, `web/greybox/` | the browser page for trying out hand-to-hand combat |
+| `art/` | builds the figures, their motion, the browser's scenery and the sounds from sources |
+| `scripts/` | fetches the kits from asset-tooling's releases, imports ground and wall textures, runs a WASI build of an example |
 
 ## Development
 
 ```sh
-cargo test --release --workspace              # battles on every map, controls, cavalry, orders, tutorial, campaign, options, the wire, hosted matches, a game over loopback WebTransport
+cargo run --release                                    # the game
+cargo test --release --workspace                       # whole battles run in the tests, so use --release
 cargo clippy --workspace --all-targets
-cargo run --release -p crusader-sim --example full_battle -- acre 48   # a whole battle, minute by minute
-cargo build --release --locked --workspace
-heavy --gpu target/release/crusader --demo --map acre      # watch: your soldier fights by its own brain
-heavy --gpu target/release/crusader --screenshot out.png --map hattin --seconds 30 --view shoulder
-heavy --gpu target/release/crusader --screenshot out.png --view lineup --pose ready   # every class, posed (idle, ready, swing, block, aim, ride, dead); one close up with --class
-heavy --gpu target/release/crusader --screenshot out.png --class templar --view first  # from the saddle
-heavy --gpu target/release/crusader --screenshot /dev/null --map acre --size 48 --seconds 32 --bench 90
-heavy --gpu target/release/crusader --screenshot out.png --view scripted --seconds 60   # play through the real input path
-heavy --gpu target/release/crusader --screenshot out.png --view duel --shots 12 --seconds 3   # two fighters, a strip of frames
-cargo run --release -- --sound-check                  # play every cue, report decoding problems
+target/release/crusader --screenshot out.png --map acre --view shoulder
 ```
 
-`--view` is `map`, `vista`, `loading`, `lobby`, `first`, `shoulder`, `front`, `lineup`, `duel`, `duel-first`, `scripted`, `fire` (a
-burning house in a besieged city), `training` (the tutorial, played by the soldier's own brain),
-`lan` (hosts a game, joins it over the network and deploys) or `menu` (with `--page
-main|battle|campaign|options|controls|lan|online`, `--campaign N` for a campaign at battle N, and
-`CRUSADER_SERVERS=a,b` for the online list); `--map` is `hattin`, `arsuf`, `acre`, `montgisard`, `kerak`, `jerusalem`, `jaffa` or `beirut`; `--team
-saracens`; `--class templar` (any class); `--hour own|dawn|noon|dusk|night|cycle`; `--size` soldiers per
-army. Captures start with default options and step GPU particles every simulated frame.
-Use `--quality low|medium|high` for screenshots and benchmarks. Medium is the default. `CRUSADER_FPS=1` prints the frame rate; `CRUSADER_ASSETS` names another
-folder with the `kits` in it.
-
-For pacing checks, run the `full_battle` example with a field and soldiers per side.
-With seed 21, `acre 24`, `hattin 48`, `arsuf 80` and `jerusalem 24` lasted 26.2, 28.3,
-28.4 and 28.9 minutes respectively. These are bot matches. Check how often human
-teams can end a battle early by holding a majority before tuning the reserves again.
-Keep new fields on the same formula in `Battle::new` and adjust the map’s ticket
-weights for asymmetric starting positions.
-
-For performance checks, build first and run GPU commands one at a time under
-`heavy --gpu` on a shared workstation. The benchmark reports CPU frame building and
-synchronous rendering plus readback separately. On timestamp-capable GPUs it also reports
-median and p95 GPU pass times for the final fixed view with particles running. These timings
-do not measure windowed FPS. Repeat with `--map hattin --size 96` for a larger open battle.
-Soldiers far from every person move in strides: one physics sweep for four ticks of walking.
-The radii, the stride and what ends it are the constants at the top of
-`crates/crusader-sim/src/stride.rs`. After changing them, compare how battles go with
-`cargo run --release -p crusader-sim --example outcomes -- 24 31 12`: every map, twelve seeds.
-
-For CPU-only comparisons, `cargo test --release --locked -p crusader-sim --test battle
-every_map_builds_and_runs -- --nocapture` prints tick costs and combat totals for all eight maps,
-and `cargo run --release -p crusader-sim --example tick_time -- all 200` times the tick and prints
-a fingerprint of the battle: two builds with the same fingerprint fought it alike to the bit.
-A last argument sets the threads. Servers and browsers must agree as well: build the example for
-`wasm32-wasip1` and run it with `node scripts/run-wasi.mjs <tick_time.wasm> all 200`.
-
-The window and captures share the graphics presets in `display::configure`.
-The camera follows a mounted soldier from farther back to keep the rider and the road visible.
-In third person, allies fade when they pass between the camera and your soldier.
-Distant ridges grow from the terrain boundary in `atmosphere.rs`. New maps use the same
-boundary samples and coastline without extending the collision mesh. The daylight cloud
-layer is a textured cap above the camera. The engine's physical sky lights the scene.
-
-Every class is one model from `art/figures` with its arms and shield, on one skeleton; unused arms
-are scaled away. `cue.rs` in the simulation tells what each soldier does as a `puppet::Cue`,
-`crusader-melee` answers with one matrix a joint, and all parts of the figure share them. The
-models and their textures are compiled into the program. Parts are named by material, and
-`figures::wardrobe` says what each material is. Detail falls at 9 and 26 m (further on larger
-screens); beyond that, poses are refreshed every second to fifth frame. In first person the head
-is left out and the arms are carried higher (`Puppet::raised`); the blows stay where they strike.
-Bodies keep the pose they come to rest in. Check new gear with `--view lineup`, close up with
-`--class`, and in a moving battle.
-
-A window that is hidden, minimised or on a locked or blanked screen is throttled by the
-compositor (GNOME gives it about one frame a second); the game pauses with it. Measure frame
-cost with `--bench`, or turn on the frame counter in the options while playing.
+- [docs/development.md](docs/development.md): screenshots and benchmarks, comparing battles between
+  builds, how soldiers are drawn, and how to add a field or a control.
+- [docs/configuration.md](docs/configuration.md): every environment variable.
+- [web/README.md](web/README.md): the browser game and the greybox.
 
 ## Credits
 
@@ -348,14 +276,3 @@ Ground, masonry and rock surfaces: Poly Haven (CC0). Combat sounds: Kenney's Imp
 OpenGameArt's RPG Sound Pack and Battle Sound Effects, StumpyStrust's horn (all CC0). Fonts:
 Noto Serif (OFL). Figures: made in this repository on MakeHuman's base mesh and skin texture (CC0), moved by recordings of the CMU motion capture database (mocap.cs.cmu.edu, created with funding from NSF EIA-0196217) and Quaternius' Universal Animation Libraries (CC0);
 the horse's rig, gaits and tack: asset-tooling's greyhaven-mounts (CC0).
-
-### Extending battle controls
-
-Add an action with a stable ID and default inputs to its group in
-`crates/crusader-client/src/bindings.rs`. Read it with `pressed` for a single command or
-`held` for continuous input. The editor uses the same registry. In HUD and training
-text, pass placeholders such as `{guard}` to `Bindings::hints` to show the current primary
-binding. Keep slot order stable so saved profiles still refer to the same controls.
-
-Use `--view first`, `--view map` or `--view menu --page controls` with `--screenshot`
-to inspect the three views.

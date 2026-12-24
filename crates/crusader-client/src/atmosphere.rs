@@ -157,7 +157,7 @@ impl CloudBank {
             ((elevation - 3.) / 26.).clamp(0., 1.),
         );
         let transform = Mat4::from_translation(eye) * Mat4::from_rotation_y(time * 0.0007);
-        crate::game::inst(self.mesh, self.material, transform, tint, false)
+        crate::view::inst(self.mesh, self.material, transform, tint, false)
     }
 }
 

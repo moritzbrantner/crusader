@@ -13,6 +13,7 @@ path = "src/main.rs"
 
 [dependencies]
 crusader-sim.workspace = true
+crusader-cues.workspace = true
 crusader-melee.workspace = true
 render-engine.workspace = true
 glam.workspace = true

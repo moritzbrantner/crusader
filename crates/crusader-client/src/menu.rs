@@ -9,7 +9,9 @@ use winit::keyboard::KeyCode;
 use crusader_sim::Team;
 use crusader_sim::maps::{self, MapId};
 
-use crate::game::{ARMY_SIZES, DIFFICULTIES, HOURS, Input, MenuState};
+use crate::daylight::HOURS;
+use crate::game::{ARMY_SIZES, DIFFICULTIES, MenuState};
+use crate::input::Input;
 use crate::settings::{Options, Quality};
 use crate::ui::{Align, Font, Fonts, Ui, rgba};
 
