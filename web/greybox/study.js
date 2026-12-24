@@ -115,8 +115,9 @@ export class Study {
       this.go("rest");
     }
     // For a stab the mouse only goes up a little before the button goes down.
-    const up =
-      stab && this.high() && (this.act === "rest" || this.t < 0.02) ? 0.3 : 0;
+    const begins =
+      this.act === "rest" || (this.act === "wind" && this.t < 0.02);
+    const up = stab && this.high() && begins ? 0.3 : 0;
     if (this.act !== "wind") return [0, 0, up];
     return stab ? [4, 0, up] : [1, this.side[0] * 0.3, this.side[1] * 0.3];
   }
