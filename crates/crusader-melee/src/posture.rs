@@ -83,7 +83,7 @@ impl Fighter {
             let gap = match self.kit.grip {
                 Grip::Pole => -0.5,
                 // As far down the haft as there is haft to hold.
-                _ => (self.kit.butt * 0.75).clamp(0.2, 0.42),
+                _ => (self.kit.butt * 0.75).clamp(0.2, 0.24),
             };
             // The leading hand lets the shaft run through it, the other is held by the pommel.
             slide = Some(if gap < 0.0 {
