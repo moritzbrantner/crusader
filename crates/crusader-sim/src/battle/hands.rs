@@ -1,0 +1,200 @@
+//! What a soldier's hands do from tick to tick: winding, striking, guarding, drawing, loading.
+
+use glam::Vec3;
+
+use super::{Battle, Event};
+use crate::soldier::*;
+
+impl Battle {
+    /// The action state machine of soldier `i`.
+    pub(super) fn act(&mut self, i: usize, dt: f32) {
+        let mut s = self.soldiers.arms(i);
+        if !s.vitals.alive {
+            return;
+        }
+        let c = *s.controls;
+        let info = s.role.info();
+        let stats = s.role.melee();
+        let mut action = s.hands.action;
+        let wield = s.hands.wield;
+        let pos = s.motion.pos;
+        let mut quiver = *s.quiver;
+        let mut fire = None;
+        let mut start_swing = None;
+        let mut kick_now = false;
+        let mut switch_to = None;
+        match &mut action {
+            Action::Idle => {
+                if c.switch_weapon && info.ranged.is_some() {
+                    action = Action::Switch { t: 0.0 };
+                } else if wield == Wield::Ranged {
+                    if !quiver.loaded && quiver.ammo == 0 {
+                        action = Action::Switch { t: 0.0 };
+                    } else if !quiver.loaded {
+                        let r = ranged_stats(info.ranged.unwrap_or(RangedWeapon::CompositeBow));
+                        action = Action::Reload {
+                            t: 0.0,
+                            dur: r.reload,
+                        };
+                    } else if c.attack {
+                        action = Action::Aim { t: 0.0 };
+                    } else if c.kick {
+                        action = Action::Kick {
+                            t: 0.0,
+                            done: false,
+                        };
+                    }
+                } else if c.block {
+                    action = Action::Block {
+                        dir: c.block_dir.unwrap_or(AttackDir::Overhead),
+                        t: 0.0,
+                    };
+                } else if c.attack {
+                    let dir = valid_dir(stats, c.attack_dir.unwrap_or(AttackDir::Right));
+                    action = Action::Ready { dir, t: 0.0 };
+                } else if c.kick {
+                    action = Action::Kick {
+                        t: 0.0,
+                        done: false,
+                    };
+                }
+            }
+            Action::Ready { dir, t } => {
+                *t += dt;
+                if c.block && *t < stats.windup * 0.9 {
+                    // A feint: abandon the blow and block.
+                    action = Action::Block {
+                        dir: c.block_dir.unwrap_or(AttackDir::Overhead),
+                        t: 0.0,
+                    };
+                } else if !c.attack && *t >= stats.windup {
+                    start_swing = Some(*dir);
+                }
+            }
+            Action::Swing { t, .. } => {
+                *t += dt;
+                if *t >= stats.swing {
+                    action = Action::Recover {
+                        t: 0.0,
+                        dur: stats.recover,
+                        dir: AttackDir::Right,
+                        bounced: false,
+                    };
+                }
+            }
+            Action::Recover { t, dur, .. } => {
+                *t += dt;
+                if *t >= *dur {
+                    action = Action::Idle;
+                }
+            }
+            Action::Block { dir, t } => {
+                *t += dt;
+                if let Some(d) = c.block_dir {
+                    *dir = d;
+                }
+                if !c.block {
+                    action = Action::Idle;
+                } else if c.attack && *t > 0.15 {
+                    let d = valid_dir(stats, c.attack_dir.unwrap_or(AttackDir::Right));
+                    action = Action::Ready { dir: d, t: 0.0 };
+                }
+            }
+            Action::Stagger { t, dur } => {
+                *t += dt;
+                if *t >= *dur {
+                    action = Action::Idle;
+                }
+            }
+            Action::Kick { t, done } => {
+                *t += dt;
+                if *t >= 0.16 && !*done {
+                    *done = true;
+                    kick_now = true;
+                }
+                if *t >= 0.5 {
+                    action = Action::Idle;
+                }
+            }
+            Action::Aim { .. } | Action::Reload { .. } if c.switch_weapon => {
+                action = Action::Switch { t: 0.0 };
+            }
+            Action::Aim { t } => {
+                *t += dt;
+                let r = ranged_stats(info.ranged.unwrap_or(RangedWeapon::CompositeBow));
+                let min = match info.ranged {
+                    Some(RangedWeapon::Crossbow) => r.draw,
+                    _ => r.draw * 0.35,
+                };
+                if !c.attack {
+                    if *t >= min {
+                        let draw = (*t / r.draw).min(1.0);
+                        fire = Some((r, draw, *t));
+                        action = Action::Reload {
+                            t: 0.0,
+                            dur: r.reload,
+                        };
+                    } else {
+                        action = Action::Idle;
+                    }
+                } else if c.block {
+                    action = Action::Idle;
+                }
+            }
+            Action::Reload { t, dur } => {
+                *t += dt;
+                if *t >= *dur {
+                    action = Action::Idle;
+                    quiver.loaded |= quiver.ammo > 0;
+                }
+            }
+            Action::Switch { t } => {
+                *t += dt;
+                if *t >= 0.55 {
+                    action = Action::Idle;
+                    switch_to = Some(match wield {
+                        Wield::Melee => Wield::Ranged,
+                        Wield::Ranged => Wield::Melee,
+                    });
+                }
+            }
+        }
+        if let Some(dir) = start_swing {
+            action = Action::Swing {
+                dir,
+                t: 0.0,
+                hit: false,
+            };
+            self.events.push(Event::Swing {
+                soldier: i,
+                pos: pos + Vec3::Y * 1.4,
+                heavy: stats.two_handed || dir == AttackDir::Overhead,
+            });
+        }
+        s.hands.action = action;
+        *s.quiver = quiver;
+        if let Some(w) = switch_to {
+            s.hands.wield = w;
+        }
+        if let Some((r, draw, held)) = fire {
+            self.fire(i, r, draw, held);
+        }
+        if kick_now {
+            self.kick(i);
+        }
+    }
+}
+
+fn valid_dir(stats: MeleeStats, want: AttackDir) -> AttackDir {
+    if stats.damage[want.index()] > 0.0 {
+        return want;
+    }
+    // Weapons that cannot strike so fall back to their best blow.
+    if stats.damage[AttackDir::Thrust.index()] > 0.0
+        && matches!(want, AttackDir::Left | AttackDir::Right)
+    {
+        AttackDir::Thrust
+    } else {
+        AttackDir::Overhead
+    }
+}

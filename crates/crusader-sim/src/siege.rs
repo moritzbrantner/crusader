@@ -2,8 +2,9 @@
 use crate::maths::Exact;
 use crate::{
     Team,
-    battle::{CapturePoint, team_index},
+    battle::{Battle, CapturePoint, Event, team_index},
     layout::{Layout, PropKind},
+    soldier::{BodyPart, DamageType},
 };
 use glam::Vec3;
 
@@ -157,5 +158,126 @@ impl Battery {
                 wait: 0.,
             },
         ))
+    }
+}
+
+impl Battle {
+    pub fn has_battery(&self) -> bool {
+        self.battery.is_some()
+    }
+
+    pub fn siege_aim(&self, soldier: usize, yaw: f32) -> Option<Aim> {
+        self.battery
+            .as_ref()?
+            .aim(self.time, &self.points, self.soldiers.get(soldier)?, yaw)
+    }
+
+    pub fn fire_engine(&mut self, soldier: usize, yaw: f32) {
+        if self.stone.is_none()
+            && self.winner.is_none()
+            && let Some(aim) = self.siege_aim(soldier, yaw)
+            && aim.wait == 0.
+            && let Some(battery) = &mut self.battery
+        {
+            self.stone = Some(battery.launch(self.time, &self.points, aim));
+        }
+    }
+
+    pub(crate) fn bombard(&mut self) {
+        if let Some(stone) = self.stone {
+            if stone.remaining(self.time) > 0. {
+                return;
+            }
+            self.stone = None;
+            self.events.push(Event::StoneImpact { pos: stone.target });
+            for i in 0..self.soldiers.len() {
+                let soldier = self.soldiers.at(i);
+                let pos = soldier.motion.pos;
+                let delta = pos - stone.target;
+                let scale = 1. - delta.length() / stone.radius();
+                if soldier.vitals.alive && scale > 0. {
+                    self.damage(
+                        i,
+                        None,
+                        scale * if stone.heavy { 155. } else { 115. },
+                        BodyPart::Body,
+                        DamageType::Blunt,
+                        pos,
+                        delta.normalize_or(Vec3::Y),
+                        true,
+                        if stone.heavy { "trebuchet" } else { "mangonel" },
+                    );
+                }
+            }
+        } else if let Some(battery) = &mut self.battery {
+            self.stone = battery.fire(self.time, &self.points);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::BattleConfig;
+    use crate::maps::MapId;
+
+    #[test]
+    fn siege_fire_needs_a_secure_camp_and_hits_only_the_marked_ground() {
+        for map in [MapId::Acre, MapId::Jerusalem, MapId::Beirut, MapId::Kerak] {
+            let mut b = Battle::new(BattleConfig {
+                map,
+                ..Default::default()
+            });
+            let camp = b
+                .points
+                .iter()
+                .position(|p| p.name.contains("Camp"))
+                .unwrap();
+            let enemy = 1 - team_index(b.points[camp].owner.unwrap());
+            b.points[camp].counts[enemy] = 1;
+            b.points[1].counts[enemy] = 2;
+            b.time = 20.;
+            b.bombard();
+            assert!(b.stone.is_none());
+            b.points[camp].counts[enemy] = 0;
+            b.time += 2.;
+            b.bombard();
+            let stone = b.stone.unwrap_or_else(|| panic!("no battery on {map:?}"));
+            assert_eq!(stone.target, b.points[1].pos);
+            assert!(stone.position(b.time + 2.).y > stone.target.y);
+            b.soldiers.at_mut(1).motion.pos = stone.target;
+            b.soldiers.at_mut(2).motion.pos = stone.target + Vec3::X * 10.;
+            let safe = b.soldiers.at(2).vitals.health;
+            b.time += stone.flight();
+            b.bombard();
+            assert!(b.stone.is_none());
+            assert!(b.soldiers.at(1).vitals.hurt_t == 0.);
+            assert_eq!(b.soldiers.at(2).vitals.health, safe);
+        }
+    }
+
+    #[test]
+    fn operating_an_engine_requires_a_nearby_crew_and_respects_the_reload() {
+        let mut b = Battle::new(BattleConfig {
+            map: MapId::Acre,
+            ..Default::default()
+        });
+        let operator = 1;
+        for kind in [PropKind::Trebuchet, PropKind::Mangonel] {
+            let engine = b.layout.props.iter().find(|p| p.kind == kind).unwrap().pos;
+            let target = b.points[1].pos;
+            let offset = engine - target;
+            let yaw = offset.x.angle(offset.z);
+            b.soldiers.at_mut(operator).motion.pos = engine + Vec3::X * 12.;
+            assert!(b.siege_aim(operator, yaw).is_none());
+            b.soldiers.at_mut(operator).motion.pos = engine + Vec3::X * 2.;
+            b.fire_engine(operator, yaw);
+            let stone = b.stone.take().expect("within reach and aimed at breach");
+            assert_eq!(stone.heavy, kind == PropKind::Trebuchet);
+            assert_eq!(stone.target, target);
+            b.fire_engine(operator, yaw);
+            assert!(b.stone.is_none());
+            b.time += 20.;
+        }
     }
 }
