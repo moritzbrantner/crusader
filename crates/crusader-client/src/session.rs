@@ -457,9 +457,9 @@ fn handle_events(s: &mut Session, assets: &mut Assets, world: &mut World) {
             d.observe(&s.battle, &e);
         }
         let soldier = |i: usize| s.battle.soldiers.at(i);
-        let away = |from: usize, to: usize| {
-            (soldier(to).motion.pos - soldier(from).motion.pos).normalize_or_zero()
-        };
+        for (i, way) in crusader_cues::jolts(&s.battle, &e) {
+            assets.figures.jolt(i, way);
+        }
         match e {
             Event::Hit {
                 attacker,
@@ -467,13 +467,8 @@ fn handle_events(s: &mut Session, assets: &mut Assets, world: &mut World) {
                 pos,
                 damage,
                 ranged,
-                part,
                 ..
             } => {
-                if part != BodyPart::Horse {
-                    let push = away(attacker, victim) * (damage * 0.045).min(2.2);
-                    assets.figures.jolt(victim, push);
-                }
                 Effects::burst(world, assets.fx.blood, (damage * 0.6) as u32 + 6, pos);
                 if attacker == player {
                     s.hit_marker = 0.25;
@@ -496,9 +491,6 @@ fn handle_events(s: &mut Session, assets: &mut Assets, world: &mut World) {
                 defender,
                 parry,
             } => {
-                let way = away(attacker, defender);
-                assets.figures.jolt(defender, way * 0.8);
-                assets.figures.jolt(attacker, way * -0.7);
                 if defender == player && parry {
                     s.guard_feedback = Some(("Parry · Counter now", 0.85));
                 } else if attacker == player {
@@ -516,13 +508,7 @@ fn handle_events(s: &mut Session, assets: &mut Assets, world: &mut World) {
                 Effects::burst(world, assets.fx.dust, 3, pos);
                 s.cues.push(Cue::Clang(pos));
             }
-            Event::Kick {
-                attacker,
-                victim,
-                pos,
-            } => {
-                let push = away(attacker, victim) * 1.6;
-                assets.figures.jolt(victim, push);
+            Event::Kick { pos, .. } => {
                 s.cues.push(Cue::Kick(pos));
             }
             Event::Shot { pos, bolt, .. } => s.cues.push(if bolt {

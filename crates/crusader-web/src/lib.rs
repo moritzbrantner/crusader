@@ -234,36 +234,9 @@ impl Game {
             b.spawn_player(b.player_class, b.points.len());
         }
         b.tick();
-        let soldiers = &b.soldiers;
-        let between = |from: usize, to: usize| {
-            (soldiers.at(to).motion.pos - soldiers.at(from).motion.pos).normalize_or_zero()
-        };
-        for e in b.events.drain(..) {
-            match e {
-                Event::Hit {
-                    attacker,
-                    victim,
-                    damage,
-                    part,
-                    ..
-                } if part != BodyPart::Horse => {
-                    let way = between(attacker, victim);
-                    self.figures.jolt(victim, way * (damage * 0.045).min(2.2));
-                }
-                Event::Blocked {
-                    attacker, defender, ..
-                } => {
-                    let way = between(attacker, defender);
-                    self.figures.jolt(defender, way * 0.8);
-                    self.figures.jolt(attacker, way * -0.7);
-                }
-                Event::Kick {
-                    attacker, victim, ..
-                } => {
-                    let way = between(attacker, victim);
-                    self.figures.jolt(victim, way * 1.6);
-                }
-                _ => {}
+        for e in std::mem::take(&mut b.events) {
+            for (i, way) in crusader_cues::jolts(b, &e) {
+                self.figures.jolt(i, way);
             }
             let item = match e {
                 Event::Hit {

@@ -5,7 +5,7 @@
 use crate::wgpu;
 use std::collections::HashMap;
 
-use glam::{Mat4, Quat, Vec2, Vec3, Vec4};
+use glam::{Mat4, Quat, Vec3, Vec4};
 use render_engine::material::{
     DetailNormal, Sampler, SpecularAntiAliasing, StandardMaterial, TextureData,
 };
@@ -14,9 +14,10 @@ use render_engine::world::{
     Appearance, Instance, MaterialId, MeshId, ShadowCasting, SkinId, World,
 };
 
-use crusader_melee::puppet::{self, Cue, Hold, Puppet, Show};
+use crusader_cues::{self as cues, Stand};
+use crusader_melee::puppet::{self, Cue, Puppet, Show};
 use crusader_sim::Battle;
-use crusader_sim::army::{Fighter, Soldier};
+use crusader_sim::army::Soldier;
 use crusader_sim::battle::Corpse;
 use crusader_sim::soldier::*;
 
@@ -468,84 +469,9 @@ impl Horse {
     }
 }
 
-fn side(d: AttackDir) -> (Vec2, bool) {
-    match d {
-        AttackDir::Left => (Vec2::NEG_X, false),
-        AttackDir::Right => (Vec2::X, false),
-        AttackDir::Overhead => (Vec2::Y, false),
-        AttackDir::Thrust => (Vec2::NEG_Y, true),
-    }
-}
-
-/// How each weapon is held and how far it reaches from the fist; as modelled in
-/// art/figures/dress.py.
-fn hold(w: MeleeWeapon) -> (Hold, f32) {
-    match w {
-        MeleeWeapon::ArmingSword => (Hold::One, 0.86),
-        MeleeWeapon::Falchion | MeleeWeapon::Mace => (Hold::One, 0.72),
-        MeleeWeapon::Sabre => (Hold::One, 0.84),
-        MeleeWeapon::Dagger => (Hold::One, 0.4),
-        MeleeWeapon::GreatSword => (Hold::Two, 1.12),
-        MeleeWeapon::BeardedAxe => (Hold::Two, 0.92),
-        MeleeWeapon::Spear => (Hold::Pole, 1.55),
-        MeleeWeapon::Lance => (Hold::Pole, 3.0),
-    }
-}
-
-/// What a soldier is doing, `late` seconds before the simulation's last word on it.
-fn show(s: Fighter<'_>, late: f32) -> Show {
-    let stats = s.role.melee();
-    let since = |t: f32| (t - late).max(0.0);
-    if let Some((_, tip)) = s.lance_world() {
-        let back = Quat::from_rotation_y(-s.motion.yaw);
-        let tip = back * (tip - s.motion.pos) - Vec3::Y * s.saddle.rise();
-        return Show::Couched { tip };
-    }
-    match s.hands.action {
-        Action::Ready { dir, t } => {
-            let u = (since(t) / stats.windup).min(1.0);
-            let (hilt, tip) = blade(dir, BladePhase::Ready(u), stats.reach);
-            let (side, thrust) = side(dir);
-            Show::Wind {
-                side,
-                thrust,
-                blade: (tip - hilt).normalize_or(Vec3::NEG_Z),
-                tip,
-            }
-        }
-        Action::Swing { dir, t, .. } => {
-            let u = (since(t) / stats.swing).min(1.0);
-            let (hilt, tip) = blade(dir, BladePhase::Swing(u), stats.reach);
-            let (side, thrust) = side(dir);
-            Show::Strike {
-                side,
-                thrust,
-                blade: (tip - hilt).normalize_or(Vec3::NEG_Z),
-                tip,
-                u,
-            }
-        }
-        Action::Recover { t, dur, .. } => Show::Recover { u: since(t) / dur },
-        Action::Block { dir, .. } => Show::Guard {
-            side: side(dir).0 * if dir == AttackDir::Thrust { 0.6 } else { 1.0 },
-        },
-        Action::Kick { t, .. } => Show::Kick { u: since(t) / 0.5 },
-        Action::Stagger { t, dur } => Show::Stagger { u: since(t) / dur },
-        Action::Aim { t } => Show::Aim {
-            draw: s
-                .role
-                .info()
-                .ranged
-                .map_or(1.0, |r| (since(t) / ranged_stats(r).draw).min(1.0)),
-        },
-        Action::Reload { t, dur } => Show::Reload { u: since(t) / dur },
-        Action::Idle | Action::Switch { .. } => Show::Idle,
-    }
-}
-
 /// The cue for a living soldier, between the last two ticks.
 fn cue(s: Soldier<'_>, v: &View, own: bool) -> Cue {
-    let (m, info) = (s.motion, s.info());
+    let m = s.motion;
     let turned = (m.yaw - m.prev_yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU)
         - std::f32::consts::PI;
     let (yaw, pitch) = if own {
@@ -553,28 +479,18 @@ fn cue(s: Soldier<'_>, v: &View, own: bool) -> Cue {
     } else {
         (m.prev_yaw + turned * v.alpha, m.pitch)
     };
-    let (hold, length) = hold(info.melee);
-    Cue {
+    let at = Stand {
         pos: m.prev_pos.lerp(m.pos, v.alpha),
-        vel: m.vel,
         yaw,
         pitch,
-        grounded: m.grounded,
-        hold,
-        length,
-        shield: info.shield.is_some() && s.vitals.shield_hp > 0.0,
-        ranged: (s.hands.wield == Wield::Ranged)
-            .then(|| info.ranged == Some(RangedWeapon::Crossbow)),
-        loaded: s.quiver.loaded,
-        mount: s.saddle.mount.map(|m| (m.heading, m.speed, m.gait)),
-        show: show(s.fighter(), (1.0 - v.alpha) * v.step),
-    }
+    };
+    cues::cue(s, at, (1.0 - v.alpha) * v.step)
 }
 
 /// The cue for a body nobody saw fall.
 fn lying(c: &Corpse) -> Cue {
     let info = class_info(c.class);
-    let (hold, length) = hold(info.melee);
+    let (hold, length) = cues::hold(info.melee);
     Cue {
         pos: c.pos,
         vel: Vec3::ZERO,
