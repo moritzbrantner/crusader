@@ -6,7 +6,7 @@ The browser client's environment art, from source to `crates/crusader-client/ass
 python3 fetch.py       # CC0 sources into ~/.cache/crusader-art (91 MB; CRUSADER_ART_CACHE moves it)
 python3 textures.py    # graded texture layers and manifest.json
 python3 foliage.py     # the leaf atlas
-heavy --gpu blender -b --factory-startup --python kit.py   # the kit, uncompressed, in the cache
+blender -b --factory-startup --python kit.py   # the kit, uncompressed, in the cache
 ./pack.sh              # quantised and meshopt-compressed kit.glb (glTF-Transform 4.5)
 ```
 
@@ -34,7 +34,7 @@ times. Build `web/dist` first.
 
 ```sh
 echo '[{"name":"acre","map":2,"light":1,"empty":true,"eye":[-52,1.7,-48],"look":[-70,2.5,-66]}]' > /tmp/s.json
-PLAYWRIGHT=/path/to/node_modules/playwright heavy --gpu node viewer/shots.mjs /tmp/out /tmp/s.json
+PLAYWRIGHT=/path/to/node_modules/playwright node viewer/shots.mjs /tmp/out /tmp/s.json
 ```
 
 Heights in `eye` and `look` are above the ground. `emit` throws effects, `bench` measures.
