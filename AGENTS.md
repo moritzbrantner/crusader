@@ -6,6 +6,7 @@ A first-person battle game of the crusades for desktop and browser. The README h
 
 - `crusader-sim` owns the battle: maps, soldiers, orders, capture, tickets and the wire format. It draws nothing and reads no input.
 - `crusader-melee` owns hand-to-hand combat, the skeleton and the puppets. The blade the simulation strikes with is the blade that is drawn.
+- `crusader-cues` turns a soldier of the simulation into the cue a puppet is posed by. Desktop and browser both use it.
 - `crusader-server` hosts a battle on `game-server`. `crusader-client`, `crusader-web`, `crusader-greybox` and `web/` present it and pass input. They decide no fight.
 - The simulation is deterministic, also with several threads. `crates/crusader-sim/tests/determinism.rs` checks it. Use `maths::Exact`; `clippy.toml` refuses the standard library's trigonometry and `Quat` rotation in this crate.
 - A change to `crusader_sim::wire` raises the wire version. Client and server of different versions cannot play together.

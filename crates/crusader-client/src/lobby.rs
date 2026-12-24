@@ -10,7 +10,8 @@ use winit::keyboard::KeyCode;
 use crusader_server::query::Found;
 use crusader_sim::maps;
 
-use crate::game::{ARMY_SIZES, DIFFICULTIES, Input, MenuState};
+use crate::game::{ARMY_SIZES, DIFFICULTIES, MenuState};
+use crate::input::Input;
 use crate::menu::{Action, Context, Page};
 use crate::ui::{Align, Font, Fonts, Ui, rgba};
 
@@ -677,7 +678,7 @@ pub fn loading(
 }
 
 /// The deployment lobby reflects actual human slots as snapshots arrive.
-pub fn roster(ui: &mut Ui, world: &mut World, fonts: &mut Fonts, s: &crate::game::Session) {
+pub fn roster(ui: &mut Ui, world: &mut World, fonts: &mut Fonts, s: &crate::session::Session) {
     let b = &s.battle;
     let k = ui.scale;
     let pos = Vec2::new(ui.size.x * 0.5 + 255. * k, 222. * k);

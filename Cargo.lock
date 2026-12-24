@@ -768,6 +768,7 @@ name = "crusader-client"
 version = "0.4.0-beta.2"
 dependencies = [
  "bytemuck",
+ "crusader-cues",
  "crusader-melee",
  "crusader-server",
  "crusader-sim",
@@ -787,6 +788,15 @@ dependencies = [
  "settings-core",
  "web-time",
  "winit",
+]
+
+[[package]]
+name = "crusader-cues"
+version = "0.4.0-beta.2"
+dependencies = [
+ "crusader-melee",
+ "crusader-sim",
+ "glam 0.34.4",
 ]
 
 [[package]]
@@ -835,6 +845,7 @@ dependencies = [
 name = "crusader-web"
 version = "0.4.0-beta.2"
 dependencies = [
+ "crusader-cues",
  "crusader-melee",
  "crusader-sim",
  "glam 0.34.4",
