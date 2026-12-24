@@ -63,8 +63,9 @@ pub struct Cue {
     pub pitch: f32,
     pub grounded: bool,
     pub hold: Hold,
-    /// From the fist to the point, metres.
+    /// From the fist to the point, and to the end behind it, metres.
     pub length: f32,
+    pub butt: f32,
     /// The shield on his left arm.
     pub shield: Option<Board>,
     /// A missile weapon in hand: true for a crossbow.
@@ -436,7 +437,7 @@ impl Puppet {
             elbow,
             firm,
             length: if c.ranged.is_none() { c.length } else { 0.0 },
-            butt: 0.0,
+            butt: c.butt,
             board: c
                 .shield
                 .filter(|_| c.ranged.is_none())
@@ -525,6 +526,7 @@ mod tests {
             grounded: true,
             hold: Hold::One,
             length: 0.86,
+            butt: 0.13,
             shield: Some(Board::Kite),
             ranged: None,
             loaded: true,

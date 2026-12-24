@@ -442,7 +442,7 @@ impl Figure {
 
 /// The butt and point of a weapon in a fist.
 pub fn weapon(fist: Vec3, blade: Vec3, length: f32, butt: f32) -> Option<[Vec3; 2]> {
-    (length > 0.0).then(|| [fist - blade * (butt + 0.05), fist + blade * length])
+    (length > 0.0).then(|| [fist - blade * butt.max(0.06), fist + blade * length])
 }
 
 /// The figure a posed body makes.

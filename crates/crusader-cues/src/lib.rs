@@ -31,6 +31,7 @@ pub fn cue(s: Soldier<'_>, at: Stand, late: f32) -> Cue {
         grounded: s.motion.grounded,
         hold,
         length,
+        butt: s.melee().butt,
         shield: board(info).filter(|_| s.vitals.shield_hp > 0.0),
         ranged: (s.hands.wield == Wield::Ranged)
             .then(|| info.ranged == Some(RangedWeapon::Crossbow)),

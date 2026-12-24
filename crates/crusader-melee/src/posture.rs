@@ -22,6 +22,7 @@ impl Fighter {
             grounded: true,
             hold: Hold::One,
             length: self.kit.blade,
+            butt: self.kit.butt,
             shield: None,
             ranged: Some(bow.crossbow),
             loaded: self.loaded,

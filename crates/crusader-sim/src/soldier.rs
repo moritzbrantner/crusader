@@ -200,6 +200,8 @@ pub struct MeleeStats {
     pub name: &'static str,
     /// From the fist to the point, metres; as modelled in art/figures/dress.py.
     pub length: f32,
+    /// How far it sticks out behind the hand, as modelled.
+    pub butt: f32,
     /// Shortest wind-up before a blow can be released, seconds.
     pub windup: f32,
     /// Duration of the blow itself.
@@ -272,6 +274,7 @@ pub fn melee_stats(w: MeleeWeapon) -> MeleeStats {
         MeleeWeapon::ArmingSword => MeleeStats {
             name: "Arming sword",
             length: 0.86,
+            butt: 0.13,
             windup: 0.30,
             swing: 0.34,
             recover: 0.28,
@@ -285,6 +288,7 @@ pub fn melee_stats(w: MeleeWeapon) -> MeleeStats {
         MeleeWeapon::Falchion => MeleeStats {
             name: "Falchion",
             length: 0.72,
+            butt: 0.12,
             windup: 0.28,
             swing: 0.30,
             recover: 0.26,
@@ -298,6 +302,7 @@ pub fn melee_stats(w: MeleeWeapon) -> MeleeStats {
         MeleeWeapon::Sabre => MeleeStats {
             name: "Sabre",
             length: 0.84,
+            butt: 0.11,
             windup: 0.26,
             swing: 0.30,
             recover: 0.24,
@@ -311,6 +316,7 @@ pub fn melee_stats(w: MeleeWeapon) -> MeleeStats {
         MeleeWeapon::Spear => MeleeStats {
             name: "Spear",
             length: 1.55,
+            butt: 1.00,
             windup: 0.30,
             swing: 0.32,
             recover: 0.32,
@@ -324,6 +330,7 @@ pub fn melee_stats(w: MeleeWeapon) -> MeleeStats {
         MeleeWeapon::Mace => MeleeStats {
             name: "Flanged mace",
             length: 0.72,
+            butt: 0.14,
             windup: 0.32,
             swing: 0.34,
             recover: 0.30,
@@ -337,6 +344,7 @@ pub fn melee_stats(w: MeleeWeapon) -> MeleeStats {
         MeleeWeapon::GreatSword => MeleeStats {
             name: "Great sword",
             length: 1.12,
+            butt: 0.29,
             windup: 0.42,
             swing: 0.42,
             recover: 0.38,
@@ -350,6 +358,7 @@ pub fn melee_stats(w: MeleeWeapon) -> MeleeStats {
         MeleeWeapon::BeardedAxe => MeleeStats {
             name: "Bearded axe",
             length: 0.92,
+            butt: 0.42,
             windup: 0.40,
             swing: 0.40,
             recover: 0.36,
@@ -363,6 +372,7 @@ pub fn melee_stats(w: MeleeWeapon) -> MeleeStats {
         MeleeWeapon::Dagger => MeleeStats {
             name: "Dagger",
             length: 0.40,
+            butt: 0.09,
             windup: 0.2,
             swing: 0.24,
             recover: 0.18,
@@ -376,6 +386,7 @@ pub fn melee_stats(w: MeleeWeapon) -> MeleeStats {
         MeleeWeapon::Lance => MeleeStats {
             name: "Lance",
             length: 3.00,
+            butt: 0.66,
             windup: 0.35,
             swing: 0.34,
             recover: 0.4,

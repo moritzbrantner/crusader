@@ -499,6 +499,7 @@ fn lying(c: &Corpse) -> Cue {
         grounded: true,
         hold,
         length,
+        butt: melee_stats(info.melee).butt,
         shield: cues::board(info),
         ranged: None,
         loaded: false,

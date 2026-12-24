@@ -68,7 +68,7 @@ impl Watch {
             cue.length
         };
         let mut touched = false;
-        let mut man = figure(b, length, 0.0, both, board);
+        let mut man = figure(b, length, cue.butt, both, board);
         man.horse = cue
             .mount
             .map(|(heading, ..)| horse(cue.pos, Quat::from_rotation_y(heading)));
@@ -128,6 +128,7 @@ fn watch(weapon: MeleeWeapon, board: Option<Board>, man: Man) -> Watch {
         grounded: true,
         hold: crusader_cues::hold(weapon).0,
         length: stats.length,
+        butt: stats.butt,
         shield: board,
         ranged: crossbow,
         loaded: true,
