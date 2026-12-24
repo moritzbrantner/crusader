@@ -197,7 +197,7 @@ impl Drill {
         let count =
             STANCES.len() + GUARDS * RAISES + (usize::from(slashes) + usize::from(stabs)) * MOVES;
         let body = from.get(7..7 + count * NUMBERS * 2)?;
-        let mut poses = body.chunks_exact(NUMBERS * 2).map(|p| {
+        let mut poses = body.as_chunks::<{ NUMBERS * 2 }>().0.iter().map(|p| {
             let x = std::array::from_fn(|k| {
                 f32::from(i16::from_le_bytes([p[k * 2], p[k * 2 + 1]])) / FINE
             });
@@ -230,7 +230,7 @@ const FINE: f32 = 10_000.0;
 fn numbers(p: &Upper) -> [f32; NUMBERS] {
     let mut x = [0.0; NUMBERS];
     x[..4].copy_from_slice(&p.trunk.to_array());
-    for (a, x) in p.arms.iter().zip(x[4..].chunks_exact_mut(11)) {
+    for (a, x) in p.arms.iter().zip(x[4..].as_chunks_mut::<11>().0) {
         x[..2].copy_from_slice(&a.collar);
         x[2..6].copy_from_slice(&a.shoulder.to_array());
         x[6..].copy_from_slice(&[a.flex, a.roll, a.bend, a.tilt, a.slant]);

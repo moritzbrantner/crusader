@@ -155,9 +155,9 @@ pub fn possible(at: f32, riding: bool) -> f32 {
 fn between(side: Vec2) -> (usize, usize, f32) {
     let at = clock(side);
     let n = STROKES.len();
-    for a in 0..n {
+    for (a, one) in STROKES.iter().enumerate() {
         let b = (a + 1) % n;
-        let (from, wide) = (STROKES[a].side, round(STROKES[a].side, STROKES[b].side));
+        let (from, wide) = (one.side, round(one.side, STROKES[b].side));
         let past = round(from, at);
         if past < 0.0 || past >= wide {
             continue;

@@ -183,16 +183,15 @@ impl Moment {
     fn asked(&self) -> Task {
         let mut t = self.task;
         for (e, much) in t.errands.iter_mut().zip(self.minds) {
-            for ask in [
+            let asks = [
                 &mut e.hand,
                 &mut e.blade,
                 &mut e.edge,
                 &mut e.elbow,
                 &mut e.face,
-            ] {
-                if let Some((_, w)) = ask {
-                    *w *= much;
-                }
+            ];
+            for (_, w) in asks.into_iter().flatten() {
+                *w *= much;
             }
         }
         t
@@ -308,8 +307,8 @@ pub fn better(
             for n in 0..FREE {
                 sum.one(n, 0.0, if n == SLIDE { 6.0 } else { 0.8 });
                 sys.b[t * FREE + n] += sum.b[n];
-                for k in 0..=n {
-                    sys.add(t * FREE + n, t * FREE + k, sum.a[n][k]);
+                for (k, x) in sum.a[n][..=n].iter().enumerate() {
+                    sys.add(t * FREE + n, t * FREE + k, *x);
                 }
             }
         }
