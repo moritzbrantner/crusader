@@ -327,10 +327,10 @@ impl Figure {
             .iter()
             .flat_map(|[barrel, neck]| [("horse", barrel), ("horse's neck", neck)])
         {
-            for k in 0..2 {
+            for (k, names) in PARTS.iter().enumerate() {
                 for n in 1..3 {
                     let of = (Of::Arm(k, n), Of::Legs);
-                    meets((PARTS[k][n], name), of, part(k, n), LIMB[n], s);
+                    meets((names[n], name), of, part(k, n), LIMB[n], s);
                 }
             }
             if let Some(line) = steel {
@@ -338,14 +338,14 @@ impl Figure {
             }
         }
         for (name, of, s) in trunk {
-            for k in 0..2 {
+            for (k, names) in PARTS.iter().enumerate() {
                 for n in 0..3 {
                     let (mut a, b) = part(k, n);
                     if n == 0 && name != "head" {
                         // It grows out of the chest.
                         a = a.lerp(b, 0.6);
                     }
-                    meets((PARTS[k][n], name), (Of::Arm(k, n), of), (a, b), LIMB[n], s);
+                    meets((names[n], name), (Of::Arm(k, n), of), (a, b), LIMB[n], s);
                 }
             }
             if let Some(line) = steel {

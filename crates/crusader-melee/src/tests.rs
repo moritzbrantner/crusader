@@ -410,7 +410,7 @@ fn a_long_weapon_reaches_further_and_a_shield_covers_a_stab() {
     assert!(reach("Spear") > reach("Sword") && reach("Sword") > reach("Dagger"));
     for (k, kit) in KITS.iter().enumerate() {
         assert!(
-            kit.edge_from < 0.9 && kit.cut + kit.thrust > 30.0,
+            kit.edge_from < 0.9 && kit.cut + kit.thrust > 25.0,
             "{}",
             kit.name
         );

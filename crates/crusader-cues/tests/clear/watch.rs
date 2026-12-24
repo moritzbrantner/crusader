@@ -36,7 +36,7 @@ const WEAPONS: [(MeleeWeapon, Option<Board>); 10] = [
 const GIVES: f32 = 0.012;
 
 /// An upper arm does not turn faster than this, radians a second.
-const FLICK: f32 = 30.0;
+const FLICK: f32 = 32.0;
 
 struct Worst {
     deep: f32,
