@@ -143,7 +143,7 @@ pub const KITS: [Kit; 16] = [
         weight: 1.55,
         swing: 9.3,
         ready: 8.2,
-        cut: 60.0,
+        cut: 66.0,
         thrust: 16.0,
         splits: 1.9,
         ..SWORD
@@ -158,7 +158,7 @@ pub const KITS: [Kit; 16] = [
         swing: 7.4,
         ready: 7.0,
         cut: 16.0,
-        thrust: 33.0,
+        thrust: 29.0,
         splits: 0.9,
         ..SWORD
     },
@@ -190,7 +190,7 @@ pub const KITS: [Kit; 16] = [
     MACE,
     Kit {
         name: "Mace and shield",
-        cut: 43.0,
+        cut: 48.0,
         swing: 10.2,
         ready: 9.6,
         shield: SHIELD,
@@ -204,7 +204,7 @@ pub const KITS: [Kit; 16] = [
         weight: 1.15,
         swing: 10.2,
         ready: 9.6,
-        cut: 43.0,
+        cut: 50.0,
         thrust: 10.0,
         splits: 1.7,
         shield: SHIELD,
@@ -220,7 +220,7 @@ pub const KITS: [Kit; 16] = [
         swing: 7.2,
         ready: 6.6,
         cut: 10.0,
-        thrust: 24.0,
+        thrust: 18.0,
         splits: 0.8,
         shield: SHIELD,
         ..SWORD
