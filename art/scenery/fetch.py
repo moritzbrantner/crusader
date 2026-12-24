@@ -14,7 +14,9 @@ HERE = Path(__file__).parent
 CACHE = Path(
     sys.argv[1]
     if len(sys.argv) > 1
-    else os.environ.get("CRUSADER_ART_CACHE", Path.home() / ".cache/crusader-art")
+    else os.environ.get(
+        "CRUSADER_ART_CACHE", Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "crusader-art"
+    )
 )
 MAPS = {"diff": ("Diffuse", "jpg"), "nor": ("nor_gl", "jpg"), "disp": ("Displacement", "jpg"), "rough": ("Rough", "jpg"), "ao": ("AO", "jpg")}
 

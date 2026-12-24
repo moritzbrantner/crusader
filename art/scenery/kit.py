@@ -21,7 +21,9 @@ import meshlib
 from meshlib import DYE, LAYER, TAU, Glb, Piece, bake, fbm
 
 HERE = Path(__file__).parent
-CACHE = Path(os.environ.get("CRUSADER_ART_CACHE", Path.home() / ".cache/crusader-art"))
+CACHE = Path(
+    os.environ.get("CRUSADER_ART_CACHE", Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "crusader-art")
+)
 RAW = Path(os.environ.get("CRUSADER_KIT_RAW", CACHE / "kit.raw.glb"))
 ONLY = set(sys.argv[sys.argv.index("--") + 1].split(",")) if "--" in sys.argv else None
 PIECES = {}

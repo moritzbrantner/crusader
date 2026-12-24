@@ -24,6 +24,9 @@ pub const INTERMISSION: f32 = 15.0;
 /// The most people one battle takes.
 pub const MAX_PEOPLE: usize = 64;
 
+/// How many soldiers an army may have in the field.
+pub const ARMY_SIZES: std::ops::RangeInclusive<usize> = 2..=200;
+
 /// Network ticks without a word from a person before their soldier lets go of the controls.
 const SILENCE: u16 = NET_TICK_HZ;
 
@@ -116,8 +119,12 @@ impl BattleHost {
         if rules.maps.is_empty() {
             return Err(failed("no field to fight on"));
         }
-        if !(2..=200).contains(&rules.army_size) {
-            return Err(failed("armies of 2 to 200 soldiers"));
+        if !ARMY_SIZES.contains(&rules.army_size) {
+            return Err(failed(format!(
+                "armies of {} to {} soldiers",
+                ARMY_SIZES.start(),
+                ARMY_SIZES.end()
+            )));
         }
         let battle = new_battle(&rules, 0);
         Ok(Self {

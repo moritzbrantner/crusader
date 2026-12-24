@@ -100,8 +100,8 @@ A dedicated server:
 CRUSADER_NAME="Outremer" CRUSADER_MAPS=acre,jerusalem CRUSADER_ARMY=60 cargo run --release -p crusader-server
 ```
 
-It serves WebTransport on UDP 4433 (`CRUSADER_PORT`) and answers queries on the next port; see
-the top of `crates/crusader-server/src/bin/crusader-server.rs` for every setting. Without
+It serves WebTransport on UDP 4433 (`CRUSADER_PORT`) and answers queries on the next port;
+[docs/configuration.md](docs/configuration.md) lists every setting. Without
 `CRUSADER_CERT_PEM`/`CRUSADER_KEY_PEM` it makes a self-signed certificate whose hash the query
 publishes and clients pin. A game hosted from the client does the same; to play it across the
 internet, forward UDP 4433 and 4434 to the host. The query (`crusader_server::query`) is one
