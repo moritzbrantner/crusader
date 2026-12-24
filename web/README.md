@@ -42,7 +42,7 @@ npm run build
 npm test
 ```
 
-Serve the contents of `web/dist` over HTTP with the WebAssembly MIME type. All URLs are relative to the project path. The Pages workflow builds on main and publishes only this directory. The smoke test runs the compiled WebAssembly and checks a practice hit and conquest movement. Build outside the GPU lock. For browser tests on a shared workstation use `heavy --gpu` around the short browser process.
+Serve the contents of `web/dist` over HTTP with the WebAssembly MIME type. All URLs are relative to the project path. The Pages workflow builds on main and publishes only this directory. The smoke test runs the compiled WebAssembly and checks a practice hit and conquest movement.
 
 The scenery's texture layers are decoded and packed in workers (`texture-worker.js`; the page does it where workers cannot). `npm test` checks the packing and the fallback. To see where a start goes, build `main.js` and `texture-worker.js` with esbuild unminified over a copy of `dist` and record it with render-engine's `scripts/time-tree/run.mjs` and its `scenarios/crusader.mjs`.
 

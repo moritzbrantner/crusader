@@ -1,6 +1,6 @@
 # Crusader
 
-A first-person battle game of the crusades for desktop and browser. The README has the layout, the commands and the camera views for screenshots.
+A first-person battle game of the crusades for desktop and browser. The README has the layout, `docs/development.md` the commands and the camera views for screenshots, `docs/configuration.md` the environment variables.
 
 ## Boundaries
 
