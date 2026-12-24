@@ -53,7 +53,7 @@ fn main() {
             show,
         };
         let cue = |show| going(show, 0.0);
-        rest(weapon, board, &going);
+        rest(weapon, &going);
         let sides = (0..12).map(|k| AttackDir::Slash(Side::from_degrees(k as f32 * 30.0)));
         let stabs = [false, true].map(|high| AttackDir::Stab { high });
         for dir in sides.chain(stabs).filter(|d| stats.able(*d, false) == *d) {
@@ -138,9 +138,8 @@ fn main() {
 }
 
 /// Everything he does besides striking: the same measure over each.
-fn rest(weapon: MeleeWeapon, board: Option<Board>, cue: &dyn Fn(Show, f32) -> Cue) {
-    let _ = (weapon, board);
-    let mut all: Vec<(String, Vec<(Show, f32, usize)>)> = vec![];
+fn rest(weapon: MeleeWeapon, cue: &dyn Fn(Show, f32) -> Cue) {
+    let mut all = vec![];
     for speed in [0.0, 1.4, 3.0, 5.0] {
         all.push((format!("go {speed}"), vec![(Show::Idle, speed, 150)]));
     }
