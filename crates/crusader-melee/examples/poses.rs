@@ -1,6 +1,6 @@
 //! How the fighters carry their arms: the share of a fight in which a joint is out of the range
 //! of a real one, how far the weapon is from where the rules send it, and how fast hands turn.
-//! cargo run --release -p crusader-melee --example poses
+//! cargo run --release -p crusader-melee --example poses -- [Sword]
 use crusader_melee::solid::figure;
 use crusader_melee::upper::Arm;
 use crusader_melee::*;
@@ -10,7 +10,8 @@ fn main() {
     println!(
         "                          shoulder elbow forearm wrist | late (deg, cm)  | hand rad/s"
     );
-    for kit in KITS.iter().filter(|k| !k.lance) {
+    let only = std::env::args().nth(1).unwrap_or_default();
+    for kit in KITS.iter().filter(|k| !k.lance && k.name.contains(&only)) {
         let mut out = [[0.0f32; 4]; 2];
         let mut all = 0.0f32;
         let mut through: Vec<f32> = vec![];

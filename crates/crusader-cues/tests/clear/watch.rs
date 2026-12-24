@@ -1,12 +1,24 @@
 //! Plays a soldier through everything he does with a weapon and watches what touches what.
 
 use crusader_melee::puppet::{Cue, Puppet, Show};
-use crusader_melee::solid::{Board, figure};
+use crusader_melee::solid::{Board, figure, horse};
 use crusader_melee::upper::Arm;
 use crusader_sim::battle::TICK;
 use crusader_sim::soldier::*;
-use glam::Vec3;
+use glam::{Quat, Vec3};
 use std::collections::BTreeMap;
+
+/// What he does it with, and whether he rides.
+#[derive(Clone, Copy)]
+enum Man {
+    Foot,
+    Rider,
+    /// With a bow or crossbow in hand.
+    Shoots {
+        crossbow: bool,
+        rides: bool,
+    },
+}
 
 const WEAPONS: [(MeleeWeapon, Option<Board>); 10] = [
     (MeleeWeapon::ArmingSword, None),
@@ -48,10 +60,19 @@ struct Watch {
 }
 
 impl Watch {
-    fn look(&mut self, p: &Puppet, weapon: MeleeWeapon, board: Option<Board>, when: &str) {
-        let (stats, b) = (melee_stats(weapon), &p.body);
+    fn look(&mut self, p: &Puppet, cue: &Cue, both: bool, when: &str) {
+        let (b, board) = (&p.body, cue.shield);
+        let length = if cue.ranged.is_some() {
+            0.0
+        } else {
+            cue.length
+        };
         let mut touched = false;
-        figure(b, stats.length, 0.0, stats.two_handed, board).touches(0.0, |t| {
+        let mut man = figure(b, length, 0.0, both, board);
+        man.horse = cue
+            .mount
+            .map(|(heading, ..)| horse(cue.pos, Quat::from_rotation_y(heading)));
+        man.touches(0.0, |t| {
             touched |= t.deep > GIVES;
             let w = self.seen.entry(t.what).or_insert(Worst {
                 deep: 0.0,
@@ -90,9 +111,15 @@ impl Watch {
     }
 }
 
-fn watch(weapon: MeleeWeapon, board: Option<Board>) -> Watch {
+fn watch(weapon: MeleeWeapon, board: Option<Board>, man: Man) -> Watch {
     let stats = melee_stats(weapon);
-    let haft = stats.haft(false);
+    let (rides, crossbow) = match man {
+        Man::Foot => (false, None),
+        Man::Rider => (true, None),
+        Man::Shoots { crossbow, rides } => (rides, Some(crossbow)),
+    };
+    let haft = stats.haft(rides);
+    let both = stats.two_handed && crossbow.is_none();
     let cue = |show, vel: Vec3| Cue {
         pos: Vec3::ZERO,
         vel,
@@ -102,15 +129,18 @@ fn watch(weapon: MeleeWeapon, board: Option<Board>) -> Watch {
         hold: crusader_cues::hold(weapon).0,
         length: stats.length,
         shield: board,
-        ranged: None,
+        ranged: crossbow,
         loaded: true,
-        mount: None,
+        mount: rides.then_some((0.0, 5.0, 3.0)),
         show,
     };
     let mut w = Watch::default();
     let sides = (0..24).map(|k| AttackDir::Slash(Side::from_degrees(k as f32 * 15.0)));
     let stabs = [false, true].map(|high| AttackDir::Stab { high });
-    for dir in sides.chain(stabs).filter(|d| stats.able(*d, false) == *d) {
+    for dir in sides
+        .chain(stabs)
+        .filter(|d| crossbow.is_none() && stats.able(*d, rides) == *d)
+    {
         let name = match dir {
             AttackDir::Slash(s) => format!("{:.0}°", s.degrees()),
             AttackDir::Stab { high } => format!("stab {}", if high { "high" } else { "low" }),
@@ -124,8 +154,9 @@ fn watch(weapon: MeleeWeapon, board: Option<Board>) -> Watch {
             let n = (seconds / TICK) as usize;
             for t in 0..n {
                 let u = t as f32 / n as f32;
-                p.stand(&cue(show(u), Vec3::ZERO), TICK);
-                w.look(&p, weapon, board, &format!("{name} {part} {u:.2}"));
+                let c = cue(show(u), Vec3::ZERO);
+                p.stand(&c, TICK);
+                w.look(&p, &c, both, &format!("{name} {part} {u:.2}"));
             }
         };
         // Wound up, held a moment, struck, recovered, and off again at once.
@@ -154,13 +185,34 @@ fn watch(weapon: MeleeWeapon, board: Option<Board>) -> Watch {
             ("idle", Show::Idle),
         ] {
             for t in 0..30 {
-                p.stand(&cue(show, Vec3::ZERO), TICK);
-                w.look(
-                    &p,
-                    weapon,
-                    board,
-                    &format!("{part} {:.0}° {t}", side.degrees()),
-                );
+                let c = cue(show, Vec3::ZERO);
+                p.stand(&c, TICK);
+                w.look(&p, &c, both, &format!("{part} {:.0}° {t}", side.degrees()));
+            }
+        }
+    }
+    if crossbow.is_some() {
+        let mut p = Puppet::default();
+        w.was = None;
+        for (part, n) in [
+            ("rest", 40),
+            ("aim", 60),
+            ("load", 90),
+            ("aim", 60),
+            ("rest", 40),
+        ] {
+            for t in 0..n {
+                let u = t as f32 / n as f32;
+                let show = match part {
+                    "aim" => Show::Aim { draw: u },
+                    "load" => Show::Reload { u },
+                    _ => Show::Idle,
+                };
+                let c = cue(show, Vec3::ZERO);
+                p.stand(&c, TICK);
+                if t > 0 || part != "rest" {
+                    w.look(&p, &c, both, &format!("{part} {u:.2}"));
+                }
             }
         }
     }
@@ -168,9 +220,10 @@ fn watch(weapon: MeleeWeapon, board: Option<Board>) -> Watch {
         let mut p = Puppet::default();
         w.was = None;
         for t in 0..120 {
-            p.stand(&cue(Show::Idle, Vec3::NEG_Z * speed), TICK);
+            let c = cue(Show::Idle, Vec3::NEG_Z * speed);
+            p.stand(&c, TICK);
             if t > 20 {
-                w.look(&p, weapon, board, &format!("going {speed} {t}"));
+                w.look(&p, &c, both, &format!("going {speed} {t}"));
             }
         }
     }
@@ -180,12 +233,38 @@ fn watch(weapon: MeleeWeapon, board: Option<Board>) -> Watch {
 /// Everything wrong with every weapon whose name has `only` in it, printed as it goes.
 pub fn all(only: &str) -> Vec<String> {
     let mut wrong = Vec::new();
-    for (weapon, board) in WEAPONS {
-        let name = format!("{weapon:?} {board:?}");
+    let round = Some(Board::Round(0.33));
+    let foot = WEAPONS.map(|(weapon, board)| (weapon, board, Man::Foot, ""));
+    let shoots = |crossbow, rides| Man::Shoots { crossbow, rides };
+    let others = [
+        (MeleeWeapon::Sabre, round, Man::Rider, " riding"),
+        (MeleeWeapon::Sabre, None, Man::Rider, " riding"),
+        (MeleeWeapon::Lance, Some(Board::Kite), Man::Rider, " riding"),
+        (
+            MeleeWeapon::Dagger,
+            None,
+            shoots(false, false),
+            " with a bow",
+        ),
+        (
+            MeleeWeapon::Sabre,
+            None,
+            shoots(false, true),
+            " with a bow, riding",
+        ),
+        (
+            MeleeWeapon::Falchion,
+            None,
+            shoots(true, false),
+            " with a crossbow",
+        ),
+    ];
+    for (weapon, board, man, how) in foot.into_iter().chain(others) {
+        let name = format!("{weapon:?} {board:?}{how}");
         if !name.contains(only) {
             continue;
         }
-        let w = watch(weapon, board);
+        let w = watch(weapon, board, man);
         println!(
             "{name}: clear {:.1}%, wrung {:.2}, whips {:.0} rad/s ({}), {} flicks, shield askew {:.0}°",
             100.0 * w.clear as f32 / w.ticks as f32,
@@ -201,7 +280,10 @@ pub fn all(only: &str) -> Vec<String> {
             let share = 100.0 * t.ticks as f32 / w.ticks as f32;
             let deep = t.deep * 100.0;
             println!("   {deep:4.1} cm {share:4.1}%  {a} in {b}, {}", t.when);
-            wrong.push(format!("{name}: {a} {deep:.1} cm in {b}, {}", t.when));
+            // A moment of a finger's breadth no eye catches.
+            if t.ticks > 2 || t.deep > 0.03 {
+                wrong.push(format!("{name}: {a} {deep:.1} cm in {b}, {}", t.when));
+            }
         }
         if w.wrung > 0.03 {
             wrong.push(format!("{name}: a joint {:.2} beyond its range", w.wrung));

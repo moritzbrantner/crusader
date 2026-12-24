@@ -683,7 +683,10 @@ impl Body {
                     },
                 )
             }),
-            blade: axis[k].map(|a| (a, [7.0 * i.firm, 3.0][k])),
+            blade: axis[k].map(|a| {
+                let left = if i.board.is_some() { 6.0 } else { 3.0 };
+                (a, [7.0 * i.firm, left][k])
+            }),
             edge: i
                 .edge
                 .filter(|_| k == 0)

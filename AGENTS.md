@@ -17,4 +17,5 @@ A first-person battle game of the crusades for desktop and browser. The README h
 
 - `cargo test --release --workspace` and `cargo clippy --workspace --all-targets`. Whole battles run in these tests, so use `--release`.
 - Browser: `npm ci`, `npm run build` and `npm test` in `web/`.
+- Movement of figures: `cargo run --release -p crusader-cues --example clear -- [Sword]` lists what of a man goes through what else of him, and when. It must end with 0 things wrong; CI runs the same as a test.
 - Look at visual changes with `crusader --screenshot`; tests do not see them.

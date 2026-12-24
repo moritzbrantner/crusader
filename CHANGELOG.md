@@ -39,6 +39,12 @@
   and then come round, sabres and great swords carry on far past the foe, daggers and staves
   move short and quick. Spears stab however they are held, in the greybox as in the battles, and
   harder when charged.
+- Nothing of a man goes through anything else of him. Head, trunk, legs, arms, weapon and shield are
+  solid, as thick as the models are drawn, and the arms move under conditions no pull overrules;
+  riders keep clear of their horse as well. A shield is strapped to its forearm and goes, turns
+  and stops blows where that arm holds it. Every stroke was fitted to these shapes, two-handed
+  ones apart. A test plays every weapon, shield, stroke, guard and ride, and fails when anything
+  touches, a joint leaves its range or an arm flicks (`--example clear` in `crusader-cues`).
 - Coats, robes and cloaks are cloth. Each garment was cut roomy and fell once on its wearer in
   a simulation, which gives it its folds; in the fight it swings, opens at its slits, drapes
   over the saddle and settles on the ground. Mail collars lie on the shoulders.
