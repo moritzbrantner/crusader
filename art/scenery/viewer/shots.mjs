@@ -1,6 +1,6 @@
 // Takes pictures of the scenery in headless Chromium on the real GPU.
 //
-//   node shots.mjs OUT_DIR shots.json     (PLAYWRIGHT=path/to/node_modules/playwright)
+//   node shots.mjs OUT_DIR shots.json     (its variables: docs/configuration.md)
 //
 // shots.json: [{ "name", "map", "arena", "light", "eye", "look", ... }] as viewer.js reads
 // them; "bench": true measures frame time instead. Build web/dist first. Wrap in heavy --gpu.

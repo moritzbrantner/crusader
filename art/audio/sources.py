@@ -15,7 +15,9 @@ from pathlib import Path
 from dsp import decode, n
 
 HERE = Path(__file__).parent
-CACHE = Path(os.environ.get("CRUSADER_AUDIO_CACHE", Path.home() / ".cache/crusader-audio"))
+CACHE = Path(
+    os.environ.get("CRUSADER_AUDIO_CACHE", Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "crusader-audio")
+)
 LOCK = HERE / "sources.lock.json"
 OGA = "https://opengameart.org/"
 

@@ -14,10 +14,10 @@ use crusader_sim::maps::MapId;
 #[cfg(test)]
 use crusader_sim::wire::WIRE_VERSION;
 
-/// Where servers listen for queries unless told otherwise.
-pub const QUERY_PORT: u16 = 4434;
 /// Where servers serve WebTransport unless told otherwise.
 pub const GAME_PORT: u16 = 4433;
+/// Where servers listen for queries unless told otherwise: the port after the game's.
+pub const QUERY_PORT: u16 = GAME_PORT + 1;
 /// Every request is exactly this long.
 pub const REQUEST_BYTES: usize = 160;
 const ASK: &[u8; 6] = b"CRSD?\x01";

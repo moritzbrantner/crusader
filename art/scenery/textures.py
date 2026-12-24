@@ -16,7 +16,9 @@ from PIL import Image, ImageDraw
 from scipy.ndimage import gaussian_filter
 
 HERE = Path(__file__).parent
-CACHE = Path(os.environ.get("CRUSADER_ART_CACHE", Path.home() / ".cache/crusader-art"))
+CACHE = Path(
+    os.environ.get("CRUSADER_ART_CACHE", Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "crusader-art")
+)
 OUT = HERE.parents[1] / "crates/crusader-client/assets/scenery"
 
 
