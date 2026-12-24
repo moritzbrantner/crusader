@@ -434,6 +434,23 @@ pub struct Errand {
     pub elbow: Option<(Vec3, f32)>,
 }
 
+impl Errand {
+    /// What is asked between the last time and `to`.
+    fn on_the_way(&self, to: &Errand, part: f32) -> Errand {
+        let between = |a: Option<(Vec3, f32)>, b: Option<(Vec3, f32)>| match (a, b) {
+            (Some((a, _)), Some((b, much))) => Some((a.lerp(b, part), much)),
+            _ => b,
+        };
+        let way = |a, b| between(a, b).map(|(v, much)| (v.normalize_or(Vec3::NEG_Z), much));
+        Errand {
+            hand: between(self.hand, to.hand),
+            blade: way(self.blade, to.blade),
+            edge: way(self.edge, to.edge),
+            elbow: way(self.elbow, to.elbow),
+        }
+    }
+}
+
 /// Everything the upper body is asked for at one moment.
 #[derive(Clone, Copy, Debug)]
 pub struct Task {
@@ -965,6 +982,8 @@ pub struct Moving {
     /// he unwinds to when he has got himself into a knot.
     amiss: f32,
     way_out: Option<Upper>,
+    /// What was last asked of the hands.
+    asked: Option<[Errand; 2]>,
 }
 
 /// Of a few ways to begin, the easiest.
@@ -1017,7 +1036,8 @@ impl Moving {
         }
     }
 
-    /// One moment on.
+    /// `dt` on, in steps no longer than the joints stay steady in: at sixty a second a fast blow
+    /// throws them out of their way.
     pub fn go(&mut self, t: &Task, dt: f32) {
         if !self.placed {
             self.at = easiest(t, 12);
@@ -1025,6 +1045,20 @@ impl Moving {
             self.placed = true;
             return;
         }
+        let steps = if dt < 0.009 {
+            1.0
+        } else {
+            (dt * 179.0).ceil().min(6.0)
+        };
+        let from = self.asked.replace(t.errands).unwrap_or(t.errands);
+        for n in 1..=steps as usize {
+            let part = n as f32 / steps;
+            let errands = [0, 1].map(|k| from[k].on_the_way(&t.errands[k], part));
+            self.step(&Task { errands, ..*t }, dt / steps);
+        }
+    }
+
+    fn step(&mut self, t: &Task, dt: f32) {
         let s = self.at.shape();
         let mut sum = Sum::new();
         self.unwind(t, &s, dt);

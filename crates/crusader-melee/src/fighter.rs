@@ -2,17 +2,13 @@
 
 use crate::arms::{Grip, Kit};
 use crate::body::Body;
-use crate::strokes::{self, STROKES, Stroke};
+use crate::strokes::{self, FOLLOW, Haft, STROKES, Stroke, stage};
 use crate::{
     Act, Controls, Cut, Event, GRAVITY, HEALTH, Horse, Mind, STAMINA, Tuning, cloth, puppet, rig,
     rotate_toward, smooth,
 };
 use glam::{Quat, Vec2, Vec3};
 
-/// How far past the crosshair a cut carries, radians.
-pub(crate) const FOLLOW: f32 = 1.35;
-/// How far his weight goes into a slash, metres.
-pub(crate) const LUNGE: f32 = 0.12;
 /// The fastest a hand moves between blows, metres a second.
 const HASTE: f32 = 6.0;
 /// How long a man knocked down lies, and how long he takes to be up again.
@@ -79,16 +75,6 @@ pub struct Fighter {
     /// The foe being fought, by index.
     pub target: Option<usize>,
     pub controls: Controls,
-}
-
-/// Where in its stroke a blade is that is `past` radians beyond the crosshair, having begun `front`
-/// before it.
-pub(crate) fn stage(past: f32, front: f32) -> f32 {
-    if past < 0.0 {
-        1.0 + past / front
-    } else {
-        1.0 + past / FOLLOW
-    }
 }
 
 impl Fighter {
@@ -219,9 +205,7 @@ impl Fighter {
             let at = Vec3::Y * 1.32 + f * 1.9;
             return (hand, (at - hand).normalize());
         }
-        let s = self.tilt() * self.side.extend(0.0);
-        let back = self.stroke().back.to_radians();
-        let blade = f * back.cos() + s * back.sin();
+        let blade = self.tilt() * self.stroke().blade(0.0, self.side);
         (self.fist(0.0).0, blade)
     }
 
@@ -232,19 +216,12 @@ impl Fighter {
     /// Where the fist of the stroke he makes is and the way his elbow points, at this stage of it:
     /// 0 drawn back, 1 at the crosshair, 2 followed through.
     pub(crate) fn fist(&self, stage: f32) -> (Vec3, Vec3) {
-        let (mut fist, elbow) = self.stroke().at(stage, self.side);
-        if self.kit.two_handed() {
-            // The left hand has to reach the haft as well.
-            fist.x = 0.08 + (fist.x - 0.08) * 0.6;
-            fist.z = fist.z.min(-0.04);
-        }
-        if !self.rides() {
-            fist.z -= LUNGE * smooth(stage);
-        }
-        // Long weapons keep off the ground, and all of them off the horse.
-        let least = if self.rides() { 1.05 } else { 0.0 };
-        let reach = (self.kit.blade - 0.9).max(0.0) * 0.4 * smooth((1.3 - fist.y) * 3.0);
-        fist.y = (fist.y + reach).max(least);
+        let haft = Haft {
+            length: self.kit.blade,
+            two_handed: self.kit.two_handed(),
+            riding: self.rides(),
+        };
+        let (fist, elbow) = self.stroke().held(stage, self.side, haft);
         let from = Vec3::new(0.13, 1.38, 0.0);
         (
             from + self.tilt() * (fist - from) + self.reel,

@@ -2,14 +2,71 @@
 //! of the circle has a stroke of its own, with its own backswing, way of the hand, elbow and body,
 //! forehand on the right and backhand on the left. They are taken from a swordsman's recorded
 //! strokes (`art/motion`); within its sector a stroke is turned to the exact side asked for.
+//!
+//! The battles strike with these too and must come out alike everywhere, so nothing here uses the
+//! standard library's trigonometry.
 
-use glam::{Quat, Vec2, Vec3};
+use crate::smooth;
+use glam::{Vec2, Vec3};
 
 pub const OVERHEAD: usize = 0;
 pub const LEVEL_FOREHAND: usize = 2;
 pub const LEVEL_BACKHAND: usize = 5;
 /// After the slashes among the recorded blows.
 pub const STAB: usize = 7;
+
+/// How far past the crosshair a cut carries, radians.
+pub const FOLLOW: f32 = 1.35;
+/// How far his weight goes into a slash, metres.
+pub const LUNGE: f32 = 0.12;
+/// How much the elbow keeps to its stroke.
+pub(crate) const ELBOW: f32 = 2.5;
+
+/// What a stroke is made with, as far as it changes the way of the hand.
+#[derive(Clone, Copy, Debug)]
+pub struct Haft {
+    /// From the fist to the point, metres.
+    pub length: f32,
+    pub two_handed: bool,
+    pub riding: bool,
+}
+
+/// A blow in the striker's own frame, as it is wound or struck.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Blow {
+    /// Which of [`STROKES`], or [`STAB`].
+    pub stroke: usize,
+    /// 0 drawn back, 1 at the crosshair, 2 followed through.
+    pub stage: f32,
+    pub hand: Vec3,
+    /// The weapon's direction from the hand to the point.
+    pub blade: Vec3,
+    /// The way the edge goes.
+    pub edge: Vec3,
+    /// The way the elbow points from the shoulder, if the stroke says so.
+    pub elbow: Option<Vec3>,
+}
+
+impl Blow {
+    /// The slash from `side` when the blade has gone `done` of its way, 0..1.
+    pub fn slash(side: Vec2, done: f32, haft: Haft) -> Self {
+        let stroke = pick(side, None);
+        let s = &STROKES[stroke];
+        let front = s.back.to_radians();
+        let swept = done * (front + FOLLOW);
+        let stage = stage(swept - front, front);
+        let (hand, elbow) = s.held(stage, side, haft);
+        let (sin, cos) = libm::sincosf(front - swept);
+        Self {
+            stroke,
+            stage,
+            hand,
+            blade: s.blade(swept, side),
+            edge: (side * -cos).extend(-sin),
+            elbow: Some(elbow),
+        }
+    }
+}
 
 /// Hand and elbow at four moments: drawn back, half way, at the crosshair and followed through.
 /// The fist is in the fighter's own frame (x right, y up, -z ahead, feet at the origin), the elbow
@@ -169,7 +226,7 @@ pub const STROKES: [Stroke; 7] = [
 
 /// The side of the view a blow comes from (x right, y up), degrees clockwise from above.
 pub fn clock(side: Vec2) -> f32 {
-    side.x.atan2(side.y).to_degrees().rem_euclid(360.0)
+    libm::atan2f(side.x, side.y).to_degrees().rem_euclid(360.0)
 }
 
 /// From `a` round to `b` the short way, degrees.
@@ -177,7 +234,41 @@ fn round(a: f32, b: f32) -> f32 {
     (b - a + 180.0).rem_euclid(360.0) - 180.0
 }
 
+/// Where in its stroke a blade is that is `past` radians beyond the crosshair, having begun `front`
+/// before it.
+pub fn stage(past: f32, front: f32) -> f32 {
+    if past < 0.0 {
+        1.0 + past / front
+    } else {
+        1.0 + past / FOLLOW
+    }
+}
+
 impl Stroke {
+    /// The blade's direction when it has gone `swept` radians from where it was drawn to.
+    pub fn blade(&self, swept: f32, side: Vec2) -> Vec3 {
+        let (s, c) = libm::sincosf(self.back.to_radians() - swept);
+        (side * s).extend(-c)
+    }
+
+    /// Fist and elbow as [`Stroke::at`], for a man with this in his hands.
+    pub fn held(&self, stage: f32, side: Vec2, haft: Haft) -> (Vec3, Vec3) {
+        let (mut fist, elbow) = self.at(stage, side);
+        if haft.two_handed {
+            // The left hand has to reach the haft as well.
+            fist.x = 0.08 + (fist.x - 0.08) * 0.6;
+            fist.z = fist.z.min(-0.04);
+        }
+        if !haft.riding {
+            fist.z -= LUNGE * smooth(stage);
+        }
+        // Long weapons keep off the ground, and all of them off the horse.
+        let least = if haft.riding { 1.05 } else { 0.0 };
+        let reach = (haft.length - 0.9).max(0.0) * 0.4 * smooth((1.3 - fist.y) * 3.0);
+        fist.y = (fist.y + reach).max(least);
+        (fist, elbow)
+    }
+
     fn middle(&self) -> f32 {
         self.from + (self.to - self.from).rem_euclid(360.0) * 0.5
     }
@@ -213,11 +304,12 @@ impl Stroke {
                 + b * (t3 - t2)
         };
         // Clockwise as he sees it is a turn about his line of sight.
-        let turn = Quat::from_rotation_z(-(round(self.side, clock(side)) * 0.6).to_radians());
+        let (sin, cos) = libm::sincosf(-(round(self.side, clock(side)) * 0.6).to_radians());
+        let turn = |v: Vec3| Vec3::new(cos * v.x - sin * v.y, sin * v.x + cos * v.y, v.z);
         let about = Vec3::new(0.13, 1.28, 0.0);
         (
-            about + turn * (way(&self.fist) - about),
-            turn * way(&self.elbow).normalize_or(Vec3::NEG_Y),
+            about + turn(way(&self.fist) - about),
+            turn(way(&self.elbow).normalize_or(Vec3::NEG_Y)),
         )
     }
 }

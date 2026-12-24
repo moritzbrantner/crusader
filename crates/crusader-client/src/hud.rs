@@ -473,12 +473,19 @@ pub fn draw(
     let _ = fonts;
 }
 
-fn dir_offset(d: AttackDir) -> Vec2 {
-    match d {
-        AttackDir::Left => Vec2::new(-1.0, 0.0),
-        AttackDir::Right => Vec2::new(1.0, 0.0),
-        AttackDir::Overhead => Vec2::new(0.0, -1.0),
-        AttackDir::Thrust => Vec2::new(0.0, 1.0),
+/// Part of a ring about `center`: `half` degrees to both sides of `side`.
+fn arc(ui: &mut Ui, center: Vec2, radius: f32, side: Side, half: f32, width: f32, col: Vec4) {
+    let step = (width * 0.5 / radius).to_degrees();
+    let n = (half / step).ceil() as i32;
+    for j in -n..=n {
+        let a = (side.degrees() + half * j as f32 / n.max(1) as f32).to_radians();
+        let at = center + Vec2::new(a.sin(), -a.cos()) * radius;
+        ui.panel(
+            at - Vec2::splat(width * 0.5),
+            Vec2::splat(width),
+            col,
+            width * 0.5,
+        );
     }
 }
 
@@ -567,15 +574,9 @@ fn draw_alive(
             rgba(243, 204, 130, 1.0),
         );
     }
-    // The blow being wound: a bar on its side of the crosshair.
+    // The blow being wound: an arc on its side of the ring that grows until it can be let go. A
+    // thrust is a ring about the crosshair.
     if let Some(dir) = me.hands.action.attacking() {
-        let off = dir_offset(dir);
-        let p = center + off * 34.0 * k;
-        let sz = if off.x != 0.0 {
-            Vec2::new(5.0 * k, 26.0 * k)
-        } else {
-            Vec2::new(26.0 * k, 5.0 * k)
-        };
         let ready = match me.hands.action {
             Action::Ready { t, .. } => (t / me.melee().windup).min(1.0),
             _ => 1.0,
@@ -585,7 +586,21 @@ fn draw_alive(
         } else {
             rgba(255, 255, 255, 0.5)
         };
-        ui.rect(p - sz / 2.0, sz, col);
+        match dir {
+            AttackDir::Slash(side) => {
+                arc(
+                    ui,
+                    center,
+                    38.0 * k,
+                    Side::ABOVE,
+                    180.0,
+                    1.5 * k,
+                    rgba(255, 255, 255, 0.16),
+                );
+                arc(ui, center, 38.0 * k, side, 6.0 + 24.0 * ready, 5.0 * k, col);
+            }
+            AttackDir::Thrust => arc(ui, center, 12.0 * k, Side::ABOVE, 180.0, 2.5 * k, col),
+        }
     }
     if let Action::Block { dir, t } = me.hands.action {
         let shield = me.fighter().has_shield();
@@ -595,40 +610,18 @@ fn draw_alive(
             rgba(140, 200, 255, 0.9)
         };
         if shield {
-            ui.frame(
-                center - Vec2::splat(30.0 * k),
-                Vec2::splat(60.0 * k),
-                2.0 * k,
-                col,
-            );
+            arc(ui, center, 30.0 * k, Side::ABOVE, 180.0, 2.0 * k, col);
         }
-        if !shield || t <= PARRY_WINDOW {
-            let off = dir_offset(dir);
-            let p = center + off * 42.0 * k;
-            let sz = if off.x != 0.0 {
-                Vec2::new(4.0 * k, 34.0 * k)
-            } else {
-                Vec2::new(34.0 * k, 4.0 * k)
-            };
-            ui.rect(p - sz / 2.0, sz, col);
-        }
+        // As far as it covers.
+        arc(ui, center, 42.0 * k, dir, Side::COVERS, 4.0 * k, col);
     }
-    // The blow coming: red on the side it comes from (block that way without a shield).
+    // The blow coming: red where the guard has to go. A thrust also closes about the crosshair.
     if let Some((dir, strength)) = s.incoming {
-        let off = dir_offset(dir);
-        // An attacker's right is the defender's left.
-        let off = Vec2::new(-off.x, off.y);
-        let p = center + off * 58.0 * k;
-        let sz = if off.x != 0.0 {
-            Vec2::new(6.0 * k, 40.0 * k)
-        } else {
-            Vec2::new(40.0 * k, 6.0 * k)
-        };
-        ui.rect(
-            p - sz / 2.0,
-            sz,
-            Vec4::new(0.9, 0.1, 0.05, 0.4 + 0.5 * strength),
-        );
+        let col = Vec4::new(0.9, 0.1, 0.05, 0.4 + 0.5 * strength);
+        arc(ui, center, 58.0 * k, dir.guard(), 20.0, 6.0 * k, col);
+        if dir == AttackDir::Thrust {
+            arc(ui, center, 16.0 * k, Side::ABOVE, 180.0, 3.0 * k, col);
+        }
     }
     if s.hit_marker > 0.0 {
         let a = s.hit_marker / 0.25;

@@ -1,51 +1,155 @@
 //! Soldiers: the two armies' classes, their arms and armour, the melee action state machine
 //! every soldier (player or not) runs, and the geometry of a blow.
 //!
-//! A blow follows an arc fixed by its direction (from the left, from the right, overhead or
-//! a thrust) in the striker's own frame: [`blade`] gives the weapon's hilt and point at any
-//! moment of the wind-up and swing. The simulation sweeps that segment against the other
-//! soldiers' hit volumes, and the client poses the striking arm along the same arc, so what
-//! is seen is what hits.
+//! A blow is a thrust or a slash from any side of the circle, each part of which has a stroke of
+//! its own in [`crusader_melee::strokes`]: [`blow`] gives hand and weapon at any moment of the
+//! wind-up and swing. The simulation sweeps the weapon against the other soldiers' hit volumes,
+//! and the client poses the figure by the same blow, so what is seen is what hits.
 
 use bevy_ecs::component::Component;
+use crusader_melee::strokes::{Blow, Haft, STAB};
 use glam::{Vec2, Vec3};
 
 use crate::Team;
 use crate::army::{Fighter, Motion, Role, Saddle, Soldier};
 use crate::maths::{Exact, Turn};
 
+/// A side of the view, clockwise from above as whoever strikes or guards sees it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Side(u8);
+
+impl Side {
+    /// So many steps make the circle.
+    pub const STEPS: u8 = 240;
+    pub const ABOVE: Side = Side(0);
+    pub const RIGHT: Side = Side(60);
+    pub const BELOW: Side = Side(120);
+    pub const LEFT: Side = Side(180);
+    /// How far from the line of a blow a guard still stops it, degrees.
+    pub const COVERS: f32 = 45.0;
+
+    pub fn of_step(step: u8) -> Option<Side> {
+        (step < Self::STEPS).then_some(Side(step))
+    }
+
+    pub fn step(self) -> u8 {
+        self.0
+    }
+
+    pub fn from_degrees(d: f32) -> Side {
+        let steps = f32::from(Self::STEPS);
+        let k = (d / 360.0 * steps).round().rem_euclid(steps);
+        Side(k as u8 % Self::STEPS)
+    }
+
+    pub fn degrees(self) -> f32 {
+        f32::from(self.0) * 360.0 / f32::from(Self::STEPS)
+    }
+
+    /// The side this points to, x right and y up.
+    pub fn toward(v: Vec2) -> Side {
+        Self::from_degrees(v.x.angle(v.y).to_degrees())
+    }
+
+    pub fn vec(self) -> Vec2 {
+        let (s, c) = self.degrees().to_radians().sine_cosine();
+        Vec2::new(s, c)
+    }
+
+    /// The same side as a man face to face sees it.
+    pub fn mirrored(self) -> Side {
+        Side((Self::STEPS - self.0) % Self::STEPS)
+    }
+
+    /// Steps from here round to `o` the short way, clockwise more than nothing.
+    fn round(self, o: Side) -> i16 {
+        let n = i16::from(Self::STEPS);
+        (i16::from(o.0) - i16::from(self.0) + n / 2).rem_euclid(n) - n / 2
+    }
+
+    /// Degrees between the two.
+    pub fn apart(self, o: Side) -> f32 {
+        f32::from(self.round(o).abs()) * 360.0 / f32::from(Self::STEPS)
+    }
+
+    /// Turned toward `o`, by so many steps at most.
+    pub fn turned(self, o: Side, most: i16) -> Side {
+        let n = i16::from(Self::STEPS);
+        Side((i16::from(self.0) + self.round(o).clamp(-most, most)).rem_euclid(n) as u8)
+    }
+}
+
+/// How a blow comes: a slash from any side, or a thrust.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum AttackDir {
-    Left,
-    Right,
-    Overhead,
+    Slash(Side),
     Thrust,
 }
 
 impl AttackDir {
-    pub const ALL: [AttackDir; 4] = [
-        AttackDir::Left,
-        AttackDir::Right,
-        AttackDir::Overhead,
-        AttackDir::Thrust,
-    ];
-    /// The side a defender facing the striker sees this blow come from (and blocks toward):
-    /// a blow from the striker's right arrives on his left.
-    pub fn mirrored(self) -> AttackDir {
+    /// Where a man facing the striker holds his guard against it: a blow from the striker's
+    /// right arrives on his left, and a thrust is beaten down.
+    pub fn guard(self) -> Side {
         match self {
-            AttackDir::Left => AttackDir::Right,
-            AttackDir::Right => AttackDir::Left,
-            d => d,
+            AttackDir::Slash(s) => s.mirrored(),
+            AttackDir::Thrust => Side::BELOW,
         }
     }
 
-    pub fn index(self) -> usize {
+    /// Whether a guard toward this side stops it.
+    pub fn stopped_by(self, guard: Side) -> bool {
+        self.guard().apart(guard) <= Side::COVERS
+    }
+
+    pub fn slash(self) -> Option<Side> {
         match self {
-            AttackDir::Left => 0,
-            AttackDir::Right => 1,
-            AttackDir::Overhead => 2,
-            AttackDir::Thrust => 3,
+            AttackDir::Slash(s) => Some(s),
+            AttackDir::Thrust => None,
         }
+    }
+}
+
+/// Where the mouse holds the weapon: moved a little before the button goes down it says from
+/// which side to strike or guard, and while the button is held it leads the weapon round.
+#[derive(Clone, Copy, Debug)]
+pub struct Dial {
+    at: Vec2,
+    busy: bool,
+    pub side: Side,
+}
+
+impl Default for Dial {
+    fn default() -> Self {
+        Self {
+            at: Vec2::ZERO,
+            busy: false,
+            side: Side::from_degrees(45.0),
+        }
+    }
+}
+
+impl Dial {
+    /// How much of the mouse's movement still turns the view while it leads the weapon.
+    pub const VIEW: f32 = 0.35;
+
+    /// Takes in the mouse's movement in pixels (y down); `busy` while he winds up or guards.
+    pub fn lead(&mut self, mouse: Vec2, busy: bool, dt: f32) {
+        let mouse = Vec2::new(mouse.x, -mouse.y) * 0.0085;
+        if !busy {
+            // Only the last moment's movement counts.
+            self.at = self.at * (-dt / 0.12).exponential() + mouse;
+        } else if !self.busy {
+            if (self.at + mouse).length() > 0.05 {
+                self.side = Side::toward(self.at + mouse);
+            }
+            self.at = self.side.vec();
+        } else {
+            self.at = (self.at + mouse).clamp_length_max(1.0);
+            if self.at.length() > 0.2 {
+                self.side = Side::toward(self.at);
+            }
+        }
+        self.busy = busy;
     }
 }
 
@@ -84,110 +188,180 @@ pub enum ShieldKind {
 #[derive(Clone, Copy, Debug)]
 pub struct MeleeStats {
     pub name: &'static str,
-    /// From the shoulder pivot to the point, metres.
-    pub reach: f32,
+    /// From the fist to the point, metres; as modelled in art/figures/dress.py.
+    pub length: f32,
     /// Shortest wind-up before a blow can be released, seconds.
     pub windup: f32,
     /// Duration of the blow itself.
     pub swing: f32,
     pub recover: f32,
-    /// Damage per direction (left, right, overhead, thrust); 0 where the weapon cannot strike so.
-    pub damage: [f32; 4],
-    pub kind: [DamageType; 4],
+    /// Damage of a slash from the side and from above, and of a thrust; 0 where the weapon
+    /// cannot strike so.
+    pub cut: f32,
+    pub above: f32,
+    pub thrust: f32,
+    /// What a slash does.
+    pub kind: DamageType,
     pub two_handed: bool,
 }
+
+impl MeleeStats {
+    /// From the middle of the body to the point at full stretch.
+    pub fn reach(&self) -> f32 {
+        self.length + 0.54
+    }
+
+    pub fn damage(&self, dir: AttackDir) -> (f32, DamageType) {
+        match dir {
+            AttackDir::Slash(side) => {
+                let up = side.vec().y.max(0.0);
+                (self.cut + (self.above - self.cut) * up * up, self.kind)
+            }
+            AttackDir::Thrust => (self.thrust, DamageType::Pierce),
+        }
+    }
+
+    pub fn haft(&self, riding: bool) -> Haft {
+        Haft {
+            length: self.length,
+            two_handed: self.two_handed,
+            riding,
+        }
+    }
+
+    /// The blow he makes when he wants this one.
+    pub fn able(&self, want: AttackDir, riding: bool) -> AttackDir {
+        match want {
+            AttackDir::Thrust if self.thrust <= 0.0 => AttackDir::Slash(Side::ABOVE),
+            AttackDir::Slash(_) if self.cut <= 0.0 => AttackDir::Thrust,
+            // The horse is in the way of a blow from below.
+            AttackDir::Slash(side) if riding && side.apart(Side::ABOVE) > LOWEST_RIDING => {
+                let right = side.step() < Side::BELOW.step();
+                AttackDir::Slash(Side::from_degrees(if right {
+                    LOWEST_RIDING
+                } else {
+                    -LOWEST_RIDING
+                }))
+            }
+            d => d,
+        }
+    }
+}
+
+/// The lowest a rider strikes from, degrees from above.
+const LOWEST_RIDING: f32 = 105.0;
+/// A button let go sooner than this is a thrust.
+pub const TAP: f32 = 0.16;
 
 pub fn melee_stats(w: MeleeWeapon) -> MeleeStats {
     use DamageType::*;
     match w {
         MeleeWeapon::ArmingSword => MeleeStats {
             name: "Arming sword",
-            reach: 1.4,
+            length: 0.86,
             windup: 0.30,
             swing: 0.34,
             recover: 0.28,
-            damage: [34.0, 34.0, 38.0, 28.0],
-            kind: [Cut, Cut, Cut, Pierce],
+            cut: 34.0,
+            above: 38.0,
+            thrust: 28.0,
+            kind: Cut,
             two_handed: false,
         },
         MeleeWeapon::Falchion => MeleeStats {
             name: "Falchion",
-            reach: 1.27,
+            length: 0.72,
             windup: 0.28,
             swing: 0.30,
             recover: 0.26,
-            damage: [36.0, 36.0, 40.0, 0.0],
-            kind: [Cut, Cut, Cut, Pierce],
+            cut: 36.0,
+            above: 40.0,
+            thrust: 0.0,
+            kind: Cut,
             two_handed: false,
         },
         MeleeWeapon::Sabre => MeleeStats {
             name: "Sabre",
-            reach: 1.38,
+            length: 0.84,
             windup: 0.26,
             swing: 0.30,
             recover: 0.24,
-            damage: [33.0, 33.0, 35.0, 22.0],
-            kind: [Cut, Cut, Cut, Pierce],
+            cut: 33.0,
+            above: 35.0,
+            thrust: 22.0,
+            kind: Cut,
             two_handed: false,
         },
         MeleeWeapon::Spear => MeleeStats {
             name: "Spear",
-            reach: 2.2,
+            length: 1.55,
             windup: 0.30,
             swing: 0.32,
             recover: 0.32,
-            damage: [0.0, 0.0, 30.0, 36.0],
-            kind: [Blunt, Blunt, Pierce, Pierce],
+            cut: 0.0,
+            above: 0.0,
+            thrust: 36.0,
+            kind: Blunt,
             two_handed: false,
         },
         MeleeWeapon::Mace => MeleeStats {
             name: "Flanged mace",
-            reach: 0.95,
+            length: 0.72,
             windup: 0.32,
             swing: 0.34,
             recover: 0.30,
-            damage: [30.0, 30.0, 34.0, 0.0],
-            kind: [Blunt, Blunt, Blunt, Blunt],
+            cut: 30.0,
+            above: 34.0,
+            thrust: 0.0,
+            kind: Blunt,
             two_handed: false,
         },
         MeleeWeapon::GreatSword => MeleeStats {
             name: "Great sword",
-            reach: 1.66,
+            length: 1.12,
             windup: 0.42,
             swing: 0.42,
             recover: 0.38,
-            damage: [50.0, 50.0, 56.0, 36.0],
-            kind: [Cut, Cut, Cut, Pierce],
+            cut: 50.0,
+            above: 56.0,
+            thrust: 36.0,
+            kind: Cut,
             two_handed: true,
         },
         MeleeWeapon::BeardedAxe => MeleeStats {
             name: "Bearded axe",
-            reach: 1.46,
+            length: 0.92,
             windup: 0.40,
             swing: 0.40,
             recover: 0.36,
-            damage: [48.0, 48.0, 58.0, 0.0],
-            kind: [Cut, Cut, Cut, Blunt],
+            cut: 48.0,
+            above: 58.0,
+            thrust: 0.0,
+            kind: Cut,
             two_handed: true,
         },
         MeleeWeapon::Dagger => MeleeStats {
             name: "Dagger",
-            reach: 0.95,
+            length: 0.40,
             windup: 0.2,
             swing: 0.24,
             recover: 0.18,
-            damage: [20.0, 20.0, 24.0, 26.0],
-            kind: [Cut, Cut, Pierce, Pierce],
+            cut: 20.0,
+            above: 24.0,
+            thrust: 26.0,
+            kind: Cut,
             two_handed: false,
         },
         MeleeWeapon::Lance => MeleeStats {
             name: "Lance",
-            reach: 2.9,
+            length: 3.00,
             windup: 0.35,
             swing: 0.34,
             recover: 0.4,
-            damage: [0.0, 0.0, 30.0, 34.0],
-            kind: [Blunt, Blunt, Pierce, Pierce],
+            cut: 0.0,
+            above: 0.0,
+            thrust: 34.0,
+            kind: Blunt,
             two_handed: false,
         },
     }
@@ -547,7 +721,7 @@ pub enum Action {
         bounced: bool,
     },
     Block {
-        dir: AttackDir,
+        dir: Side,
         t: f32,
     },
     Stagger {
@@ -607,10 +781,11 @@ pub struct Controls {
     pub pitch: f32,
     /// Held: wind up (melee) or draw (missile).
     pub attack: bool,
-    /// The direction a new blow is wound up in.
+    /// How to strike. A slash being wound up is led round to this side, and the button let go at
+    /// once makes it a thrust.
     pub attack_dir: Option<AttackDir>,
     pub block: bool,
-    pub block_dir: Option<AttackDir>,
+    pub block_dir: Option<Side>,
     pub kick: bool,
     pub switch_weapon: bool,
 }
@@ -716,18 +891,34 @@ impl Fighter<'_> {
             && !self.role.melee().two_handed
     }
 
-    /// The blade's hilt and point in world space now, if a blow is being wound or struck.
-    pub fn blade_world(&self) -> Option<(Vec3, Vec3)> {
+    /// The blow being wound or struck, `late` seconds before now, in the soldier's own frame.
+    pub fn blow(&self, late: f32) -> Option<Blow> {
         let stats = self.role.melee();
+        let since = |t: f32, whole: f32| ((t - late).max(0.0) / whole).min(1.0);
         let (dir, phase) = match self.hands.action {
-            Action::Ready { dir, t } => (dir, BladePhase::Ready((t / stats.windup).min(1.0))),
-            Action::Swing { dir, t, .. } => (dir, BladePhase::Swing((t / stats.swing).min(1.0))),
+            Action::Ready { dir, t } => (dir, BladePhase::Ready(since(t, stats.windup))),
+            Action::Swing { dir, t, .. } => (dir, BladePhase::Swing(since(t, stats.swing))),
             _ => return None,
         };
-        let (h, p) = blade(dir, phase, stats.reach);
+        let mut b = blow(dir, phase, stats.haft(self.saddle.mount.is_some()));
+        // It goes where he looks, up and down as well.
+        let (s, c) = self.motion.pitch.clamp(-0.7, 0.7).sine_cosine();
+        let tilt = |v: Vec3| Vec3::new(v.x, c * v.y - s * v.z, s * v.y + c * v.z);
+        let from = Vec3::new(0.13, 1.38, 0.0);
+        b.hand = from + tilt(b.hand - from);
+        b.blade = tilt(b.blade);
+        b.edge = tilt(b.edge);
+        b.elbow = b.elbow.map(tilt);
+        Some(b)
+    }
+
+    /// The weapon's hilt and point in world space now, if a blow is being wound or struck.
+    pub fn blade_world(&self) -> Option<(Vec3, Vec3)> {
+        let b = self.blow(0.0)?;
         let r = self.motion.rotation();
         let feet = self.motion.pos + Vec3::Y * self.saddle.rise();
-        Some((feet + r * h, feet + r * p))
+        let point = b.hand + b.blade * self.role.melee().length;
+        Some((feet + r * b.hand, feet + r * point))
     }
 }
 
@@ -745,57 +936,42 @@ fn ease(t: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
-/// The shoulder the blow turns about, in the soldier's frame (x right, y up, -z forward).
-pub const SHOULDER: Vec3 = Vec3::new(0.2, 1.42, 0.0);
-
-/// The weapon's hilt and point in the soldier's local frame (feet at the origin, x right,
-/// y up, -z forward) during a blow from `dir` at `phase`.
-pub fn blade(dir: AttackDir, phase: BladePhase, reach: f32) -> (Vec3, Vec3) {
-    // Arcs as (start angle, end angle) about the pivot; the wind-up moves from a rest pose to
-    // the start of the arc.
-    let (u, ready) = match phase {
-        BladePhase::Ready(t) => (0.0, ease(t)),
-        BladePhase::Swing(t) => (ease(t), 1.0),
+/// A blow of `dir` at `phase` in the soldier's own frame, feet at the origin.
+pub fn blow(dir: AttackDir, phase: BladePhase, haft: Haft) -> Blow {
+    let done = match phase {
+        BladePhase::Ready(_) => 0.0,
+        BladePhase::Swing(t) => ease(t),
     };
-    let rest_dir = Vec3::new(0.15, 0.35, -1.0).normalize();
-    let hilt_len = 0.32;
-    match dir {
-        AttackDir::Right | AttackDir::Left => {
-            let side = if dir == AttackDir::Right { 1.0 } else { -1.0 };
-            // From the side and behind, across the front to the other side.
-            let a0 = 115f32.to_radians();
-            let a1 = -75f32.to_radians();
-            let a = a0 + (a1 - a0) * u;
-            let pivot = Vec3::new(0.18 * side, 1.38, 0.05);
-            let height = 0.12 - 0.22 * u;
-            let swing_dir = Vec3::new(a.sine() * side, height, -a.cosine()).normalize();
-            let d = rest_dir.lerp(swing_dir, ready).normalize();
-            let pivot = SHOULDER.lerp(pivot, ready);
-            (pivot + d * hilt_len, pivot + d * reach)
-        }
-        AttackDir::Overhead => {
-            // Raised above and behind the head, brought down in front.
-            let a0 = 125f32.to_radians();
-            let a1 = -25f32.to_radians();
-            let a = a0 + (a1 - a0) * u;
-            let pivot = Vec3::new(0.12, 1.5, 0.0);
-            let swing_dir = Vec3::new(-0.08, a.sine(), -a.cosine()).normalize();
-            let d = rest_dir.lerp(swing_dir, ready).normalize();
-            let pivot = SHOULDER.lerp(pivot, ready);
-            (pivot + d * hilt_len, pivot + d * reach)
-        }
+    let mut b = match dir {
+        AttackDir::Slash(side) => Blow::slash(side.vec(), done, haft),
         AttackDir::Thrust => {
             // Drawn back at the hip, driven forward.
-            let d = Vec3::new(-0.06, -0.08, -1.0).normalize();
-            let back = Vec3::new(0.22, 1.25, 0.45);
-            let fore = Vec3::new(0.08, 1.32, -0.25);
-            let pivot = back.lerp(fore, u);
-            let pivot = SHOULDER.lerp(pivot, ready);
-            let d = rest_dir.lerp(d, ready).normalize();
-            let length = reach * (0.55 + 0.45 * u);
-            (pivot + d * hilt_len, pivot + d * length)
+            let back = Vec3::new(0.19, 1.2, 0.1);
+            let fore = Vec3::new(0.05, 1.28, -0.79);
+            Blow {
+                stroke: STAB,
+                stage: if done < 0.6 {
+                    done / 0.6
+                } else {
+                    1.0 + (done - 0.6) / 0.4
+                },
+                hand: back.lerp(fore, done),
+                blade: Vec3::new(-0.06, -0.08, -1.0).normalize(),
+                edge: Vec3::NEG_Y,
+                elbow: None,
+            }
         }
+    };
+    if let BladePhase::Ready(t) = phase {
+        // From where the weapon is carried.
+        let t = ease(t);
+        let rest = Vec3::new(if haft.two_handed { 0.16 } else { 0.27 }, 1.03, -0.32);
+        b.hand = rest.lerp(b.hand, t);
+        b.blade = Vec3::new(-0.16, 0.68, -0.7)
+            .lerp(b.blade, t)
+            .normalize_or(b.blade);
     }
+    b
 }
 
 /// The part of the body a blow or a missile struck.

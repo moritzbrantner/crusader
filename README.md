@@ -196,8 +196,8 @@ Default controls
 | --- | --- |
 | Mouse | look |
 | W A S D | move; Shift runs; Space jumps |
-| Left button | **strike**: move the mouse toward a side (left, right, up for overhead, down for a thrust), then hold to wind the blow and release to strike. A fully wound blow lands harder; running into it adds weight |
-| Right button | **block**: a shield stops any blow from the front until it splinters (axes, maces and great swords hew shields apart; the blue shield gauge); without one, block toward the side the blow comes from (the red marker by the crosshair) |
+| Left button | **strike**: hold and pull the mouse to any side round the circle to wind up a slash from there, release to strike; a quick click stabs. While you hold, the mouse leads the weapon and turns the view only a little. Running into a blow adds weight; spears always stab |
+| Right button | **block**: a shield stops any blow from the front until it splinters (axes, maces and great swords hew shields apart; the blue shield gauge); without one, pull the guard to the side the blow comes from (the red arc by the crosshair; it covers an eighth of the circle to each side), and low against a stab |
 | G | fire a nearby siege engine at the indicated banner |
 | F (or E) | kick: breaks a blocking enemy's guard |
 | F1 / F2 / F3 | order the men of your side within earshot: follow me, hold this ground, charge |
@@ -262,8 +262,8 @@ crates/crusader-server  the battle hosted on game-server (people take soldiers f
 crates/crusader-client  the game: window and input, menus and HUD, the campaign, the tutorial,
                         the LAN and online pages and networked sessions, options (settings-core), scenery and props, the soldiers and
                         horses (glTF reader, materials, levels of detail), effects and sound
-crates/crusader-melee   the skeleton and the puppets: where every joint of a soldier is for what
-                        he is doing, in the browser and on the desktop
+crates/crusader-melee   the strokes a weapon is swung in, the skeleton and the puppets: where every
+                        joint of a soldier is for what he is doing, in the browser and on the desktop
 art/figures             builds the soldiers' and horse's models, textures and skeleton
 art/motion              cuts recorded motion into what the figures play (motion.bin)
 scripts/                fetch-kits.sh (asset-tooling releases), import-textures.py (Poly Haven
@@ -329,7 +329,7 @@ boundary samples and coastline without extending the collision mesh. The dayligh
 layer is a textured cap above the camera. The engine's physical sky lights the scene.
 
 Every class is one model from `art/figures` with its arms and shield, on one skeleton; unused arms
-are scaled away. `figures.rs` in the client turns each soldier into a `puppet::Cue`,
+are scaled away. `cue.rs` in the simulation tells what each soldier does as a `puppet::Cue`,
 `crusader-melee` answers with one matrix a joint, and all parts of the figure share them. The
 models and their textures are compiled into the program. Parts are named by material, and
 `figures::wardrobe` says what each material is. Detail falls at 9 and 26 m (further on larger

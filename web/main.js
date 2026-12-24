@@ -20,7 +20,6 @@ let menu = true,
   hidden = false;
 let yaw = 0,
   pitch = 0,
-  dir = 1,
   flags = 0,
   pulses = 0,
   acc = 0,
@@ -383,7 +382,7 @@ function dialog(end = false, tips = false) {
           (arena
             ? "Change the odds or fight the same round again."
             : "The battle is over.")
-      : "WASD move  ·  Shift sprint  ·  Space jump\nMouse or arrow keys to look\nHold left mouse to wind up, release to strike.\nMove the mouse to choose the attack direction.\nRight mouse guards. Time a guard to parry.\nF kick  ·  Q change weapon  ·  G fire siege engine\n1 follow  ·  2 hold  ·  3 charge\nV watch or take over  ·  C change camera\nT slow motion  ·  H clean view  ·  M mute\nR restart sandbox  ·  Esc pause\nTouch: drag to look and use the stick to move.",
+      : "WASD move  ·  Shift sprint  ·  Space jump\nMouse or arrow keys to look\nHold left mouse and pull it to any side to wind up a slash, release to strike.\nClick to stab.\nRight mouse guards: pull it to the red mark. Time a guard to parry.\nF kick  ·  Q change weapon  ·  G fire siege engine\n1 follow  ·  2 hold  ·  3 charge\nV watch or take over  ·  C change camera\nT slow motion  ·  H clean view  ·  M mute\nR restart sandbox  ·  Esc pause\nTouch: drag to look and use the stick to move.",
   );
 }
 function resume() {
@@ -412,10 +411,11 @@ function toggle() {
 }
 function look(dx, dy) {
   if (watch) return;
-  yaw -= dx * 0.0032;
-  pitch = T.MathUtils.clamp(pitch - dy * 0.0026, -1.15, 1.05);
-  if (Math.hypot(dx, dy) > 3)
-    dir = Math.abs(dx) > Math.abs(dy) ? (dx < 0 ? 0 : 1) : dy < 0 ? 2 : 3;
+  const share = game.view_share(flags);
+  yaw -= dx * 0.0032 * share;
+  pitch = T.MathUtils.clamp(pitch - dy * 0.0026 * share, -1.15, 1.05);
+  mouse.x += dx;
+  mouse.y += dy;
 }
 function bind() {
   $("arena").onclick = () => {
@@ -560,7 +560,8 @@ function bind() {
     motion.set(0, 0);
   };
 }
-const ahead = new T.Vector3();
+const ahead = new T.Vector3(),
+  mouse = new T.Vector2();
 const clock = (t) =>
   Math.floor(t / 60) + ":" + String(Math.floor(t % 60)).padStart(2, "0");
 const key = (k) => Number(keys.has(k));
@@ -583,8 +584,10 @@ function step(dt) {
       key("KeyD") - key("KeyA") + motion.x,
       key("KeyW") - key("KeyS") + motion.y,
       flags | pulses | (key("ShiftLeft") ? 16 : 0) | (watch ? 64 : 0),
-      dir,
+      mouse.x,
+      mouse.y,
     );
+    mouse.set(0, 0);
     pulses = 0;
     acc -= 1 / 60;
   }
@@ -698,6 +701,59 @@ function compose(dt) {
   camera.position.y += shake * Math.sin(elapsed * 196);
   shake *= Math.exp(-dt * 20);
 }
+const SIDES = [
+  "high",
+  "high right",
+  "right",
+  "low right",
+  "low",
+  "low left",
+  "left",
+  "high left",
+];
+/** The ring round the crosshair: his own blow or guard, and the blow coming at him. */
+function aim(me) {
+  const arc = (id, r, side, half) => {
+    const at = (d) =>
+      (r * Math.sin((d * Math.PI) / 180)).toFixed(1) +
+      " " +
+      (-r * Math.cos((d * Math.PI) / 180)).toFixed(1);
+    // A full circle has no arc of its own.
+    half = Math.min(half, 179.9);
+    $(id).setAttribute(
+      "d",
+      side === undefined
+        ? ""
+        : `M${at(side - half)}A${r} ${r} 0 ${+(half > 90)} 1 ${at(side + half)}`,
+    );
+  };
+  const winding = me.action === "wind",
+    blow = winding || me.action === "strike",
+    guard = me.action === "guard",
+    stab = blow && me.dir === null,
+    [start, end] = state.parry;
+  arc("aimRing", 38, blow && !stab ? 0 : undefined, 180);
+  if (me.ranged) arc("aimOwn", 14, 0, 180);
+  else if (stab) arc("aimOwn", 12, 0, 180);
+  else if (blow) arc("aimOwn", 38, me.dir, winding ? 6 + 24 * me.phase : 30);
+  else if (guard) arc("aimOwn", 42, me.dir, state.covers);
+  else arc("aimOwn", 0);
+  $("aimOwn").setAttribute(
+    "class",
+    guard
+      ? me.phase >= start && me.phase <= end
+        ? "ready"
+        : "guard"
+      : blow && me.phase >= 1
+        ? "ready"
+        : "",
+  );
+  const [side, near, thrust] = state.threat ?? [];
+  arc("aimThreat", 56, side, 20);
+  arc("aimStab", 17, thrust ? 0 : undefined, 180);
+  for (const id of ["aimThreat", "aimStab"])
+    $(id).style.opacity = 0.4 + 0.6 * (near ?? 0);
+}
 function hud() {
   const me = state.actors[state.me],
     counts = arena ? state.alive : state.tickets;
@@ -721,7 +777,9 @@ function hud() {
         " m" +
         (wind
           ? "  ·  " +
-            ["Guard right", "Guard left", "Guard high", "Guard low"][foe.dir]
+            (foe.dir === null
+              ? "Stab: guard low"
+              : "Guard " + SIDES[Math.round((360 - foe.dir) / 45) % 8])
           : ""),
     );
     $("foe").classList.toggle("danger", wind);
@@ -804,7 +862,7 @@ function hud() {
   text("name", me.class);
   text("hp", Math.ceil(me.hp) + " / " + me.max);
   $("health").value = me.hp / me.max;
-  text("cross", me.ranged ? "⊕" : ["‹", "›", "⌃", "⌄"][dir]);
+  aim(me);
   text(
     "weapon",
     me.ranged

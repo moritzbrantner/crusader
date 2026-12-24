@@ -19,11 +19,11 @@ use crate::army::Record;
 use crate::battle::{Corpse, Event, KillEntry, Projectile, TeamStats, team_index};
 use crate::maps::MapId;
 use crate::soldier::{
-    Action, AttackDir, BodyPart, Class, Controls, DamageType, Mount, Wield, class_info,
+    Action, AttackDir, BodyPart, Class, Controls, DamageType, Mount, Side, Wield, class_info,
 };
 use crate::{Battle, BattleConfig, Team};
 
-pub const WIRE_VERSION: u8 = 4;
+pub const WIRE_VERSION: u8 = 5;
 /// Battle ticks (60 Hz) per network tick.
 pub const BATTLE_TICKS_PER_NET_TICK: u32 = 3;
 /// Snapshots and inputs per second.
@@ -189,15 +189,25 @@ fn class_of(code: u8) -> Result<Class, WireError> {
         .ok_or(WireError::Bad("class"))
 }
 
+/// The code of a thrust, among those of the sides a slash comes from.
+const THRUST: u8 = 255;
+
 fn dir_code(d: AttackDir) -> u8 {
-    AttackDir::ALL.iter().position(|k| *k == d).unwrap_or(0) as u8
+    match d {
+        AttackDir::Slash(side) => side.step(),
+        AttackDir::Thrust => THRUST,
+    }
 }
 
 fn dir_of(code: u8) -> Result<AttackDir, WireError> {
-    AttackDir::ALL
-        .get(code as usize)
-        .copied()
-        .ok_or(WireError::Bad("direction"))
+    if code == THRUST {
+        return Ok(AttackDir::Thrust);
+    }
+    side_of(code).map(AttackDir::Slash)
+}
+
+fn side_of(code: u8) -> Result<Side, WireError> {
+    Side::of_step(code).ok_or(WireError::Bad("direction"))
 }
 
 fn team_code(t: Option<Team>) -> u8 {
@@ -282,7 +292,7 @@ pub fn encode_input(i: &Input) -> Vec<u8> {
         | (c.block_dir.is_some() as u8) << 5;
     w.u8(flags);
     w.u8(c.attack_dir.map(dir_code).unwrap_or(0));
-    w.u8(c.block_dir.map(dir_code).unwrap_or(0));
+    w.u8(c.block_dir.map(Side::step).unwrap_or(0));
     w.u8(i.kicks);
     w.u8(i.switches);
     match i.order {
@@ -340,7 +350,7 @@ pub fn decode_input(bytes: &[u8]) -> Result<Input, WireError> {
             None
         },
         block_dir: if flags & 32 != 0 {
-            Some(dir_of(block_dir)?)
+            Some(side_of(block_dir)?)
         } else {
             None
         },
@@ -460,7 +470,7 @@ fn put_action(w: &mut Writer, a: &Action) {
             dir,
             bounced,
         } => (3, dir_code(dir), t, dur, bounced),
-        Action::Block { dir, t } => (4, dir_code(dir), t, 0.0, false),
+        Action::Block { dir, t } => (4, dir.step(), t, 0.0, false),
         Action::Stagger { t, dur } => (5, 0, t, dur, false),
         Action::Kick { t, done } => (6, 0, t, 0.0, done),
         Action::Aim { t } => (7, 0, t, 0.0, false),
@@ -498,7 +508,7 @@ fn get_action(r: &mut Reader) -> Result<Action, WireError> {
             bounced: flag,
         },
         4 => Action::Block {
-            dir: dir_of(dir)?,
+            dir: side_of(dir)?,
             t,
         },
         5 => Action::Stagger { t, dur },
@@ -1176,8 +1186,8 @@ mod tests {
                 movement: Vec2::new(0.0, 1.0),
                 sprint: true,
                 attack: true,
-                attack_dir: Some(AttackDir::Overhead),
-                block_dir: Some(AttackDir::Left),
+                attack_dir: Some(AttackDir::Slash(Side::from_degrees(217.5))),
+                block_dir: Some(Side::LEFT),
                 ..Controls::default()
             },
             kicks: 7,
@@ -1190,8 +1200,8 @@ mod tests {
         let back = decode_input(&encode_input(&input)).unwrap();
         assert_eq!(back.controls.yaw, 1.25);
         assert!((back.controls.movement.y - 1.0).abs() < 0.01);
-        assert_eq!(back.controls.attack_dir, Some(AttackDir::Overhead));
-        assert_eq!(back.controls.block_dir, Some(AttackDir::Left));
+        assert_eq!(back.controls.attack_dir, input.controls.attack_dir);
+        assert_eq!(back.controls.block_dir, Some(Side::LEFT));
         assert!(back.controls.sprint && back.controls.attack && !back.controls.block);
         assert_eq!(
             (back.kicks, back.switches, back.order),

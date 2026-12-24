@@ -7,6 +7,35 @@ use crate::maths::Exact;
 use crate::soldier::*;
 
 impl Battle {
+    /// The blow most about to land on soldier `i`, and how far it has come: up to 0.6 while it is
+    /// wound up, 1 as it is struck.
+    pub fn threat(&self, i: usize) -> Option<(AttackDir, f32)> {
+        let me = self.soldiers.at(i);
+        let mut most = None;
+        for o in &self.soldiers {
+            if !o.vitals.alive || o.role.team == me.role.team {
+                continue;
+            }
+            let Some(dir) = o.hands.action.attacking() else {
+                continue;
+            };
+            let (d, stats) = (me.motion.pos - o.motion.pos, o.melee());
+            if d.length() > stats.reach() + 1.0
+                || o.motion.forward().dot(d.normalize_or_zero()) < 0.6
+            {
+                continue;
+            }
+            let near = match o.hands.action {
+                Action::Ready { t, .. } => (t / stats.windup).min(1.0) * 0.6,
+                _ => 1.0,
+            };
+            if most.is_none_or(|(_, k)| near > k) {
+                most = Some((dir, near));
+            }
+        }
+        most
+    }
+
     pub(super) fn kick(&mut self, i: usize) {
         let a = self.soldiers.at(i);
         let (pos, fwd, team) = (a.motion.pos, a.motion.forward(), a.role.team);
@@ -102,7 +131,7 @@ impl Battle {
         }
         let mut best: Option<(usize, BodyPart, Vec3, f32)> = None;
         let soldiers = &self.soldiers;
-        self.grid.near(attacker_pos, stats.reach + 2.5, |o| {
+        self.grid.near(attacker_pos, stats.reach() + 2.5, |o| {
             if o.role.team == team {
                 return;
             }
@@ -142,7 +171,7 @@ impl Battle {
         if let Some(shield) = self.blocks(j, attacker_pos, Some(dir)) {
             let mut v = self.soldiers.at_mut(j);
             let parry = matches!(v.hands.action, Action::Block { dir: guard, t }
-                if guard == dir.mirrored() && t <= PARRY_WINDOW);
+                if dir.stopped_by(guard) && t <= PARRY_WINDOW);
             if !shield && !parry {
                 v.hands.action = Action::Stagger { t: 0.0, dur: 0.12 };
             }
@@ -167,7 +196,7 @@ impl Battle {
                     self.soldiers.at(i).info().melee,
                     MeleeWeapon::BeardedAxe | MeleeWeapon::Mace | MeleeWeapon::GreatSword
                 );
-                let wear = stats.damage[dir.index()] * if heavy { 2.2 } else { 0.9 };
+                let wear = stats.damage(dir).0 * if heavy { 2.2 } else { 0.9 };
                 self.wear_shield(j, wear, point);
             }
             return;
@@ -185,8 +214,7 @@ impl Battle {
             BodyPart::Legs => (0.8, armour.legs),
             BodyPart::Horse => (1.0, 0.2),
         };
-        let kind = stats.kind[dir.index()];
-        let base = stats.damage[dir.index()];
+        let (base, kind) = stats.damage(dir);
         let damage = base
             * speed_bonus
             * timing
@@ -229,7 +257,7 @@ impl Battle {
             .dot(Vec3::new(to.x, 0.0, to.z).normalize_or_zero());
         if v.has_shield() {
             (facing > 0.2).then_some(true)
-        } else if facing > 0.45 && dir.is_none_or(|d| d.mirrored() == bdir) {
+        } else if facing > 0.45 && dir.is_none_or(|d| d.stopped_by(bdir)) {
             Some(false)
         } else {
             None
@@ -413,7 +441,7 @@ mod tests {
         defender.motion.yaw = std::f32::consts::PI;
         defender.hands.action = Action::Block {
             t: 0.6,
-            dir: AttackDir::Thrust,
+            dir: Side::BELOW,
         };
         let health = defender.vitals.health;
         b.grid.rebuild(&b.soldiers);

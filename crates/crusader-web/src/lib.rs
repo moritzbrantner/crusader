@@ -2,7 +2,7 @@
 use crusader_sim::{
     Battle, BattleConfig, Team,
     ai::Order,
-    battle::{Event, MATCH_SECONDS, team_index},
+    battle::{Event, MATCH_SECONDS, TICK, team_index},
     layout::{self, Layout},
     maps::{self, MapId, MapSpec},
     sandbox::Round,
@@ -21,6 +21,12 @@ pub struct Game {
     arena: bool,
     events: Vec<Value>,
     figures: figures::Figures,
+    dial: Dial,
+}
+
+/// Whether the mouse leads a weapon: striking or guarding with one in hand.
+fn steers(b: &Battle, flags: u32) -> bool {
+    flags & 3 != 0 && b.player().hands.wield == Wield::Melee
 }
 
 fn roster() -> impl Iterator<Item = Class> {
@@ -163,6 +169,7 @@ impl Game {
             arena,
             events: vec![],
             figures: figures::Figures::default(),
+            dial: Dial::default(),
         })
     }
 
@@ -212,16 +219,37 @@ impl Game {
         }
     }
 
-    pub fn tick(&mut self, yaw: f32, pitch: f32, x: f32, y: f32, flags: u32, direction: usize) {
+    /// How much of the mouse's movement turns the view just now; the rest leads the weapon.
+    pub fn view_share(&self, flags: u32) -> f32 {
+        if steers(&self.battle, flags) {
+            Dial::VIEW
+        } else {
+            1.0
+        }
+    }
+
+    /// One tick with the player's will: `mouse` is its movement since the last one in pixels.
+    #[allow(clippy::too_many_arguments)]
+    pub fn tick(
+        &mut self,
+        yaw: f32,
+        pitch: f32,
+        x: f32,
+        y: f32,
+        flags: u32,
+        mouse_x: f32,
+        mouse_y: f32,
+    ) {
         let b = &mut self.battle;
-        let dir = AttackDir::ALL.get(direction).copied();
+        let busy = steers(b, flags);
+        self.dial.lead(Vec2::new(mouse_x, mouse_y), busy, TICK);
         b.autopilot = flags & 64 != 0;
         b.player_controls = Controls {
             yaw,
             pitch,
             movement: Vec2::new(x, y).clamp_length_max(1.),
-            attack_dir: dir,
-            block_dir: dir,
+            attack_dir: Some(AttackDir::Slash(self.dial.side)),
+            block_dir: Some(self.dial.side),
             attack: flags & 1 != 0,
             block: flags & 2 != 0,
             kick: flags & 4 != 0,
@@ -337,20 +365,22 @@ impl Game {
 
     pub fn frame(&mut self) -> String {
         let b = &self.battle;
+        // Degrees clockwise from above as he sees it; a thrust comes from no side.
+        let from = |dir: AttackDir| dir.slash().map(Side::degrees);
         let actors=b.soldiers.iter().map(|s| {
             let (info,m,v)=(s.info(),s.motion,s.vitals);
             if !v.alive {return Value::Null;}
             let stats=s.melee();
             let (action,dir,phase)=match s.hands.action {
-                Action::Ready{dir,t}=>("wind",dir.index(),t/stats.windup),
-                Action::Swing{dir,t,..}=>("strike",dir.index(),t/stats.swing),
-                Action::Recover{dir,t,dur,..}=>("recover",dir.index(),t/dur),
-                Action::Block{dir,t}=>("guard",dir.index(),t),
-                Action::Kick{t,..}=>("kick",0,t/0.55),
-                Action::Stagger{t,dur}=>("hit",0,t/dur),
-                Action::Aim{t}=>("aim",0,t),
-                Action::Reload{t,dur}=>("reload",0,t/dur),
-                _=>("idle",0,0.)
+                Action::Ready{dir,t}=>("wind",from(dir),t/stats.windup),
+                Action::Swing{dir,t,..}=>("strike",from(dir),t/stats.swing),
+                Action::Recover{dir,t,dur,..}=>("recover",from(dir),t/dur),
+                Action::Block{dir,t}=>("guard",Some(dir.degrees()),t),
+                Action::Kick{t,..}=>("kick",None,t/0.55),
+                Action::Stagger{t,dur}=>("hit",None,t/dur),
+                Action::Aim{t}=>("aim",None,t),
+                Action::Reload{t,dur}=>("reload",None,t/dur),
+                _=>("idle",None,0.)
             };
             json!({"p":m.pos.to_array(),"yaw":m.yaw,"pitch":m.pitch,"team":team_index(s.role.team),"class":info.name,
                 "weapon":format!("{:?}",info.melee),"hp":v.health,"max":info.health,"shield":v.shield_hp,"ranged":s.hands.wield==Wield::Ranged,"ammo":s.quiver.ammo,
@@ -376,7 +406,10 @@ impl Game {
             .map(|p| json!([p.pos.to_array(), p.vel.to_array()]))
             .collect::<Vec<_>>();
         let events = std::mem::take(&mut self.events);
-        json!({"time":b.time,"remaining":MATCH_SECONDS-b.time,"me":b.player,"team":team_index(b.player().role.team),
+        let threat = b
+            .threat(b.player)
+            .map(|(dir, near)| json!([dir.guard().degrees(), near, dir == AttackDir::Thrust]));
+        json!({"threat":threat,"covers":Side::COVERS,"parry":[GUARD_START,PARRY_WINDOW],"time":b.time,"remaining":MATCH_SECONDS-b.time,"me":b.player,"team":team_index(b.player().role.team),
             "kills":b.player().record.kills,"rank":b.player().command().title,"command":b.following().map_or(0,|(_,n)|n),
             "tickets":b.tickets,"alive":[b.alive_count(Team::Crusaders),b.alive_count(Team::Saracens)],
             "winner":b.winner.map(team_index),"actors":actors,"points":points,"arrows":arrows,"stone":b.stone.map(|s|s.position(b.time).to_array()),"events":events}).to_string()

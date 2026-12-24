@@ -159,9 +159,8 @@ pub struct Session {
     pub yaw: f32,
     pub pitch: f32,
     pub mode: CameraMode,
-    /// Recent mouse motion, for the direction of blows and blocks.
-    pub swing_hint: Vec2,
-    pub last_dir: AttackDir,
+    /// Where the mouse holds the weapon, for the side of blows and guards.
+    pub dial: Dial,
     pub messages: Vec<Message>,
     pub hit_marker: f32,
     pub hit_kill: bool,
@@ -916,23 +915,6 @@ impl Game {
     }
 }
 
-fn dir_from(hint: Vec2, last: AttackDir) -> AttackDir {
-    if hint.length() < 3.0 {
-        return last;
-    }
-    if hint.y.abs() > hint.x.abs() * 0.8 {
-        if hint.y < 0.0 {
-            AttackDir::Overhead
-        } else {
-            AttackDir::Thrust
-        }
-    } else if hint.x > 0.0 {
-        AttackDir::Right
-    } else {
-        AttackDir::Left
-    }
-}
-
 /// Input and simulation for a battle frame; true when the player leaves the battle.
 #[allow(clippy::too_many_arguments)]
 fn battle_frame(
@@ -955,7 +937,7 @@ fn battle_frame(
     s.frame_dt = dt.min(0.1);
     if input.focus_lost {
         s.paused = true;
-        s.swing_hint = Vec2::ZERO;
+        s.dial = Dial::default();
     }
     if input.hit(KeyCode::Escape) {
         if s.options_open {
@@ -988,11 +970,15 @@ fn battle_frame(
         };
     }
     if context == Context::Combat {
-        s.yaw -= input.mouse_delta.x * sensitivity;
-        s.pitch = (s.pitch - input.mouse_delta.y * sensitivity * invert).clamp(-1.4, 1.4);
+        let striking = ["attack", "guard"]
+            .iter()
+            .any(|k| keys.held(k) || keys.pressed(k));
+        let busy = striking && s.battle.player().hands.wield == Wield::Melee;
+        s.dial.lead(input.mouse_delta, busy, dt);
+        let turn = sensitivity * if busy { Dial::VIEW } else { 1.0 };
+        s.yaw -= input.mouse_delta.x * turn;
+        s.pitch = (s.pitch - input.mouse_delta.y * turn * invert).clamp(-1.4, 1.4);
     }
-    // Direction of blows: recent mouse motion, faded over a tenth of a second.
-    s.swing_hint = s.swing_hint * (-dt / 0.12).exp() + input.mouse_delta;
     let mut c = Controls {
         yaw: s.yaw,
         pitch: s.pitch,
@@ -1004,14 +990,8 @@ fn battle_frame(
         c.jump = keys.pressed("jump");
         c.attack = keys.held("attack") || keys.pressed("attack");
         c.block = keys.held("guard") || keys.pressed("guard");
-        if keys.pressed("attack")
-            || keys.pressed("guard")
-            || (c.block && s.swing_hint.length() > 6.)
-        {
-            s.last_dir = dir_from(s.swing_hint, s.last_dir);
-        }
-        c.attack_dir = Some(s.last_dir);
-        c.block_dir = Some(s.last_dir);
+        c.attack_dir = Some(AttackDir::Slash(s.dial.side));
+        c.block_dir = Some(s.dial.side);
         c.kick = keys.pressed("kick");
         // Orders to the men around (Mount & Blade's F1 to F3).
         use crusader_sim::ai::Order;
@@ -1155,29 +1135,12 @@ fn battle_frame(
         s.ended_t += dt;
     }
     // The blow coming at the player, for the HUD's warning.
-    s.incoming = None;
     let me = s.battle.player();
-    if me.vitals.alive {
-        for o in &s.battle.soldiers {
-            if !o.vitals.alive || o.role.team == me.role.team {
-                continue;
-            }
-            if let Some(dir) = o.hands.action.attacking() {
-                let d = me.motion.pos - o.motion.pos;
-                if d.length() < o.melee().reach + 1.0
-                    && o.motion.forward().dot(d.normalize_or_zero()) > 0.6
-                {
-                    let k = match o.hands.action {
-                        Action::Ready { t, .. } => (t / o.melee().windup).min(1.0) * 0.6,
-                        _ => 1.0,
-                    };
-                    if s.incoming.is_none_or(|(_, strength)| k > strength) {
-                        s.incoming = Some((dir, k));
-                    }
-                }
-            }
-        }
-    }
+    s.incoming = if me.vitals.alive {
+        s.battle.threat(s.battle.player)
+    } else {
+        None
+    };
     let _ = now;
     crate::hud::input(s, assets, world, input)
 }
@@ -1900,8 +1863,7 @@ fn make_session(
         yaw,
         pitch: 0.0,
         mode: CameraMode::FirstPerson,
-        swing_hint: Vec2::ZERO,
-        last_dir: AttackDir::Right,
+        dial: Dial::default(),
         messages: Vec::new(),
         hit_marker: 0.0,
         hit_kill: false,
