@@ -7,8 +7,9 @@
 use crate::motion::{Pose, moves};
 use crate::ragdoll::{Blow, Ragdoll};
 use crate::rig::Held;
-use crate::strokes::STAB;
-use crate::upper::{Errand, Limb, Moving, Task};
+use crate::solid::Board;
+use crate::strokes::{BLOWS, STAB};
+use crate::upper::{Errand, Limb, Moving, Stand, Task};
 use glam::{Quat, Vec2, Vec3};
 use std::f32::consts::PI;
 
@@ -139,8 +140,11 @@ pub struct Intent {
     /// How firmly hands and blade are held to where they are asked, 0..1: a blow that is through
     /// runs out as the arm likes.
     pub firm: f32,
-    /// How far what the right hand holds reaches, metres.
+    /// How far what the right hand holds reaches, and sticks out behind it, metres.
     pub length: f32,
+    pub butt: f32,
+    /// The shield on his left arm, and the way it is to face.
+    pub board: Option<(Board, Vec3)>,
     /// How far the left hand may slide down and up the haft both hold.
     pub slide: Option<(f32, f32)>,
     /// Turn of the trunk, radians, positive to the left.
@@ -185,6 +189,8 @@ impl Default for Intent {
             slide: None,
             firm: 1.0,
             length: 0.0,
+            butt: 0.0,
+            board: None,
             twist: 0.0,
             sink: 0.0,
             lean: (0.0, 0.0),
@@ -221,7 +227,7 @@ struct Swing {
     /// How much of the body it has, how far it is, and which recordings it is made of.
     share: f32,
     stage: f32,
-    from: [f32; 8],
+    from: [f32; BLOWS],
     /// The blow before this one, while it fades.
     past: Option<(f32, Pose, f32)>,
 }
@@ -309,6 +315,13 @@ fn smooth(a: f32, b: f32, x: f32) -> f32 {
 }
 
 impl Body {
+    /// The shield on his arm: its fist, the way it faces and its upward edge.
+    pub fn board(&self) -> (Vec3, Vec3, Vec3) {
+        let (finger, thumb) = (self.frames.fingers[1], self.frames.grip[1]);
+        let (face, up) = Board::stands(finger, thumb);
+        (self.joints.hand[1], face, up)
+    }
+
     /// A push to the whole trunk.
     pub fn jolt(&mut self, push: Vec3) {
         self.struck(self.joints.chest + Vec3::Y * 0.12, push);
@@ -358,10 +371,10 @@ impl Body {
                 let (p, legs) = m.blow(s.from, s.stage);
                 s.past = (s.share > 0.05).then_some((1.0, p, legs));
                 s.stage = 0.0;
-                s.from = [0.0; 8];
+                s.from = [0.0; BLOWS];
             }
-            let from: [f32; 8] = std::array::from_fn(|k| f32::from(k == stroke));
-            let fresh = s.from == [0.0; 8];
+            let from: [f32; BLOWS] = std::array::from_fn(|k| f32::from(k == stroke));
+            let fresh = s.from == [0.0; BLOWS];
             for (a, b) in s.from.iter_mut().zip(from) {
                 *a = if fresh { b } else { toward(*a, b, 12.0, dt) };
             }
@@ -620,7 +633,7 @@ impl Body {
             // A free hand covers the chest: ahead as he draws back, by the ribs as he strikes.
             let struck = smooth(1.0, 2.0, self.swing.stage) * smooth(4.0, 3.0, self.swing.stage);
             // Where the sword arm is before the chest itself, it stays low by the ribs.
-            let across = 1.0 - self.swing.from[STAB].min(1.0);
+            let across = 1.0 - self.swing.from[STAB..].iter().sum::<f32>().min(1.0);
             let drawn = Vec3::new(-0.1, -0.25, -0.31).lerp(Vec3::new(0.03, -0.37, -0.17), across);
             for (k, side) in [1.0f32, -1.0].into_iter().enumerate() {
                 let kept = drawn.lerp(Vec3::new(0.0, -0.31, -0.15), struck);
@@ -670,7 +683,10 @@ impl Body {
                     },
                 )
             }),
-            blade: axis[k].map(|a| (a, [7.0 * i.firm, 3.0][k])),
+            blade: axis[k].map(|a| {
+                let left = if i.board.is_some() { 6.0 } else { 3.0 };
+                (a, [7.0 * i.firm, left][k])
+            }),
             edge: i
                 .edge
                 .filter(|_| k == 0)
@@ -679,7 +695,19 @@ impl Body {
                 .elbow
                 .filter(|_| k == 0)
                 .map(|(e, w)| (back * turn * e, w)),
+            face: i
+                .board
+                .filter(|_| k == 1)
+                .map(|(_, face)| (back * turn * face, 6.0)),
         });
+        let knees = [1.0f32, -1.0].map(|side| {
+            let k = usize::from(side < 0.0);
+            let hip = pelvis + hips * (HIP * Vec3::new(side, 1.0, 1.0));
+            let (knee, _) = bend(hip, legs[k].0, THIGH, SHIN, legs[k].2);
+            (back * (hip - root), back * (knee - root))
+        });
+        let look = Quat::from_rotation_y(i.yaw) * Quat::from_rotation_x(i.pitch * 0.6);
+        let look = look.slerp(turn * pose.head, 0.3);
         self.upper.go(
             &Task {
                 errands,
@@ -688,6 +716,17 @@ impl Body {
                     .zip(i.holds[0])
                     .map(|((down, up), g)| ((i.hands[0] - i.hands[1]).dot(g), down, up)),
                 length: i.length,
+                butt: i.butt,
+                board: i.board.map(|(b, _)| b),
+                stand: Stand {
+                    hips: (back * hips).normalize(),
+                    look: (back * look).normalize(),
+                    thighs: knees,
+                    horse: i.seat.map(|seat| {
+                        let h = Quat::from_rotation_y(seat.heading);
+                        (back * (i.pos - root), (back * h).normalize())
+                    }),
+                },
             },
             dt,
         );
@@ -698,8 +737,6 @@ impl Body {
         }
         let shape = self.upper.at.shape();
         let trunk = base * self.upper.at.trunk;
-        let look = Quat::from_rotation_y(i.yaw) * Quat::from_rotation_x(i.pitch * 0.6);
-        let look = look.slerp(turn * pose.head, 0.3);
         let j = &mut self.joints;
         j.pelvis = pelvis;
         j.chest = root + base * shape.chest;

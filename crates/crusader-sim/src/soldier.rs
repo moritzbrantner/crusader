@@ -7,7 +7,7 @@
 //! and the client poses the figure by the same blow, so what is seen is what hits.
 
 use bevy_ecs::component::Component;
-use crusader_melee::strokes::{Blow, Haft, STAB};
+use crusader_melee::strokes::{Blow, Haft, Way};
 use glam::{Vec2, Vec3};
 
 use crate::Team;
@@ -79,20 +79,21 @@ impl Side {
     }
 }
 
-/// How a blow comes: a slash from any side, or a thrust.
+/// How a blow comes: a slash from any side, or a stab from the hip or from over the shoulder.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum AttackDir {
     Slash(Side),
-    Thrust,
+    Stab { high: bool },
 }
 
 impl AttackDir {
     /// Where a man facing the striker holds his guard against it: a blow from the striker's
-    /// right arrives on his left, and a thrust is beaten down.
+    /// right arrives on his left, a high stab is beaten up and a low one down.
     pub fn guard(self) -> Side {
         match self {
             AttackDir::Slash(s) => s.mirrored(),
-            AttackDir::Thrust => Side::BELOW,
+            AttackDir::Stab { high: true } => Side::ABOVE,
+            AttackDir::Stab { high: false } => Side::BELOW,
         }
     }
 
@@ -101,10 +102,17 @@ impl AttackDir {
         self.guard().apart(guard) <= Side::COVERS
     }
 
+    /// The stab of a weapon held toward this side.
+    pub fn stab(side: Side) -> Self {
+        AttackDir::Stab {
+            high: side.apart(Side::ABOVE) <= 30.0,
+        }
+    }
+
     pub fn slash(self) -> Option<Side> {
         match self {
             AttackDir::Slash(s) => Some(s),
-            AttackDir::Thrust => None,
+            AttackDir::Stab { .. } => None,
         }
     }
 }
@@ -139,9 +147,11 @@ impl Dial {
             // Only the last moment's movement counts.
             self.at = self.at * (-dt / 0.12).exponential() + mouse;
         } else if !self.busy {
-            if (self.at + mouse).length() > 0.05 {
-                self.side = Side::toward(self.at + mouse);
-            }
+            self.side = if (self.at + mouse).length() > 0.05 {
+                Side::toward(self.at + mouse)
+            } else {
+                Self::default().side
+            };
             self.at = self.side.vec();
         } else {
             self.at = (self.at + mouse).clamp_length_max(1.0);
@@ -190,6 +200,8 @@ pub struct MeleeStats {
     pub name: &'static str,
     /// From the fist to the point, metres; as modelled in art/figures/dress.py.
     pub length: f32,
+    /// How far it sticks out behind the hand, as modelled.
+    pub butt: f32,
     /// Shortest wind-up before a blow can be released, seconds.
     pub windup: f32,
     /// Duration of the blow itself.
@@ -200,8 +212,9 @@ pub struct MeleeStats {
     pub cut: f32,
     pub above: f32,
     pub thrust: f32,
-    /// What a slash does.
+    /// What a slash does, and how the weapon goes through it.
     pub kind: DamageType,
+    pub way: Way,
     pub two_handed: bool,
 }
 
@@ -217,7 +230,7 @@ impl MeleeStats {
                 let up = side.vec().y.max(0.0);
                 (self.cut + (self.above - self.cut) * up * up, self.kind)
             }
-            AttackDir::Thrust => (self.thrust, DamageType::Pierce),
+            AttackDir::Stab { .. } => (self.thrust, DamageType::Pierce),
         }
     }
 
@@ -225,15 +238,17 @@ impl MeleeStats {
         Haft {
             length: self.length,
             two_handed: self.two_handed,
+            pole: false,
             riding,
+            way: self.way,
         }
     }
 
     /// The blow he makes when he wants this one.
     pub fn able(&self, want: AttackDir, riding: bool) -> AttackDir {
         match want {
-            AttackDir::Thrust if self.thrust <= 0.0 => AttackDir::Slash(Side::ABOVE),
-            AttackDir::Slash(_) if self.cut <= 0.0 => AttackDir::Thrust,
+            AttackDir::Stab { .. } if self.thrust <= 0.0 => AttackDir::Slash(Side::ABOVE),
+            AttackDir::Slash(side) if self.cut <= 0.0 => AttackDir::stab(side),
             // The horse is in the way of a blow from below.
             AttackDir::Slash(side) if riding && side.apart(Side::ABOVE) > LOWEST_RIDING => {
                 let right = side.step() < Side::BELOW.step();
@@ -259,6 +274,7 @@ pub fn melee_stats(w: MeleeWeapon) -> MeleeStats {
         MeleeWeapon::ArmingSword => MeleeStats {
             name: "Arming sword",
             length: 0.86,
+            butt: 0.13,
             windup: 0.30,
             swing: 0.34,
             recover: 0.28,
@@ -266,11 +282,13 @@ pub fn melee_stats(w: MeleeWeapon) -> MeleeStats {
             above: 38.0,
             thrust: 28.0,
             kind: Cut,
+            way: Way::SWORD,
             two_handed: false,
         },
         MeleeWeapon::Falchion => MeleeStats {
             name: "Falchion",
             length: 0.72,
+            butt: 0.12,
             windup: 0.28,
             swing: 0.30,
             recover: 0.26,
@@ -278,11 +296,13 @@ pub fn melee_stats(w: MeleeWeapon) -> MeleeStats {
             above: 40.0,
             thrust: 0.0,
             kind: Cut,
+            way: Way::SWORD,
             two_handed: false,
         },
         MeleeWeapon::Sabre => MeleeStats {
             name: "Sabre",
             length: 0.84,
+            butt: 0.11,
             windup: 0.26,
             swing: 0.30,
             recover: 0.24,
@@ -290,11 +310,13 @@ pub fn melee_stats(w: MeleeWeapon) -> MeleeStats {
             above: 35.0,
             thrust: 22.0,
             kind: Cut,
+            way: Way::SABRE,
             two_handed: false,
         },
         MeleeWeapon::Spear => MeleeStats {
             name: "Spear",
             length: 1.55,
+            butt: 1.00,
             windup: 0.30,
             swing: 0.32,
             recover: 0.32,
@@ -302,11 +324,13 @@ pub fn melee_stats(w: MeleeWeapon) -> MeleeStats {
             above: 0.0,
             thrust: 36.0,
             kind: Blunt,
+            way: Way::SWORD,
             two_handed: false,
         },
         MeleeWeapon::Mace => MeleeStats {
             name: "Flanged mace",
             length: 0.72,
+            butt: 0.14,
             windup: 0.32,
             swing: 0.34,
             recover: 0.30,
@@ -314,11 +338,13 @@ pub fn melee_stats(w: MeleeWeapon) -> MeleeStats {
             above: 34.0,
             thrust: 0.0,
             kind: Blunt,
+            way: Way::AXE,
             two_handed: false,
         },
         MeleeWeapon::GreatSword => MeleeStats {
             name: "Great sword",
             length: 1.12,
+            butt: 0.29,
             windup: 0.42,
             swing: 0.42,
             recover: 0.38,
@@ -326,11 +352,13 @@ pub fn melee_stats(w: MeleeWeapon) -> MeleeStats {
             above: 56.0,
             thrust: 36.0,
             kind: Cut,
+            way: Way::GREAT_SWORD,
             two_handed: true,
         },
         MeleeWeapon::BeardedAxe => MeleeStats {
             name: "Bearded axe",
             length: 0.92,
+            butt: 0.42,
             windup: 0.40,
             swing: 0.40,
             recover: 0.36,
@@ -338,11 +366,13 @@ pub fn melee_stats(w: MeleeWeapon) -> MeleeStats {
             above: 58.0,
             thrust: 0.0,
             kind: Cut,
+            way: Way::GREAT_AXE,
             two_handed: true,
         },
         MeleeWeapon::Dagger => MeleeStats {
             name: "Dagger",
             length: 0.40,
+            butt: 0.09,
             windup: 0.2,
             swing: 0.24,
             recover: 0.18,
@@ -350,11 +380,13 @@ pub fn melee_stats(w: MeleeWeapon) -> MeleeStats {
             above: 24.0,
             thrust: 26.0,
             kind: Cut,
+            way: Way::DAGGER,
             two_handed: false,
         },
         MeleeWeapon::Lance => MeleeStats {
             name: "Lance",
             length: 3.00,
+            butt: 0.66,
             windup: 0.35,
             swing: 0.34,
             recover: 0.4,
@@ -362,6 +394,7 @@ pub fn melee_stats(w: MeleeWeapon) -> MeleeStats {
             above: 0.0,
             thrust: 34.0,
             kind: Blunt,
+            way: Way::SWORD,
             two_handed: false,
         },
     }
@@ -944,23 +977,7 @@ pub fn blow(dir: AttackDir, phase: BladePhase, haft: Haft) -> Blow {
     };
     let mut b = match dir {
         AttackDir::Slash(side) => Blow::slash(side.vec(), done, haft),
-        AttackDir::Thrust => {
-            // Drawn back at the hip, driven forward.
-            let back = Vec3::new(0.19, 1.2, 0.1);
-            let fore = Vec3::new(0.05, 1.28, -0.79);
-            Blow {
-                stroke: STAB,
-                stage: if done < 0.6 {
-                    done / 0.6
-                } else {
-                    1.0 + (done - 0.6) / 0.4
-                },
-                hand: back.lerp(fore, done),
-                blade: Vec3::new(-0.06, -0.08, -1.0).normalize(),
-                edge: Vec3::NEG_Y,
-                elbow: None,
-            }
-        }
+        AttackDir::Stab { high } => Blow::stab(high, done, haft),
     };
     if let BladePhase::Ready(t) = phase {
         // From where the weapon is carried.

@@ -4,7 +4,8 @@
 use crate::arms::Grip;
 use crate::body::{self, Intent, Play};
 use crate::fighter::{LIES, RISES};
-use crate::strokes::{ELBOW, FOLLOW, LUNGE, STAB, stage};
+use crate::solid::Board;
+use crate::strokes::{ELBOW, LONG_LUNGE, LUNGE, STAB};
 use crate::{Act, Fighter, Horse, Zone, puppet, rig, rotate_toward, smooth};
 use glam::Vec3;
 
@@ -21,7 +22,8 @@ impl Fighter {
             grounded: true,
             hold: Hold::One,
             length: self.kit.blade,
-            shield: false,
+            butt: self.kit.butt,
+            shield: None,
             ranged: Some(bow.crossbow),
             loaded: self.loaded,
             mount: self.steed().map(|h| (h.heading, h.speed, h.gait)),
@@ -76,12 +78,12 @@ impl Fighter {
         let mut slide = None;
         let free = self.kit.shield.is_none() && !self.kit.two_handed();
         let left = if self.kit.shield.is_some() {
-            self.shield + Vec3::new(0.0, 0.0, 0.07)
+            self.shield
         } else if self.kit.two_handed() {
             let gap = match self.kit.grip {
                 Grip::Pole => -0.5,
                 // As far down the haft as there is haft to hold.
-                _ => (self.kit.butt * 0.75).clamp(0.2, 0.42),
+                _ => (self.kit.butt * 0.75).clamp(0.2, 0.24),
             };
             // The leading hand lets the shaft run through it, the other is held by the pommel.
             slide = Some(if gap < 0.0 {
@@ -106,28 +108,31 @@ impl Fighter {
         let mut play = Play::Stand;
         let mut firm = 1.0;
         let blow = |thrust: bool, stage: f32| Play::Blow {
-            stroke: if thrust { STAB } else { self.kind },
+            stroke: if thrust { STAB + self.stab } else { self.kind },
             stage,
         };
         // The elbow of a slash, while he makes it.
         let elbow = match self.act {
             Act::Wind { thrust: false, .. } => Some((self.fist(0.0).1, ELBOW)),
-            Act::Cut(c) if !c.thrust => {
-                Some((self.fist(stage(c.swept - c.front, c.front)).1, ELBOW))
-            }
+            Act::Wind { thrust: true, .. } => Some((self.thrust(0.0).2, ELBOW)),
+            Act::Cut(c) if c.thrust => Some((self.thrust(c.swept).2, ELBOW)),
+            Act::Cut(c) => Some((
+                self.fist(self.kit.way.stage(c.swept - c.front, c.front)).1,
+                ELBOW,
+            )),
             _ => None,
         };
         match self.act {
             Act::Wind { thrust, .. } => play = blow(thrust, 1.0),
             Act::Cut(c) => {
                 let stage = if c.thrust {
-                    shift = 0.09 * c.swept;
+                    shift = LONG_LUNGE * smooth(c.swept);
                     1.0 + c.swept + ((c.t - 0.16) * 6.0).clamp(0.0, 1.0)
                 } else if c.swept < c.front {
                     1.0 + c.swept / c.front
                 } else {
                     firm = 1.0 - 0.75 * smooth((c.swept - c.front) / 0.5);
-                    2.0 + (c.swept - c.front) / FOLLOW
+                    2.0 + (c.swept - c.front) / self.kit.way.through
                 };
                 if !c.thrust {
                     shift = LUNGE * smooth(stage - 1.0);
@@ -183,7 +188,7 @@ impl Fighter {
         let lead = (lead - self.blade * lead.dot(self.blade)).normalize_or(self.edge);
         self.edge = rotate_toward(self.edge, lead, 22.0 * dt);
         let off = if self.kit.shield.is_some() {
-            Some(Vec3::Y)
+            Some(Board::thumb(self.facing()))
         } else if self.kit.two_handed() {
             Some(self.blade)
         } else {
@@ -202,6 +207,8 @@ impl Fighter {
             slide,
             firm,
             length: self.kit.blade,
+            butt: self.kit.butt,
+            board: self.board().map(|b| (b, self.facing())),
             twist: 0.0,
             sink,
             lean,
@@ -273,7 +280,7 @@ impl Fighter {
                     let q = self.body.frames.trunk;
                     (j.hand[1], q * Vec3::new(-0.45, 0.0, -0.9), q * Vec3::Y)
                 }
-                _ => (j.hand[1], t * self.shield_facing(), Vec3::Y),
+                _ => self.body.board(),
             }),
             bow: None,
         }

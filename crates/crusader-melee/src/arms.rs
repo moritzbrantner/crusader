@@ -1,5 +1,7 @@
 //! What the fighters hold.
 
+use crate::strokes::Way;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Grip {
     /// The right hand alone; a shield may fill the left.
@@ -32,6 +34,8 @@ pub struct Kit {
     pub splits: f32,
     /// How much longer than a sword's its blows leave a man reeling.
     pub stuns: f32,
+    /// How it goes through a slash.
+    pub way: Way,
     /// Radius of the shield, if any.
     pub shield: Option<f32>,
     /// Laid under the arm at a gallop.
@@ -57,6 +61,11 @@ pub struct Bow {
 }
 
 impl Kit {
+    /// Nothing but a point: however it is held, it stabs.
+    pub fn only_stabs(&self) -> bool {
+        self.lance || self.grip == Grip::Pole
+    }
+
     pub fn two_handed(&self) -> bool {
         self.shield.is_none() && self.grip != Grip::One
     }
@@ -75,12 +84,14 @@ const SWORD: Kit = Kit {
     thrust: 32.0,
     splits: 1.0,
     stuns: 1.0,
+    way: Way::SWORD,
     shield: None,
     lance: false,
     shoots: None,
 };
 const MACE: Kit = Kit {
     name: "Mace",
+    way: Way::AXE,
     blade: 0.7,
     edge_from: 0.6,
     weight: 1.15,
@@ -109,6 +120,7 @@ pub const KITS: [Kit; 16] = [
     },
     Kit {
         name: "Great sword",
+        way: Way::GREAT_SWORD,
         grip: Grip::Two,
         blade: 1.12,
         butt: 0.22,
@@ -123,14 +135,15 @@ pub const KITS: [Kit; 16] = [
     },
     Kit {
         name: "Long axe",
+        way: Way::GREAT_AXE,
         grip: Grip::Two,
         blade: 0.92,
-        butt: 0.35,
+        butt: 0.22,
         edge_from: 0.66,
         weight: 1.55,
         swing: 9.3,
         ready: 8.2,
-        cut: 60.0,
+        cut: 66.0,
         thrust: 16.0,
         splits: 1.9,
         ..SWORD
@@ -145,12 +158,13 @@ pub const KITS: [Kit; 16] = [
         swing: 7.4,
         ready: 7.0,
         cut: 16.0,
-        thrust: 33.0,
+        thrust: 29.0,
         splits: 0.9,
         ..SWORD
     },
     Kit {
         name: "Dagger",
+        way: Way::DAGGER,
         blade: 0.4,
         edge_from: 0.1,
         weight: 0.45,
@@ -164,6 +178,7 @@ pub const KITS: [Kit; 16] = [
     },
     Kit {
         name: "Sabre",
+        way: Way::SABRE,
         blade: 0.84,
         weight: 0.88,
         swing: 11.6,
@@ -175,7 +190,7 @@ pub const KITS: [Kit; 16] = [
     MACE,
     Kit {
         name: "Mace and shield",
-        cut: 43.0,
+        cut: 48.0,
         swing: 10.2,
         ready: 9.6,
         shield: SHIELD,
@@ -183,12 +198,13 @@ pub const KITS: [Kit; 16] = [
     },
     Kit {
         name: "Axe and shield",
+        way: Way::AXE,
         blade: 0.7,
         edge_from: 0.58,
         weight: 1.15,
         swing: 10.2,
         ready: 9.6,
-        cut: 43.0,
+        cut: 50.0,
         thrust: 10.0,
         splits: 1.7,
         shield: SHIELD,
@@ -204,16 +220,17 @@ pub const KITS: [Kit; 16] = [
         swing: 7.2,
         ready: 6.6,
         cut: 10.0,
-        thrust: 24.0,
+        thrust: 18.0,
         splits: 0.8,
         shield: SHIELD,
         ..SWORD
     },
     Kit {
         name: "Glaive",
+        way: Way::GLAIVE,
         grip: Grip::Two,
         blade: 1.35,
-        butt: 0.55,
+        butt: 0.3,
         edge_from: 0.66,
         weight: 1.75,
         swing: 8.2,
@@ -225,9 +242,10 @@ pub const KITS: [Kit; 16] = [
     },
     Kit {
         name: "Quarterstaff",
+        way: Way::STAFF,
         grip: Grip::Two,
-        blade: 1.0,
-        butt: 0.8,
+        blade: 1.15,
+        butt: 0.35,
         edge_from: 0.45,
         weight: 0.95,
         swing: 10.8,
@@ -240,6 +258,7 @@ pub const KITS: [Kit; 16] = [
     },
     Kit {
         name: "Bow",
+        way: Way::DAGGER,
         blade: 0.4,
         edge_from: 0.1,
         weight: 0.5,

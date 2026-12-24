@@ -7,7 +7,7 @@ set -euo pipefail
 CACHE="${CRUSADER_ART_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/crusader-art}/motion"
 RAW=https://raw.githubusercontent.com/una-dinosauria/cmu-mocap/09a07f54f3bbb58797325f009282d0b2048a2871/data
 mkdir -p "$CACHE"
-for take in 02_07 02_08 02_09 07_12 09_12 35_17 78_29; do
+for take in 02_07 02_08 02_09 07_12 09_12 35_17 78_29 86_08; do
   out="$CACHE/$take.bvh"
   [[ -s "$out" ]] || curl -fsSL --retry 3 -o "$out" "$RAW/$(printf %03d "$((10#${take%%_*}))")/$take.bvh"
 done

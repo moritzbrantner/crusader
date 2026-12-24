@@ -73,7 +73,7 @@ pub(super) fn lineup(s: &mut Session, pose: &str, close: Option<crusader_sim::so
             AttackDir::Slash(Side::RIGHT),
             AttackDir::Slash(Side::LEFT),
             AttackDir::Slash(Side::from_degrees(135.0)),
-            AttackDir::Thrust,
+            AttackDir::Stab { high: k % 8 > 3 },
         ];
         sol.hands.action = match pose {
             "ready" => Action::Ready {

@@ -235,7 +235,9 @@ mod tests {
                     });
                     assert!(!inside, "{map:?}: {id} in a wall at {pos}");
                     if had == 1 && left == 0 {
-                        assert_eq!(b.physics.feet(id), Some(pos), "{map:?}: {id}");
+                        // The capsule keeps its middle: down to the feet again rounds.
+                        let feet = b.physics.feet(id).expect("a capsule");
+                        assert!(feet.distance(pos) < 1e-5, "{map:?}: {id} {feet} {pos}");
                         ended += 1;
                     }
                 }

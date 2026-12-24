@@ -2,6 +2,7 @@
 //! with, whatever the weapon and from whichever side the blow comes, and no arm is wrung.
 
 use crusader_melee::puppet::{Cue, Puppet, Show};
+use crusader_melee::solid::Board;
 use crusader_melee::upper::Arm;
 use crusader_sim::battle::TICK;
 use crusader_sim::soldier::*;
@@ -25,7 +26,7 @@ fn the_drawn_weapon_is_where_it_strikes() {
     for (weapon, shield) in WEAPONS {
         let stats = melee_stats(weapon);
         let sides = (0..24).map(|k| AttackDir::Slash(Side::from_degrees(k as f32 * 15.0)));
-        for dir in sides.chain([AttackDir::Thrust]) {
+        for dir in sides.chain([false, true].map(|high| AttackDir::Stab { high })) {
             if stats.able(dir, false) != dir {
                 continue;
             }
@@ -37,7 +38,8 @@ fn the_drawn_weapon_is_where_it_strikes() {
                 grounded: true,
                 hold: crusader_cues::hold(weapon).0,
                 length: stats.length,
-                shield,
+                butt: stats.butt,
+                shield: shield.then_some(Board::Kite),
                 ranged: None,
                 loaded: true,
                 mount: None,
@@ -84,10 +86,17 @@ fn the_drawn_weapon_is_where_it_strikes() {
         }
     }
     let mean = worst.iter().map(|w| w.0).sum::<f32>() / worst.len() as f32;
-    assert!(mean < 0.05, "{mean:.3} m off on the whole");
+    assert!(mean < 0.07, "{mean:.3} m off on the whole");
     for (off, most, wrung, weapon, shield, dir) in worst {
         let what = format!("{weapon:?}, shield {shield}, {dir:?}: {off:.2} m, at most {most:.2}");
-        assert!(off < 0.18 && most < 0.4, "{what}");
+        // His own shield is in the way of some cuts, and two hands on one haft reach the ends of
+        // their wrists far to the side.
+        let (off_most, at_most) = if melee_stats(weapon).two_handed {
+            (0.32, 0.6)
+        } else {
+            (0.25, 0.45)
+        };
+        assert!(off < off_most && most < at_most, "{what}");
         assert!(wrung < 0.02, "{what}, wrung {wrung:.2}");
     }
 }

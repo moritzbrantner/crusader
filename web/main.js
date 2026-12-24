@@ -382,7 +382,7 @@ function dialog(end = false, tips = false) {
           (arena
             ? "Change the odds or fight the same round again."
             : "The battle is over.")
-      : "WASD move  ·  Shift sprint  ·  Space jump\nMouse or arrow keys to look\nHold left mouse and pull it to any side to wind up a slash, release to strike.\nClick to stab.\nRight mouse guards: pull it to the red mark. Time a guard to parry.\nF kick  ·  Q change weapon  ·  G fire siege engine\n1 follow  ·  2 hold  ·  3 charge\nV watch or take over  ·  C change camera\nT slow motion  ·  H clean view  ·  M mute\nR restart sandbox  ·  Esc pause\nTouch: drag to look and use the stick to move.",
+      : "WASD move  ·  Shift sprint  ·  Space jump\nMouse or arrow keys to look\nHold left mouse and pull it to any side to wind up a slash, release to strike.\nClick to stab, with the mouse going up to stab from above.\nRight mouse guards: pull it to the red mark. Time a guard to parry.\nF kick  ·  Q change weapon  ·  G fire siege engine\n1 follow  ·  2 hold  ·  3 charge\nV watch or take over  ·  C change camera\nT slow motion  ·  H clean view  ·  M mute\nR restart sandbox  ·  Esc pause\nTouch: drag to look and use the stick to move.",
   );
 }
 function resume() {
@@ -713,20 +713,17 @@ const SIDES = [
 ];
 /** The ring round the crosshair: his own blow or guard, and the blow coming at him. */
 function aim(me) {
-  const arc = (id, r, side, half) => {
+  const ring = (r, side, half) => {
     const at = (d) =>
       (r * Math.sin((d * Math.PI) / 180)).toFixed(1) +
       " " +
       (-r * Math.cos((d * Math.PI) / 180)).toFixed(1);
     // A full circle has no arc of its own.
     half = Math.min(half, 179.9);
-    $(id).setAttribute(
-      "d",
-      side === undefined
-        ? ""
-        : `M${at(side - half)}A${r} ${r} 0 ${+(half > 90)} 1 ${at(side + half)}`,
-    );
+    return `M${at(side - half)}A${r} ${r} 0 ${+(half > 90)} 1 ${at(side + half)}`;
   };
+  const arc = (id, r, side, half) =>
+    $(id).setAttribute("d", side === undefined ? "" : ring(r, side, half));
   const winding = me.action === "wind",
     blow = winding || me.action === "strike",
     guard = me.action === "guard",
@@ -734,7 +731,9 @@ function aim(me) {
     [start, end] = state.parry;
   arc("aimRing", 38, blow && !stab ? 0 : undefined, 180);
   if (me.ranged) arc("aimOwn", 14, 0, 180);
-  else if (stab) arc("aimOwn", 12, 0, 180);
+  else if (stab)
+    // And a mark where it comes from: over the shoulder or from the hip.
+    $("aimOwn").setAttribute("d", ring(12, 0, 180) + ring(38, me.guard, 7));
   else if (blow) arc("aimOwn", 38, me.dir, winding ? 6 + 24 * me.phase : 30);
   else if (guard) arc("aimOwn", 42, me.dir, state.covers);
   else arc("aimOwn", 0);
@@ -777,9 +776,8 @@ function hud() {
         " m" +
         (wind
           ? "  ·  " +
-            (foe.dir === null
-              ? "Stab: guard low"
-              : "Guard " + SIDES[Math.round((360 - foe.dir) / 45) % 8])
+            (foe.dir === null ? "Stab: guard " : "Guard ") +
+            SIDES[Math.round(foe.guard / 45) % 8]
           : ""),
     );
     $("foe").classList.toggle("danger", wind);

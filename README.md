@@ -196,8 +196,8 @@ Default controls
 | --- | --- |
 | Mouse | look |
 | W A S D | move; Shift runs; Space jumps |
-| Left button | **strike**: hold and pull the mouse to any side round the circle to wind up a slash from there, release to strike; a quick click stabs. While you hold, the mouse leads the weapon and turns the view only a little. Running into a blow adds weight; spears always stab |
-| Right button | **block**: a shield stops any blow from the front until it splinters (axes, maces and great swords hew shields apart; the blue shield gauge); without one, pull the guard to the side the blow comes from (the red arc by the crosshair; it covers an eighth of the circle to each side), and low against a stab |
+| Left button | **strike**: hold and pull the mouse to any side round the circle to wind up a slash from there, release to strike; a quick click stabs, from over the shoulder if the mouse was going up. While you hold, the mouse leads the weapon and turns the view only a little. Running into a blow adds weight; spears always stab, from above when pulled up |
+| Right button | **block**: a shield stops any blow from the front until it splinters (axes, maces and great swords hew shields apart; the blue shield gauge); without one, pull the guard to the side the blow comes from (the red arc by the crosshair; it covers an eighth of the circle to each side), low against a stab from the hip and high against one from the shoulder |
 | G | fire a nearby siege engine at the indicated banner |
 | F (or E) | kick: breaks a blocking enemy's guard |
 | F1 / F2 / F3 | order the men of your side within earshot: follow me, hold this ground, charge |

@@ -72,7 +72,10 @@ impl Battle {
                         t: 0.0,
                     };
                 } else if !c.attack && *t < TAP && stats.thrust > 0.0 {
-                    *dir = AttackDir::Thrust;
+                    *dir = AttackDir::stab(match (*dir, c.attack_dir) {
+                        (_, Some(AttackDir::Slash(side))) | (AttackDir::Slash(side), _) => side,
+                        _ => Side::BELOW,
+                    });
                 } else if let (AttackDir::Slash(from), Some(want)) = (*dir, c.attack_dir)
                     && let AttackDir::Slash(to) = stats.able(want, riding)
                     && from != to
@@ -80,6 +83,13 @@ impl Battle {
                     // Half the circle takes as long as winding up.
                     let most = f32::from(Side::STEPS / 2) * dt / stats.windup;
                     *dir = AttackDir::Slash(from.turned(to, most.ceil() as i16));
+                } else if c.attack
+                    && let (AttackDir::Stab { .. }, Some(want @ AttackDir::Slash(_))) =
+                        (*dir, c.attack_dir)
+                    && let led @ AttackDir::Stab { .. } = stats.able(want, riding)
+                {
+                    // A spear stabs from above or below, as it is held.
+                    *dir = led;
                 } else if !c.attack && *t >= stats.windup {
                     start_swing = Some(*dir);
                 }

@@ -32,6 +32,19 @@
   forehands and backhands, each with the backswing, way of the hand, elbow, body and footwork
   of a swordsman's recorded strokes. Within its sector a slash still goes at any angle, and he
   puts his weight into it.
+- Stabs have strokes of their own, with the hips and shoulders of a recorded punch and a long
+  step into them: from the hip, or from over the shoulder when the mouse goes up before the
+  click. A high one is stopped by a high guard, a low one by a low guard.
+- Every kind of weapon goes through a slash its own way: axes and maces hang back behind the hand
+  and then come round, sabres and great swords carry on far past the foe, daggers and staves
+  move short and quick. Spears stab however they are held, in the greybox as in the battles, and
+  harder when charged.
+- Nothing of a man goes through anything else of him. Head, trunk, legs, arms, weapon and shield are
+  solid, as thick as the models are drawn, and the arms move under conditions no pull overrules;
+  riders keep clear of their horse as well. A shield is strapped to its forearm and goes, turns
+  and stops blows where that arm holds it. Every stroke was fitted to these shapes, two-handed
+  ones apart. A test plays every weapon, shield, stroke, guard and ride, and fails when anything
+  touches, a joint leaves its range or an arm flicks (`--example clear` in `crusader-cues`).
 - Coats, robes and cloaks are cloth. Each garment was cut roomy and fell once on its wearer in
   a simulation, which gives it its folds; in the fight it swings, opens at its slits, drapes
   over the saddle and settles on the ground. Mail collars lie on the shoulders.

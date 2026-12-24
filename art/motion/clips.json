@@ -1,5 +1,5 @@
 {
-  "about": "What the game plays of each recording. Names of two numbers are CMU takes, the others clips of the Universal Animation Libraries. `along`: the way it goes, right and ahead. `treadmill`: the speed of a run on the spot. `shorten` and `haste`: its strides and their time, as shares of the recording's. `lean`, `low` and `legs`: how much of a blow's bend, crouch and footwork is kept. `feet`: the blow whose footwork it has. `marks` of a blow: at rest, drawn back, at the crosshair, followed through, at rest again (seconds in the take). `face`: his mean heading there is ahead (`hips`). `only`: not played itself, lends its `feet`.",
+  "about": "What the game plays of each recording. Names of two numbers are CMU takes, the others clips of the Universal Animation Libraries. `along`: the way it goes, right and ahead. `treadmill`: the speed of a run on the spot. `shorten` and `haste`: its strides and their time, as shares of the recording's. `lean`, `low` and `legs`: how much of a blow's bend, crouch and footwork is kept. `marks` of a blow: at rest, drawn back, at the crosshair, followed through, at rest again (seconds in the take). `face`: what is ahead: his mean heading there (`hips`), or where his right fist goes between two moments.",
   "clips": [
     {"name": "guard", "kind": "loop", "take": "Sword_Idle"},
     {"name": "shield", "kind": "loop", "take": "Idle_Shield_Loop"},
@@ -9,7 +9,6 @@
     {"name": "run", "kind": "loop", "take": "Jog_Fwd_Loop", "treadmill": 5.9, "shorten": 0.72, "haste": 0.78, "frames": 33},
     {"name": "back", "kind": "loop", "take": "09_12", "from": 13.87, "to": 14.97, "along": [0, -1], "frames": 33},
     {"name": "aside", "kind": "loop", "take": "78_29", "lean": 0.3, "low": 0.4, "shorten": 0.72, "haste": 0.8, "from": 0.26, "to": 0.84, "along": [1, 0], "frames": 33},
-    {"name": "chop", "kind": "blow", "take": "Sword_Attack", "lean": 0.75, "low": 0.55, "legs": 0.85, "marks": [0, 0.35, 0.41, 0.52, 1.3], "only": "feet"},
     {"name": "overhead", "kind": "blow", "take": "02_07", "from": 0.7, "to": 1.7, "face": "hips", "low": 0.9, "legs": 0.8, "marks": [0.75, 0.75, 1.2, 1.6, 1.65]},
     {"name": "falling forehand", "kind": "blow", "take": "02_09", "from": 2.4, "to": 3.6, "face": "hips", "low": 0.9, "legs": 0.8, "marks": [2.5, 2.5, 3.1, 3.5, 3.55]},
     {"name": "level forehand", "kind": "blow", "take": "02_08", "from": 3.55, "to": 4.9, "face": "hips", "low": 0.9, "legs": 0.8, "marks": [3.65, 3.65, 4.33, 4.72, 4.85]},
@@ -17,7 +16,7 @@
     {"name": "rising backhand", "kind": "blow", "take": "02_09", "from": 3.65, "to": 4.7, "face": "hips", "low": 0.9, "legs": 0.8, "marks": [3.72, 3.72, 4.12, 4.5, 4.6]},
     {"name": "level backhand", "kind": "blow", "take": "02_08", "from": 2.25, "to": 3.8, "face": "hips", "low": 0.9, "legs": 0.8, "marks": [2.4, 2.4, 3.08, 3.5, 3.7]},
     {"name": "falling backhand", "kind": "blow", "take": "02_07", "from": 8.65, "to": 9.85, "face": "hips", "low": 0.9, "legs": 0.8, "marks": [8.78, 8.78, 9.3, 9.62, 9.75]},
-    {"name": "thrust", "kind": "blow", "take": "Punch_Cross", "feet": "chop", "legs": 0.8, "marks": [0, 0.14, 0.27, 0.36, 0.9]},
+    {"name": "stab", "kind": "blow", "take": "86_08", "from": 64.35, "to": 65.7, "face": [64.7, 64.98], "legs": 0.2, "marks": [64.6, 64.73, 64.95, 65.15, 65.6]},
     {"name": "rise", "kind": "blow", "take": "LayToIdle", "centred": false, "marks": [0, 0.4, 0.9, 1.3, 1.55]}
   ]
 }
