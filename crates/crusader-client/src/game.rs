@@ -11,6 +11,7 @@ use crusader_sim::{BattleConfig, Team};
 
 use crate::assets::Assets;
 use crate::daylight::HOURS;
+use crate::environment::ENVIRONMENT;
 use crate::input::Input;
 use crate::session::{Message, Session, battle_frame, make_session, record};
 use crate::sound::Cue;
@@ -179,17 +180,20 @@ impl Game {
     /// Hosts a battle on the local network (the skirmish page's field, armies and enemy, then
     /// the other fields in turn) and joins it.
     pub fn host_lan(&mut self) {
+        use crusader_server::query::GAME_PORT;
         use crusader_server::serve::{Identity, LocalServer, ServerConfig};
         let first = MapId::ALL[self.menu.map];
         let mut maps = vec![first];
         maps.extend(MapId::ALL.iter().copied().filter(|m| *m != first));
-        let dir = crate::settings::home()
+        let dir = ENVIRONMENT
+            .home
+            .clone()
             .unwrap_or_else(std::env::temp_dir)
             .join("lan-host");
         let name = self.settings.name();
         let mut last_error = String::new();
         // The usual port, else a few others (another game may hold it).
-        for port in [4433u16, 4443, 4453, 4463] {
+        for port in [0, 10, 20, 30].map(|n| GAME_PORT + n) {
             let config = ServerConfig {
                 name: format!("{name}'s battle"),
                 port,

@@ -9,6 +9,7 @@ use crusader_sim::BattleConfig;
 use crusader_sim::maps::MapId;
 
 use crate::args::Args;
+use crate::environment::ENVIRONMENT;
 use crate::game::{Game, Screen};
 use crate::input::Input;
 use crate::session::{self, CameraMode};
@@ -147,9 +148,8 @@ pub fn headless(args: &Args, path: &str) {
     if args.view == "menu" {
         game.menu.page = args.page;
         game.assets.bindings.editing = args.controls;
-        if let Ok(servers) = std::env::var("CRUSADER_SERVERS") {
-            let list: Vec<String> = servers.split(',').map(str::to_string).collect();
-            game.settings.set_servers(&list);
+        if let Some(servers) = &ENVIRONMENT.servers {
+            game.settings.set_servers(servers);
         }
         let input = Input::default();
         let mut frame = game.frame(&mut world, &input, 1.0 / 30.0, size);

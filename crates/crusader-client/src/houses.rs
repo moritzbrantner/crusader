@@ -82,7 +82,7 @@ fn limestone_material(world: &mut World, dir: &std::path::Path, kit: &Model) -> 
 
 impl HouseKit {
     pub fn load(world: &mut World) -> Option<Self> {
-        let dir = crate::vegetation::kits_dir().join("sandstone-kit");
+        let dir = crate::environment::ENVIRONMENT.kits.join("sandstone-kit");
         let kit = match Kit::open(Dir(dir.clone())) {
             Ok(k) => k,
             Err(e) => {

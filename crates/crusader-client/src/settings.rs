@@ -3,8 +3,8 @@
 //! [`SettingsState`], and one versioned JSON snapshot per scope, replaced atomically on disk.
 //!
 //! Options (volume, mouse, field of view, graphics, the last menu choices) are the `User` scope in
-//! `options.json`; the campaign is the `Save` scope in `campaign.json`. Both live in
-//! `$CRUSADER_HOME`, else `$XDG_CONFIG_HOME/crusader`, else `~/.config/crusader`.
+//! `options.json`; the campaign is the `Save` scope in `campaign.json`. Both live in the game's
+//! home folder ([`crate::environment`]).
 
 use std::path::{Path, PathBuf};
 
@@ -13,6 +13,8 @@ use settings_core::{
     SettingScope, SettingValue, SettingsRegistry, SettingsState, export_scope_json,
     import_scope_json,
 };
+
+use crate::environment::ENVIRONMENT;
 
 pub mod keys {
     pub const MASTER_VOLUME: &str = "audio.master_volume";
@@ -372,17 +374,6 @@ impl AtomicSettingsStorage for FileStorage {
     }
 }
 
-/// Where the game keeps its files.
-pub fn home() -> Option<PathBuf> {
-    if let Some(dir) = std::env::var_os("CRUSADER_HOME") {
-        return Some(PathBuf::from(dir));
-    }
-    if let Some(dir) = std::env::var_os("XDG_CONFIG_HOME") {
-        return Some(PathBuf::from(dir).join("crusader"));
-    }
-    std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config").join("crusader"))
-}
-
 struct Scope {
     scope: SettingScope,
     storage: Option<FileStorage>,
@@ -454,7 +445,7 @@ impl Settings {
 
     /// Settings in the default place.
     pub fn load() -> Self {
-        let s = Self::open(home().as_deref());
+        let s = Self::open(ENVIRONMENT.home.as_deref());
         for p in &s.problems {
             eprintln!("crusader: settings: {p}");
         }

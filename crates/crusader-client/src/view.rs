@@ -11,6 +11,7 @@ use crusader_sim::soldier::*;
 
 use crate::assets::Assets;
 use crate::daylight::{fog_color_for, lighting_for};
+use crate::environment::ENVIRONMENT;
 use crate::figures;
 use crate::fx::Effects;
 use crate::session::{CameraMode, Session};
@@ -432,17 +433,9 @@ pub fn build_frame(
             target,
             fov_y,
             near: 0.05,
-            ev100: lighting.ev100
-                + std::env::var("CRUSADER_EV")
-                    .ok()
-                    .and_then(|v| v.parse::<f32>().ok())
-                    .unwrap_or(0.0),
+            ev100: lighting.ev100 + ENVIRONMENT.exposure,
             shadow_filter: ShadowFilter::Gaussian,
-            tonemapping: match std::env::var("CRUSADER_TONEMAP").as_deref() {
-                Ok("agx") => Tonemapping::AgX,
-                Ok("aces") => Tonemapping::AcesFitted,
-                _ => Tonemapping::TonyMcMapface,
-            },
+            tonemapping: ENVIRONMENT.tonemapping,
         },
         clear_color: fog_color.truncate(),
         sun: (!night).then_some(Sun {
@@ -477,7 +470,7 @@ pub fn build_frame(
             brightness: 0.0,
         },
         environment: None,
-        fog: std::env::var_os("CRUSADER_NOFOG").is_none().then_some(Fog {
+        fog: ENVIRONMENT.fog.then_some(Fog {
             color: fog_color,
             directional_light_color: Vec4::new(1.0, 0.85, 0.6, 0.6) * (1. - dusk),
             directional_light_exponent: 12.0,

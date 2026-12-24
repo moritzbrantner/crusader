@@ -14,6 +14,7 @@ use winit::window::{CursorGrabMode, Window, WindowId};
 
 use crusader_sim::BattleConfig;
 
+use crate::environment::ENVIRONMENT;
 use crate::game::Game;
 use crate::input::Input;
 use crate::{bindings, display, sound, wgpu};
@@ -186,7 +187,7 @@ impl ApplicationHandler for App {
                 self.fps_t += (now - self.last_raw).as_secs_f32();
                 self.last_raw = now;
                 if self.fps_t >= 5.0 {
-                    if std::env::var_os("CRUSADER_FPS").is_some() {
+                    if ENVIRONMENT.print_fps {
                         eprintln!("crusader: {:.0} fps", self.frames as f32 / self.fps_t);
                     }
                     self.frames = 0;

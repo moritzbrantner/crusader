@@ -21,6 +21,7 @@ mod content;
 mod crash;
 mod daylight;
 mod display;
+mod environment;
 mod figures;
 mod fx;
 mod game;
@@ -50,6 +51,8 @@ mod window;
 use crusader_sim::BattleConfig;
 
 fn main() {
+    // A variable that cannot be used is told at once, before a window opens.
+    std::sync::LazyLock::force(&environment::ENVIRONMENT);
     crash::install_crash_log();
     let args = args::parse();
     if std::env::args().any(|a| a == "--sound-check") {
