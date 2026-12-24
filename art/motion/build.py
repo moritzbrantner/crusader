@@ -138,6 +138,8 @@ def cut(spec):
     if "along" in spec:
         way = (t.at["pelvis"][-1] - t.at["pelvis"][0]) * [1, 0, 1]
         heading = np.arctan2(-way[0], -way[2]) - np.arctan2(-spec["along"][0], spec["along"][1])
+    if spec.get("face") == "hips":
+        heading = yaw_of(t.turn["pelvis"]).mean()
     back = about_y(np.array(-heading))
     for key in t.at:
         t.at[key] = t.at[key] @ back.T
@@ -235,6 +237,8 @@ def main():
     named = {c["name"]: c for c in clips}
     head, blob = [], bytearray()
     for c in clips:
+        if "only" in c:
+            continue
         info, rows = cut(c)
         if "feet" in c:
             # Another blow's footwork under this one's trunk and arms, stage by stage.

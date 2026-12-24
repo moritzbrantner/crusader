@@ -430,6 +430,8 @@ pub struct Errand {
     pub hand: Option<(Vec3, f32)>,
     pub blade: Option<(Vec3, f32)>,
     pub edge: Option<(Vec3, f32)>,
+    /// The way the upper arm goes from the shoulder.
+    pub elbow: Option<(Vec3, f32)>,
 }
 
 /// Everything the upper body is asked for at one moment.
@@ -837,6 +839,9 @@ impl Upper {
             let now = l.upper * Vec3::NEG_Y;
             let turns = |v: Vec3| [0, 1, 2].map(|n| (at + SWING + n, l.axes[SWING + n].cross(v)));
             sum.all(&turns(now), (hang - now) * 0.6, 0.42);
+            if let Some((to, w)) = t.errands[k].elbow {
+                sum.all(&turns(now), (to - now).clamp_length_max(0.8), w);
+            }
             // An elbow over the shoulder is for a hand that is up there.
             let low = t.errands[k].hand.map_or(0.0, |(at, _)| l.shoulder.y - at.y);
             let up = (now.y + 0.1).max(0.0) * (low * 8.0).clamp(0.0, 1.0);
@@ -1030,6 +1035,7 @@ impl Moving {
                     hand: e.hand.map(|(at, w)| (at, w * 0.15)),
                     blade: e.blade.map(|(to, w)| (to, w * 0.15)),
                     edge: None,
+                    elbow: e.elbow,
                 }),
                 ..*t
             };
@@ -1108,7 +1114,7 @@ mod tests {
                 Errand {
                     hand: Some((hand, 18.0)),
                     blade: Some((blade.normalize(), 5.0)),
-                    edge: None,
+                    ..Errand::default()
                 },
                 Errand::default(),
             ],

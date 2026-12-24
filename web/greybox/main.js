@@ -1355,6 +1355,10 @@ function drawDial() {
     arc(-Math.PI / 2, Math.PI * me.phase, 16, 4, "rgba(31,36,40,.5)");
   if (busy) {
     arc(0, Math.PI, 52, 1.5, "rgba(31,36,40,.25)");
+    // Where one kind of slash ends and the next begins.
+    if (me.act !== "guard")
+      for (const [, from] of options.strokes)
+        arc(((from - 90) * Math.PI) / 180, 0.015, 52, 7, "rgba(31,36,40,.4)");
     const a = angle(me.side);
     if (me.act === "guard") {
       const c = me.parry ? "#e0a100" : "#2f6fb3";
@@ -1638,6 +1642,7 @@ async function open() {
   await init({ module_or_path: bytes });
   options = JSON.parse(choices());
   options.kits.forEach((k, i) => $("studyKit").add(new Option(k, i)));
+  study.know(options.strokes);
   for (const id of ["kit", "friendKit", "foeKit"]) {
     options.kits.forEach((k, i) => $(id).add(new Option(k, i)));
     $(id).add(new Option("Mixed weapons", ""));

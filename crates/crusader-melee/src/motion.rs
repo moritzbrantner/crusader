@@ -2,6 +2,7 @@
 //! animation library by art/motion/build.py. The body plays it by speed and direction; where
 //! the feet stand and what the hands hold is [`crate::body`]'s to keep.
 
+use crate::strokes::STAB;
 use glam::{Quat, Vec2, Vec3};
 use std::sync::OnceLock;
 
@@ -198,8 +199,8 @@ pub struct Moves {
     ahead: [Clip; 4],
     back: Clip,
     aside: Clip,
-    /// Cuts from the right, from the left and from above, and a thrust.
-    pub blows: [Clip; 4],
+    /// The slashes, as [`crate::strokes`] has them, and a thrust.
+    pub blows: [Clip; 8],
     pub rise: Clip,
 }
 
@@ -258,7 +259,17 @@ fn read(bytes: &[u8]) -> Moves {
         ahead: ["walk", "stride", "jog", "run"].map(clip),
         back: clip("back"),
         aside: clip("aside"),
-        blows: ["right", "left", "over", "thrust"].map(clip),
+        blows: [
+            "overhead",
+            "falling forehand",
+            "level forehand",
+            "rising forehand",
+            "rising backhand",
+            "level backhand",
+            "falling backhand",
+            "thrust",
+        ]
+        .map(clip),
         rise: clip("rise"),
     }
 }
@@ -354,16 +365,17 @@ impl Moves {
         p
     }
 
-    /// The body at this stage of a blow; `from` says how much it comes from the right, the
-    /// left and above, and how much it is a thrust.
-    pub fn blow(&self, from: [f32; 4], stage: f32) -> (Pose, f32) {
+    /// The body at this stage of a blow; `from` says how much of each it is.
+    pub fn blow(&self, from: [f32; 8], stage: f32) -> (Pose, f32) {
         let mut sum: Option<(f32, Pose)> = None;
         let mut legs = 0.0;
-        for (w, c) in from.into_iter().zip(&self.blows) {
+        for (k, (w, c)) in from.into_iter().zip(&self.blows).enumerate() {
             if w < 1e-3 {
                 continue;
             }
             let p = c.stage(stage);
+            // Only the thrust is not a swordsman's own.
+            let p = if k == STAB { p.sober() } else { p };
             legs += w * c.legs;
             sum = Some(match sum {
                 None => (w, p),
@@ -375,7 +387,7 @@ impl Moves {
         }
         sum.map_or_else(
             || (self.guard.at(0.0), 0.0),
-            |(had, p)| (p.sober(), (legs / had).min(1.0)),
+            |(had, p)| (p, (legs / had).min(1.0)),
         )
     }
 }
@@ -430,13 +442,22 @@ mod tests {
             let f = q * Vec3::NEG_Z;
             (-f.x).atan2(-f.z).to_degrees()
         };
-        // From the right he turns to the left, from the left to the right.
-        for (k, sign) in [(0, 1.0), (1, -1.0)] {
-            let mut from = [0.0; 4];
+        // A forehand turns him to the left, a backhand to the right.
+        for k in 1..STAB {
+            let mut from = [0.0; 8];
             from[k] = 1.0;
             let turned = |s: f32| ahead(m.blow(from, s).0.trunk);
-            let by = sign * (turned(3.0) - turned(1.0));
+            let by = (turned(3.0) - turned(1.0)) * if k < 4 { 1.0 } else { -1.0 };
             assert!(by > 40.0, "blow {k} turns the trunk {by:.0} degrees");
+            for n in 0..=20 {
+                let (p, _) = m.blow(from, 1.0 + n as f32 * 0.1);
+                let (chest, hips) = (ahead(p.trunk), ahead(p.hips));
+                assert!(chest.abs() < 80.0, "blow {k}: his chest is {chest:.0} away");
+                assert!(
+                    (chest - hips).abs() < 45.0,
+                    "blow {k}: a spine cannot do that"
+                );
+            }
         }
     }
 }

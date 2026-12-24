@@ -25,8 +25,10 @@
   no further in a blow than a spine allows.
 - The greybox has a slash viewer (`greybox.html?study`): turn a slash to any side round the
   circle and see it from four sides at once, in slow motion, with every weapon.
-- Slashes from below are drawn back to a low guard a wrist can hold. They hit from every
-  distance a sword reaches.
+- Every part of the circle has a slash of its own: overhead, and falling, level and rising
+  forehands and backhands, each with the backswing, way of the hand, elbow, body and footwork
+  of a swordsman's recorded strokes. Within its sector a slash still goes at any angle, and he
+  puts his weight into it.
 - Coats, robes and cloaks are cloth. Each garment was cut roomy and fell once on its wearer in
   a simulation, which gives it its folds; in the fight it swings, opens at its slits, drapes
   over the saddle and settles on the ground. Mail collars lie on the shoulders.

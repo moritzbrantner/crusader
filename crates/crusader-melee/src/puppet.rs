@@ -4,6 +4,7 @@
 use crate::body::{Body, Intent, Play};
 use crate::cloth::Cloth;
 use crate::rig::{Held, HeldBow, palette, seat, string_rest};
+use crate::strokes::{self, STAB};
 use crate::{rotate_toward, smooth};
 use glam::{Mat4, Quat, Vec2, Vec3};
 
@@ -130,6 +131,18 @@ fn near(a: Vec3, b: Vec3, rate: f32, dt: f32) -> Vec3 {
     a + (b - a) * (1.0 - (-rate * dt).exp())
 }
 
+/// The recorded blow for one from this side of the view.
+fn blow(side: Vec2, thrust: bool, stage: f32) -> Play {
+    Play::Blow {
+        stroke: if thrust {
+            STAB
+        } else {
+            strokes::pick(side, None)
+        },
+        stage,
+    }
+}
+
 impl Puppet {
     pub fn jolt(&mut self, push: Vec3) {
         self.body.jolt(push);
@@ -234,11 +247,7 @@ impl Puppet {
                     blade = b;
                     lead = axis(side).cross(b);
                 }
-                play = Play::Blow {
-                    side,
-                    thrust,
-                    stage: 1.0,
-                };
+                play = blow(side, thrust, 1.0);
                 lean = (0.0, 0.0);
                 (rate, spin) = (18.0, 16.0);
             }
@@ -276,22 +285,14 @@ impl Puppet {
                     2.0 + (u - front) / (1.0 - front)
                 };
                 self.struck = Some((side, thrust));
-                play = Play::Blow {
-                    side,
-                    thrust,
-                    stage,
-                };
+                play = blow(side, thrust, stage);
                 lean = (0.0, 0.0);
                 (rate, spin) = (60.0, 60.0);
             }
             Show::Recover { u } => {
                 (rate, spin) = (4.0 + 6.0 * u, 4.0 + 5.0 * u);
                 if let Some((side, thrust)) = self.struck {
-                    play = Play::Blow {
-                        side,
-                        thrust,
-                        stage: 3.0 + 0.6 * u,
-                    };
+                    play = blow(side, thrust, 3.0 + 0.6 * u);
                 }
             }
             Show::Guard { side } => {
@@ -481,6 +482,7 @@ impl Puppet {
                 ],
             },
             edge: c.ranged.is_none().then_some(self.edge),
+            elbow: None,
             firm,
             length: if c.ranged.is_none() { c.length } else { 0.0 },
             slide: (c.hold == Hold::Two && left.is_none()).then_some((0.0, 0.07)),

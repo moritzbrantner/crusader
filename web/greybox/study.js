@@ -3,16 +3,6 @@
 import * as T from "three";
 
 const $ = (id) => document.getElementById(id);
-const SIDES = [
-  "above",
-  "above right",
-  "the right",
-  "below right",
-  "below",
-  "below left",
-  "the left",
-  "above left",
-];
 /** Where the eye stands: turned round him from his front, raised, radians. */
 const VIEWS = {
   front: ["From the front", 0.35, 0.05],
@@ -31,6 +21,7 @@ export class Study {
   constructor(canvas, stage) {
     this.canvas = canvas;
     this.angle = 45;
+    this.strokes = [];
     this.speed = 0.25;
     this.paused = false;
     this.act = "rest";
@@ -45,6 +36,22 @@ export class Study {
     this.points = [];
     stage.add(this.trail);
     this.listen();
+    this.turnTo(this.angle);
+  }
+
+  /** The kinds of slash: name and where each begins and ends, degrees clockwise from above. */
+  know(strokes) {
+    this.strokes = strokes;
+    const at = (d) =>
+      [Math.sin, (a) => -Math.cos(a)].map((f) =>
+        (50 * f((d * Math.PI) / 180)).toFixed(2),
+      );
+    $("studyParts").innerHTML = strokes
+      .map(
+        ([, from, to]) =>
+          `<path d="M0 0L${at(from)}A50 50 0 0 1 ${at(to)}Z" stroke="#b9bfc3"/>`,
+      )
+      .join("");
     this.turnTo(this.angle);
   }
 
@@ -64,9 +71,18 @@ export class Study {
     const a = (this.angle * Math.PI) / 180;
     this.side = [Math.sin(a), Math.cos(a)];
     $("studyAngle").value = this.angle;
-    const words = SIDES[Math.round(this.angle / 45) % 8];
-    $("studyAngle").setAttribute("aria-valuetext", "from " + words);
-    $("studySide").textContent = `From ${words} · ${this.angle}°`;
+    // Where one stroke ends another begins; the last one that holds this side.
+    const k = this.strokes.findIndex(([, from, to]) =>
+      from < to
+        ? this.angle >= from && this.angle < to
+        : this.angle >= from || this.angle < to,
+    );
+    const words = this.strokes[k]?.[0] ?? "";
+    [...$("studyParts").children].forEach((part, i) =>
+      part.setAttribute("fill", i === k ? "#cfe0f3" : "#fff"),
+    );
+    $("studyAngle").setAttribute("aria-valuetext", `${words}, ${this.angle}°`);
+    $("studySide").textContent = `${words} · ${this.angle}°`;
     $("studyHand").setAttribute("transform", `rotate(${this.angle})`);
   }
 
