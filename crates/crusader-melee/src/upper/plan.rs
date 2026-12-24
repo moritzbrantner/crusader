@@ -14,6 +14,8 @@ pub struct Moment {
 
 /// The room everything keeps, metres.
 const ROOM: f32 = 0.014;
+/// And as he goes, whatever his legs do.
+const SPACE: f32 = 0.03;
 /// What he holds keeps more from a horse, which goes up and down under him, and some from legs that
 /// may walk.
 const ASTIR: f32 = 0.08;
@@ -86,8 +88,10 @@ impl Banded {
 
 impl Upper {
     /// How far each freedom is outside its range.
-    fn outside(&self) -> [f32; FREE] {
+    fn outside(&self, t: &Task) -> [f32; FREE] {
         let mut d = [0.0; FREE];
+        let (down, up) = t.haft.map_or((0.0, 0.0), |h| (h.1, h.2));
+        d[SLIDE] = self.slide.clamp(-down, up) - self.slide;
         for (k, a) in self.arms.iter().enumerate() {
             let at = TRUNK + ARM * k;
             for (n, x) in [
@@ -118,14 +122,6 @@ impl Upper {
         u
     }
 
-    /// How ill it does what is asked.
-    pub fn amiss(&self, t: &Task) -> f32 {
-        let mut c = self.cost(t);
-        self.figure(t, &self.shape())
-            .touches(0.0, |touch| c += (700.0 * touch.deep.max(0.0)).powi(2));
-        c
-    }
-
     /// The same way of standing as here, for this task.
     pub fn stood(mut self, t: &Task) -> Self {
         self.strapped = t.board.is_some();
@@ -135,48 +131,77 @@ impl Upper {
 }
 
 /// One way to stand that does for all of these moments: near what is asked on the whole and clear
-/// of him in every one. `sways` is how he stands in each of them when he stands so.
-pub fn steady(tasks: &[Task], first: Upper, sways: &dyn Fn(&Upper, usize) -> Upper) -> Upper {
-    let mut u = first;
-    let share = (1.0 / tasks.len() as f32).sqrt();
-    for round in 0..120 {
-        let mut sum = Sum::new();
-        for (k, t) in tasks.iter().enumerate() {
-            let s = u.shape();
-            let mut one = Sum::new();
-            u.asks(t, &s, &mut one);
-            let w = f64::from(share * share);
-            for n in 0..FREE {
-                sum.b[n] += one.b[n] * w;
-                for m in 0..=n {
-                    sum.a[n][m] += one.a[n][m] * w;
+/// of him in every one; the best found from any of `firsts` on. `sways` is how he stands in each
+/// of them when he stands so.
+pub fn steady(tasks: &[Task], firsts: &[Upper], sways: &dyn Fn(&Upper, usize) -> Upper) -> Upper {
+    let ill = |u: &Upper| {
+        let asked = u.cost(&tasks[0]);
+        let deep = tasks.iter().enumerate().map(|(k, t)| {
+            let at = sways(u, k);
+            let mut deep = 0.0f32;
+            at.figure(t, &at.shape())
+                .touches(0.0, |touch| deep = deep.max(touch.deep));
+            (400.0 * deep).powi(2)
+        });
+        asked + deep.fold(0.0, f32::max)
+    };
+    let mut best = (firsts[0], f32::MAX);
+    for first in firsts {
+        let mut u = *first;
+        for round in 0..150 {
+            u = steadier(tasks, &u, round, sways);
+            if round >= 60 {
+                let ill = ill(&u);
+                if ill < best.1 {
+                    best = (u, ill);
                 }
             }
-            let at = sways(&u, k);
-            let s = at.shape();
-            at.figure(t, &s).touches(ROOM, |touch| {
-                let d = at.parting(t, &s, &touch);
-                let w = f64::from(300.0f32 * 300.0);
-                for n in 0..FREE {
-                    let dn = w * f64::from(d[n]);
-                    sum.b[n] += dn * f64::from(touch.deep + ROOM);
-                    for m in 0..=n {
-                        sum.a[n][m] += dn * f64::from(d[m]);
-                    }
-                }
-            });
         }
-        for (n, by) in u.outside().into_iter().enumerate() {
-            if by != 0.0 {
-                sum.one(n, by, 60.0);
-            }
-            sum.one(n, 0.0, if n == SLIDE { 6.0 } else { 1.5 });
-        }
-        let (low, high) = ([-0.3; FREE], [0.3; FREE]);
-        let ease = if round < 80 { 0.7 } else { 0.35 };
-        u = u.moved(&sum.solve(&low, &high).map(|x| x * ease)).held();
     }
-    u
+    best.0
+}
+
+fn steadier(
+    tasks: &[Task],
+    u: &Upper,
+    round: usize,
+    sways: &dyn Fn(&Upper, usize) -> Upper,
+) -> Upper {
+    let space = if round < 60 { ROOM } else { SPACE };
+    let share = 1.0 / tasks.len() as f64;
+    let mut sum = Sum::new();
+    for (k, t) in tasks.iter().enumerate() {
+        let mut one = Sum::new();
+        u.asks(t, &u.shape(), &mut one);
+        for n in 0..FREE {
+            sum.b[n] += one.b[n] * share;
+            for m in 0..=n {
+                sum.a[n][m] += one.a[n][m] * share;
+            }
+        }
+        let at = sways(u, k);
+        let s = at.shape();
+        at.figure(t, &s).touches(space, |touch| {
+            let d = at.parting(t, &s, &touch);
+            let w = f64::from(60.0f32 * 60.0);
+            for n in 0..FREE {
+                let dn = w * f64::from(d[n]);
+                sum.b[n] += dn * f64::from(touch.deep + space);
+                for m in 0..=n {
+                    sum.a[n][m] += dn * f64::from(d[m]);
+                }
+            }
+        });
+    }
+    for (n, by) in u.outside(&tasks[0]).into_iter().enumerate() {
+        if by != 0.0 {
+            sum.one(n, by, if n == SLIDE { 600.0 } else { 60.0 });
+        }
+        sum.one(n, 0.0, if n == SLIDE { 6.0 } else { 1.5 });
+    }
+    let (low, high) = ([-0.25; FREE], [0.25; FREE]);
+    let ease = if round < 90 { 0.7 } else { 0.3 };
+    u.moved(&sum.solve(&low, &high).map(|x| x * ease)).held()
 }
 
 impl Moment {
@@ -289,9 +314,9 @@ pub fn better(
                     }
                 }
             });
-            for (n, by) in u.outside().into_iter().enumerate() {
+            for (n, by) in u.outside(&task).into_iter().enumerate() {
                 if by != 0.0 {
-                    sum.one(n, by, 60.0);
+                    sum.one(n, by, if n == SLIDE { 600.0 } else { 60.0 });
                 }
             }
             if let Some(b) = beside {

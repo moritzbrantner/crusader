@@ -31,6 +31,9 @@ const FLICK: f32 = 32.0;
 /// comes near it; arms that looked for their way as they went shook three to six times as much.
 const STEADY: f32 = 8.0;
 
+/// Where a second hand holds a weapon, behind the first, metres.
+const GRIP: (f32, f32) = (0.13, 0.22);
+
 struct Worst {
     deep: f32,
     ticks: u32,
@@ -52,6 +55,8 @@ struct Watch {
     /// arm trembled, millimetres, and when.
     past: Vec<[Vec3; 4]>,
     tremble: (f32, String),
+    /// How far a second hand was from its place on the grip, metres, and when.
+    let_go: (f32, String),
     /// How far the shield was from lying along the arm that carries it, radians.
     askew: f32,
 }
@@ -118,6 +123,16 @@ impl Watch {
                 if mm > self.tremble.0 {
                     self.tremble = (mm, when.to_string());
                 }
+            }
+        }
+        if both && cue.ranged.is_none() {
+            // Behind the first one, and before the pommel.
+            let (hand, blade) = (j.hand[0], b.point[0]);
+            let on = (j.hand[1] - hand).dot(blade);
+            let place = hand + blade * on.clamp(-GRIP.1, -GRIP.0);
+            let off = j.hand[1].distance(place);
+            if off > self.let_go.0 {
+                self.let_go = (off, when.to_string());
             }
         }
         if let (Some((_, face, _)), Some(_)) = (b.held.shield, board) {
@@ -244,14 +259,22 @@ fn watch(weapon: MeleeWeapon, board: Option<Board>, man: Man) -> Watch {
             }
         }
     }
-    for speed in [1.4, 3.0, 5.0] {
+    for (speed, way) in [
+        (1.4, Vec3::NEG_Z),
+        (3.0, Vec3::NEG_Z),
+        (5.0, Vec3::NEG_Z),
+        (6.0, Vec3::NEG_Z),
+        (2.5, Vec3::X),
+        (2.5, Vec3::NEG_X),
+        (1.8, Vec3::Z),
+    ] {
         let mut p = Puppet::default();
         w.was = None;
         for t in 0..120 {
-            let c = cue(Show::Idle, Vec3::NEG_Z * speed);
+            let c = cue(Show::Idle, way * speed);
             p.stand(&c, TICK);
             if t > 20 {
-                w.look(&p, &c, both, &format!("going {speed} {t}"));
+                w.look(&p, &c, both, &format!("going {speed} {way} {t}"));
             }
         }
     }
@@ -331,6 +354,13 @@ pub fn all(only: &str) -> Vec<String> {
             wrong.push(format!(
                 "{name}: an arm trembles by {:.1} mm, {}",
                 w.tremble.0, w.tremble.1
+            ));
+        }
+        if w.let_go.0 > 0.03 {
+            wrong.push(format!(
+                "{name}: the left hand is {:.1} cm off the grip, {}",
+                w.let_go.0 * 100.0,
+                w.let_go.1
             ));
         }
         if w.askew > 0.45 {

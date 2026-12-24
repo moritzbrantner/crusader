@@ -9,7 +9,7 @@ use crate::ragdoll::{Blow, Ragdoll};
 use crate::rig::Held;
 use crate::solid::{Across, Board};
 use crate::strokes::{BLOWS, STAB};
-use crate::upper::{Errand, Limb, Moving, Planned, Stand, Task};
+use crate::upper::{Errand, GRIPS, Limb, Moving, Planned, Stand, Task};
 use glam::{Quat, Vec2, Vec3};
 use std::f32::consts::PI;
 
@@ -740,6 +740,7 @@ impl Body {
                 .slide
                 .zip(i.holds[0])
                 .map(|((down, up), g)| ((i.hands[0] - i.hands[1]).dot(g), down, up)),
+            grips: GRIPS,
             length: i.length,
             butt: i.butt,
             across: i.across,

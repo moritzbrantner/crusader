@@ -56,14 +56,16 @@ stopped by shield or blade recoils the way it came, body and legs with it.
 ## Working them out
 
 `cargo run --release -p crusader-cues --example drill` writes `crates/crusader-cues/src/drills.bin`.
-It takes ten minutes or so. Run it again whenever strokes, bodies, shields or the measurements of a
+It takes five to ten minutes. Run it again whenever strokes, bodies, shields or the measurements of a
 weapon change; `-- Sabre` renews only kits with that in their name.
 
 Then look at what came of it:
 
 - `--example clear` must end with 0 things wrong: nothing deeper than 1.2 cm in anything else, no
-  joint out of its range, no arm that flicks or trembles. Where one movement breaks off into
+  joint out of its range, no hand off the grip, no arm that flicks or trembles. Where one movement breaks off into
   another a touch of a few ticks is let pass. CI runs the same.
+- `--example battle` poses everyone in a real battle of bots and says how much their arms tremble
+  in it, and how often something is in something else.
 - `--example smooth` lists for every blow how much the arms tremble from one tick to the next and
   how far the weapon is from the one the battle strikes with.
 

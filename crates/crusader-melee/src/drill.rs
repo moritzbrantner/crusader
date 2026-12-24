@@ -18,7 +18,7 @@ pub const GUARDS: usize = 16;
 /// Poses on the way up to a guard, itself the last.
 pub const RAISES: usize = 5;
 /// How long that takes, seconds.
-pub const RAISING: f32 = 0.17;
+pub const RAISING: f32 = 0.21;
 
 /// Poses between which he passes without a kink.
 type Row = [Upper; MOVES];

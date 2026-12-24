@@ -106,6 +106,7 @@ pub struct Puppet {
     movement: u32,
     /// The swing of his arms as he walks, and how far up he aims.
     stride: f32,
+    run: f32,
     aims: f32,
     /// He is still coming to rest after a blow that was stopped.
     settles: bool,
@@ -131,6 +132,7 @@ impl Default for Puppet {
             act: Act::Stand,
             movement: 0,
             stride: 0.0,
+            run: 0.0,
             aims: 0.0,
             settles: false,
             raised: 0.0,
@@ -175,14 +177,16 @@ enum Act {
 }
 
 /// The arms swung with the stride: the right one forward when the left foot is.
-pub fn swung(rest: &Upper, stride: f32, both: bool) -> Upper {
+pub fn swung(rest: &Upper, stride: f32, hold: Hold) -> Upper {
     let mut o = *rest;
-    let by = if both {
+    // A long shaft is carried stiller.
+    let right = stride * if hold == Hold::Pole { 0.6 } else { 1.1 };
+    let by = if hold == Hold::Two {
         [stride * 0.35; 2]
     } else if rest.strapped {
-        [stride * 1.1, -stride * 0.35]
+        [right, -stride * 0.35]
     } else {
-        [stride * 1.1, -stride * 1.7]
+        [right, -stride * 1.7]
     };
     for (a, by) in o.arms.iter_mut().zip(by) {
         a.shoulder = (Quat::from_rotation_x(by) * a.shoulder).normalize();
@@ -218,7 +222,14 @@ impl Puppet {
             self.stand(&Cue { drill: None, ..c }, dt);
             strides.push(self.stride);
         }
-        self.body.rehearsed().into_iter().zip(strides).collect()
+        // Whatever else he does, he holds his weapon.
+        let held = |t| Task { grips: 220.0, ..t };
+        self.body
+            .rehearsed()
+            .into_iter()
+            .map(held)
+            .zip(strides)
+            .collect()
     }
 
     /// The pose of what he has practised, for what he does now.
@@ -230,8 +241,9 @@ impl Puppet {
             return None;
         };
         let still = d.stance(Stance::Rest);
-        let mut rest = mix(still, d.stance(Stance::Run), smooth(run));
-        rest = swung(&rest, self.stride, c.hold == Hold::Two);
+        self.run += (run - self.run) * (1.0 - (-6.0 * dt).exp());
+        let mut rest = mix(still, d.stance(Stance::Run), smooth(self.run));
+        rest = swung(&rest, self.stride, c.hold);
         rest = mix(&rest, d.stance(Stance::Raised), self.raised);
         let was = self.act;
         let mut haste = 20.0;
@@ -294,7 +306,6 @@ impl Puppet {
             (Act::Stand, Act::Wind | Act::Guard(..)) => true,
             (Act::Guard(a, _) | Act::Lower(a, _), Act::Guard(b, _) | Act::Lower(b, _)) => a == b,
             (Act::Lower(..) | Act::Drawn(..), Act::Stand) => true,
-            (Act::Lower(..), Act::Reel) => true,
             (Act::Strike(..), Act::Bounced(..)) | (Act::Bounced(..), Act::Drawn(..)) => true,
             (a, b) => std::mem::discriminant(&a) == std::mem::discriminant(&b),
         };
@@ -323,9 +334,6 @@ impl Puppet {
             }
             (Act::Drawn(b, t), _) => bring(d.blow(&b, Part::Wind(smooth(t))), 1.0 - t),
             (Act::Back(b, t), _) => bring(d.blow(&b, Part::Back(t)), smooth(t * 1.6 - 0.6)),
-            (Act::Lower(n, up), Show::Stagger { .. }) => {
-                mix(&d.guard(n, up), &reel(c.show), smooth(1.0 - up))
-            }
             (Act::Guard(n, up) | Act::Lower(n, up), _) => {
                 haste = 28.0;
                 bring(d.guard(n, up), 1.0 - smooth(up))
@@ -344,6 +352,7 @@ impl Puppet {
             movement: self.movement,
             haste,
             pitch: self.aims,
+            easy: matches!(self.act, Act::Stand) && !self.settles,
         })
     }
 
