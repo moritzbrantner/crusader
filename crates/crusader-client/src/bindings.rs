@@ -1,7 +1,7 @@
 //! Physical edges go through input-bindings. The UI and tutorial read the same
 //! effective bindings as combat, and settings stores only the player's delta.
 use crate::{
-    game::Input,
+    input::Input,
     ui::{Align, Font, Fonts, Ui, rgba},
 };
 use glam::Vec2;

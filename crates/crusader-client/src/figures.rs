@@ -955,7 +955,7 @@ impl Figures {
         let (mesh, material) = self.missile;
         let turn = Quat::from_rotation_arc(Vec3::Y, dir.normalize_or(Vec3::Y));
         let at = Mat4::from_rotation_translation(turn, tail);
-        out.push(crate::game::inst(mesh, material, at, Vec3::ONE, false));
+        out.push(crate::view::inst(mesh, material, at, Vec3::ONE, false));
     }
 }
 

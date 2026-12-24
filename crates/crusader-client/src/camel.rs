@@ -161,14 +161,14 @@ impl Camel {
     ) {
         let (stride, phase) = step(travel, speed);
         let body = root * Mat4::from_translation(Vec3::Y * bob(travel, speed));
-        out.push(crate::game::inst(self.body, mat, body, Vec3::ONE, shadow));
+        out.push(crate::view::inst(self.body, mat, body, Vec3::ONE, shadow));
         for x in [-1., 1.] {
             for z in [-1., 1.] {
                 let angle = 0.46 * stride * x * (phase + z * 0.28).sin();
                 let leg = root
                     * Mat4::from_translation(Vec3::new(x * 0.206, 1.2, z * 0.62))
                     * Mat4::from_rotation_x(angle);
-                out.push(crate::game::inst(self.leg, mat, leg, Vec3::ONE, shadow));
+                out.push(crate::view::inst(self.leg, mat, leg, Vec3::ONE, shadow));
             }
         }
     }

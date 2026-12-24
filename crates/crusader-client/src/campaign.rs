@@ -11,7 +11,7 @@ pub struct CampaignBattle {
     pub army_size: usize,
     /// How well the enemy fights, 0..1.
     pub difficulty: f32,
-    /// The hour it is fought at (see [`crate::game::HOURS`]).
+    /// The hour it is fought at (see [`crate::daylight::HOURS`]).
     pub hour: usize,
     /// What the Franks are told before it.
     pub cross: &'static str,
