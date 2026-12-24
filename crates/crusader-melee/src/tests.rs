@@ -1,4 +1,5 @@
 use super::*;
+use crate::fighter::{LIES, RISES};
 
 fn duel(mode: Mode, gap: f32) -> Ring {
     let me = Fighter::new(
