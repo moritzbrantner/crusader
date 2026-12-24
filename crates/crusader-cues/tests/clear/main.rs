@@ -7,5 +7,10 @@ mod watch;
 #[test]
 fn nothing_goes_through_anything() {
     let wrong = watch::all("");
-    assert!(wrong.is_empty(), "{} things:\n{}", wrong.len(), wrong.join("\n"));
+    assert!(
+        wrong.is_empty(),
+        "{} things:\n{}",
+        wrong.len(),
+        wrong.join("\n")
+    );
 }

@@ -7,9 +7,9 @@
 use crate::motion::{Pose, moves};
 use crate::ragdoll::{Blow, Ragdoll};
 use crate::rig::Held;
-use crate::strokes::{BLOWS, STAB};
 use crate::solid::Board;
-use crate::upper::{Errand, Limb, Moving, Task, Stand};
+use crate::strokes::{BLOWS, STAB};
+use crate::upper::{Errand, Limb, Moving, Stand, Task};
 use glam::{Quat, Vec2, Vec3};
 use std::f32::consts::PI;
 
@@ -318,7 +318,8 @@ impl Body {
     /// The shield on his arm: its fist, the way it faces and its upward edge.
     pub fn board(&self) -> (Vec3, Vec3, Vec3) {
         let (finger, thumb) = (self.frames.fingers[1], self.frames.grip[1]);
-        (self.joints.hand[1], thumb.cross(finger).normalize_or(Vec3::NEG_Z), thumb)
+        let (face, up) = Board::stands(finger, thumb);
+        (self.joints.hand[1], face, up)
     }
 
     /// A push to the whole trunk.
@@ -718,6 +719,10 @@ impl Body {
                     hips: (back * hips).normalize(),
                     look: (back * look).normalize(),
                     thighs: knees,
+                    horse: i.seat.map(|seat| {
+                        let h = Quat::from_rotation_y(seat.heading);
+                        (back * (i.pos - root), (back * h).normalize())
+                    }),
                 },
             },
             dt,

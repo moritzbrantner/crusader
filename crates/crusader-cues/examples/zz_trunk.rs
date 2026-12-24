@@ -1,8 +1,0 @@
-use crusader_melee::puppet::{Cue,Puppet,Show}; use crusader_sim::battle::TICK; use crusader_sim::soldier::*; use glam::*;
-fn main(){ let a:Vec<String>=std::env::args().collect(); let deg:f32=a[1].parse().unwrap(); let w=if a.len()>2{MeleeWeapon::GreatSword}else{MeleeWeapon::ArmingSword}; let s=melee_stats(w); let h=s.haft(false); let dir=if deg>=0.{AttackDir::Slash(Side::from_degrees(deg))}else{AttackDir::Stab{high:true}};
- let cue=|show|Cue{pos:Vec3::ZERO,vel:Vec3::ZERO,yaw:0.,pitch:0.,grounded:true,hold:crusader_cues::hold(w).0,length:s.length,shield:None,ranged:None,loaded:true,mount:None,show};
- let mut p=Puppet::default(); for _ in 0..40{p.stand(&cue(Show::Idle),TICK);} let mut was=(p.body.frames,p.body.joints);
- for round in 0..2 { for (part,secs) in [("wind",s.windup),("hold",0.2),("strike",s.swing),("recover",s.recover),("after",if round==1{0.4}else{0.})] { let n=(secs/TICK) as usize; for t in 0..n { let u=t as f32/n as f32;
-  p.stand(&cue(match part{"wind"=>Show::Wind(blow(dir,BladePhase::Ready(u),h)),"hold"=>Show::Wind(blow(dir,BladePhase::Ready(1.),h)),"strike"=>Show::Strike(blow(dir,BladePhase::Swing(u),h)),"recover"=>Show::Recover{u},_=>Show::Idle}),TICK);
-  let (f,j)=(p.body.frames,p.body.joints); let sp=|a:Quat,b:Quat|a.angle_between(b)/TICK; let arm=|j:&crusader_melee::Joints,k:usize|(j.elbow[k]-j.shoulder[k]).normalize(); let (r,l)=(arm(&j,0).angle_between(arm(&was.1,0))/TICK,arm(&j,1).angle_between(arm(&was.1,1))/TICK);
-  if r>24.||l>24.||sp(f.trunk,was.0.trunk)>14. {println!("{round} {part} {u:.2}: trunk {:.0} hips {:.0} right {r:.0} left {l:.0} | trunk ahead {:.2} up {:.2} elbow {:.2} hand {:.2}",sp(f.trunk,was.0.trunk),sp(f.hips,was.0.hips),f.trunk*Vec3::NEG_Z,f.trunk*Vec3::Y,j.elbow[0],j.hand[0]);} was=(f,j); }}} }

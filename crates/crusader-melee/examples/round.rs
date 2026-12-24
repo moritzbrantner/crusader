@@ -1,7 +1,8 @@
 //! A slash from every side round the circle: how far the blade in the hand is from the line the rules
 //! steer it on, whether an arm is wrung or in the other, and how the trunk goes with it.
 //! cargo run --release -p crusader-melee --example round -- "Great sword"
-use crusader_melee::upper::{Arm, crossed};
+use crusader_melee::solid::figure;
+use crusader_melee::upper::Arm;
 use crusader_melee::*;
 use glam::*;
 fn main() {
@@ -13,7 +14,8 @@ fn main() {
         let a = n as f32 * std::f32::consts::TAU / 24.0;
         let me = Fighter::new(kit, 0, Vec3::ZERO, 0.0, Mind::new(Mode::Player, 0.5, 1));
         let mut ring = Ring::new(vec![me], Tuning::default());
-        let (mut late, mut off, mut wrung, mut through) = (vec![], 0.0f32, 0.0f32, [0.0f32; 2]);
+        let (mut late, mut off, mut wrung) = (vec![], 0.0f32, 0.0f32);
+        let mut through = (0.0f32, String::new());
         let (mut turn, mut lean) = ((0.0f32, 0.0f32), [0.0f32; 2]);
         let mut at = (0.0f32, 0.0f32);
         let mut cut = 0;
@@ -44,8 +46,11 @@ fn main() {
                 );
                 wrung = arm.wrung(side).into_iter().fold(wrung, f32::max);
             }
-            let c = crossed(j, f.body.point[0], kit.blade, kit.two_handed());
-            through = [through[0].max(c[0]), through[1].max(c[1])];
+            let board = f.board();
+            let touch = figure(&f.body, kit.blade, kit.butt, kit.two_handed(), board).worst();
+            if let Some(t) = touch.filter(|t| t.deep > through.0) {
+                through = (t.deep, format!("{} in {}", t.what.0, t.what.1));
+            }
             cut += i32::from(matches!(f.act, Act::Cut(_)));
             let l = (f.turn() * f.blade)
                 .angle_between(f.body.point[0])
@@ -68,15 +73,15 @@ fn main() {
         }
         late.sort_by(f32::total_cmp);
         println!(
-            "{:4} late {:3.0} {:3.0} (tick {:3.0}) off {:4.1} wrung {:.2} through {:4.1} {:4.1} turn {:4.0}..{:3.0} lean {:3.0} {:3.0} cut {cut}",
+            "{:4} late {:3.0} {:3.0} (tick {:3.0}) off {:4.1} wrung {:.2} through {:4.1} {} turn {:4.0}..{:3.0} lean {:3.0} {:3.0} cut {cut}",
             n * 15,
             late[late.len() / 2],
             at.0,
             at.1,
             off,
             wrung,
-            through[0] * 100.0,
-            through[1] * 100.0,
+            through.0 * 100.0,
+            through.1,
             turn.0,
             turn.1,
             lean[0],

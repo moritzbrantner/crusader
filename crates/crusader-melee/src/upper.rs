@@ -155,6 +155,7 @@ impl Upper {
     fn range(&self, k: usize, n: usize) -> (f32, f32) {
         match n {
             BEND | TILT if k == 1 && self.strapped => STRAPPED[n - BEND],
+            SLANT if k == 1 && self.strapped => (0.0, 0.0),
             _ => RANGE[n],
         }
     }
@@ -457,6 +458,8 @@ pub struct Stand {
     pub look: Quat,
     /// Hip and knee of each leg.
     pub thighs: [(Vec3, Vec3); 2],
+    /// The horse under him: where he would stand without it, and the way it faces.
+    pub horse: Option<(Vec3, Quat)>,
 }
 
 /// The square system the freedoms are found from, and what they may do.
@@ -760,7 +763,7 @@ impl Upper {
             weapon: solid::weapon(r.hand, r.blade, t.length, t.butt),
             both: t.haft.is_some(),
             board: t.board.map(|b| {
-                let (face, up) = Board::frame(l.palm);
+                let (face, up) = Board::stands(l.palm * Vec3::NEG_Y, l.palm * Vec3::NEG_Z);
                 (b, l.hand, face, up)
             }),
             head: solid::head(s.neck, self.trunk.slerp(face, 0.5), face),
@@ -768,6 +771,7 @@ impl Upper {
             waist: solid::waist(Vec3::ZERO, s.chest, half),
             hips: solid::hips(Vec3::ZERO, t.stand.hips),
             thighs: t.stand.thighs.map(|(hip, knee)| solid::thigh(hip, knee)),
+            horse: t.stand.horse.map(|(at, way)| solid::horse(at, way)),
         }
     }
 
@@ -1176,6 +1180,15 @@ impl Moving {
         self.at = self.at.moved(&d).held();
         self.at.part(t, Some((&was, dt)));
         self.at.unhurried(&was, dt);
+        // Better a quick jerk than a blade through a leg.
+        let mut deep = 0.0f32;
+        let shape = self.at.shape();
+        self.at
+            .figure(t, &shape)
+            .touches(0.0, |touch| deep = deep.max(touch.deep));
+        if deep > 0.01 {
+            self.at.part(t, Some((&was, 2.5 * dt)));
+        }
         self.speed = was.to(&self.at).map(|x| x / dt);
     }
 }

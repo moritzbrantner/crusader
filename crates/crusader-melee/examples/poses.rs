@@ -1,7 +1,8 @@
 //! How the fighters carry their arms: the share of a fight in which a joint is out of the range
 //! of a real one, how far the weapon is from where the rules send it, and how fast hands turn.
 //! cargo run --release -p crusader-melee --example poses
-use crusader_melee::upper::{Arm, crossed};
+use crusader_melee::solid::figure;
+use crusader_melee::upper::Arm;
 use crusader_melee::*;
 use glam::{Quat, Vec3};
 
@@ -12,8 +13,8 @@ fn main() {
     for kit in KITS.iter().filter(|k| !k.lance) {
         let mut out = [[0.0f32; 4]; 2];
         let mut all = 0.0f32;
-        let mut through: [Vec<f32>; 2] = Default::default();
-        let mut worst = [(0.0f32, String::new()), (0.0, String::new())];
+        let mut through: Vec<f32> = vec![];
+        let mut worst = (0.0f32, String::new());
         let (mut late, mut astray, mut quick) = (vec![], vec![], [vec![], vec![]]);
         for seed in 0..4 {
             let man = |team: usize, z: f32, yaw: f32| {
@@ -47,20 +48,12 @@ fn main() {
                         quick[k].push(l[k].angle_between(now[k]) / TICK);
                     }
                 }
-                let haft = kit.grip != Grip::One;
-                for (n, by) in crossed(
-                    j,
-                    f.body.point[0],
-                    if f.bow_out { 0.0 } else { kit.blade },
-                    haft,
-                )
-                .into_iter()
-                .enumerate()
-                {
-                    through[n].push(by * 100.0);
-                    if by > worst[n].0 {
-                        worst[n] = (by, format!("{:?}", f.act));
-                    }
+                let board = f.board();
+                let length = if f.bow_out { 0.0 } else { kit.blade };
+                let touch = figure(&f.body, length, kit.butt, kit.two_handed(), board).worst();
+                through.push(touch.map_or(0.0, |t| t.deep * 100.0));
+                if let Some(t) = touch.filter(|t| t.deep > worst.0) {
+                    worst = (t.deep, format!("{} in {}, {:?}", t.what.0, t.what.1, f.act));
                 }
                 last = Some(now);
                 if !f.bow_out && f.busy() {
@@ -77,17 +70,15 @@ fn main() {
             v.sort_by(f32::total_cmp);
             v.get((v.len() as f32 * p) as usize).copied().unwrap_or(0.0)
         };
-        for (n, what) in ["arm in arm", "blade in arm"].into_iter().enumerate() {
-            let share = through[n].iter().filter(|x| **x > 1.0).count() as f32 / all;
-            let deep = of(&mut through[n], 0.99);
-            println!(
-                "{:18} {what:12} {:5.1}% deeper than 1 cm, 99th {deep:4.1} cm, worst {:4.1} cm {}",
-                kit.name,
-                share * 100.0,
-                worst[n].0 * 100.0,
-                worst[n].1
-            );
-        }
+        let share = through.iter().filter(|x| **x > 1.2).count() as f32 / all;
+        let deep = of(&mut through, 0.999);
+        println!(
+            "{:18} through {:5.1}% deeper than 1.2 cm, 999 in 1000 {deep:4.1} cm, worst {:4.1} cm {}",
+            kit.name,
+            share * 100.0,
+            worst.0 * 100.0,
+            worst.1
+        );
         for k in 0..2 {
             let [a, b, c, d] = out[k].map(|x| 100.0 * x / all);
             print!(

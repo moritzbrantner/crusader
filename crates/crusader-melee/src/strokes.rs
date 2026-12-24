@@ -140,8 +140,16 @@ pub struct Stroke {
     side: f32,
     /// How far behind the crosshair the blade is drawn, degrees.
     back: f32,
-    fist: [Vec3; 4],
-    elbow: [Vec3; 4],
+    one: Hands<4>,
+    /// The same with both hands on it.
+    both: Hands<4>,
+}
+
+/// The way of the right fist and elbow.
+#[derive(Clone, Copy, Debug)]
+pub struct Hands<const N: usize> {
+    pub fist: [Vec3; N],
+    pub elbow: [Vec3; N],
 }
 
 const fn v(x: f32, y: f32, z: f32) -> Vec3 {
@@ -155,18 +163,34 @@ pub const STROKES: [Stroke; 7] = [
         to: 20.0,
         side: 0.0,
         back: 121.0,
-        fist: [
-            v(0.14, 1.74, -0.18),
-            v(0.19, 1.63, -0.44),
-            v(0.16, 1.13, -0.61),
-            v(0.03, 0.89, -0.35),
-        ],
-        elbow: [
-            v(0.15, 0.4, -0.85),
-            v(0.05, 0.1, -0.95),
-            v(-0.1, -0.45, -0.85),
-            v(-0.1, -0.95, 0.0),
-        ],
+        one: Hands {
+            fist: [
+                v(0.10, 1.77, -0.20),
+                v(0.17, 1.62, -0.50),
+                v(0.15, 1.12, -0.63),
+                v(0.05, 0.81, -0.35),
+            ],
+            elbow: [
+                v(0.04, 1.16, -0.88),
+                v(-0.03, 0.10, -1.33),
+                v(0.11, -0.84, -0.78),
+                v(0.42, -1.22, 0.09),
+            ],
+        },
+        both: Hands {
+            fist: [
+                v(0.20, 1.77, -0.31),
+                v(0.07, 1.58, -0.46),
+                v(0.02, 1.15, -0.57),
+                v(0.01, 0.84, -0.43),
+            ],
+            elbow: [
+                v(0.33, 0.55, -0.96),
+                v(0.36, 0.16, -1.17),
+                v(0.02, -0.52, -0.63),
+                v(0.03, -1.46, 0.06),
+            ],
+        },
     },
     Stroke {
         name: "Falling forehand",
@@ -174,18 +198,34 @@ pub const STROKES: [Stroke; 7] = [
         to: 65.0,
         side: 45.0,
         back: 104.0,
-        fist: [
-            v(0.53, 1.51, 0.06),
-            v(0.43, 1.43, -0.28),
-            v(0.14, 1.14, -0.48),
-            v(-0.22, 1.0, -0.24),
-        ],
-        elbow: [
-            v(0.75, -0.05, 0.4),
-            v(0.65, -0.45, -0.35),
-            v(0.15, -0.7, -0.65),
-            v(-0.4, -0.85, -0.35),
-        ],
+        one: Hands {
+            fist: [
+                v(0.56, 1.43, -0.04),
+                v(0.35, 1.40, -0.28),
+                v(0.14, 1.13, -0.43),
+                v(-0.21, 0.96, -0.28),
+            ],
+            elbow: [
+                v(0.48, -1.12, 0.27),
+                v(0.67, -0.91, -0.19),
+                v(0.81, -1.18, -0.57),
+                v(0.10, -0.66, -0.37),
+            ],
+        },
+        both: Hands {
+            fist: [
+                v(0.38, 1.56, -0.06),
+                v(0.32, 1.45, -0.33),
+                v(0.05, 1.17, -0.48),
+                v(-0.15, 0.95, -0.31),
+            ],
+            elbow: [
+                v(0.68, -1.15, -0.17),
+                v(0.71, -0.92, -0.42),
+                v(-0.05, -0.83, -0.52),
+                v(-0.45, -1.23, -0.17),
+            ],
+        },
     },
     Stroke {
         name: "Level forehand",
@@ -193,18 +233,34 @@ pub const STROKES: [Stroke; 7] = [
         to: 115.0,
         side: 90.0,
         back: 109.0,
-        fist: [
-            v(0.59, 1.15, 0.09),
-            v(0.47, 1.12, -0.24),
-            v(0.01, 1.3, -0.62),
-            v(-0.31, 1.49, -0.39),
-        ],
-        elbow: [
-            v(0.65, -0.55, 0.45),
-            v(0.6, -0.62, -0.45),
-            v(0.0, -0.5, -0.85),
-            v(-0.92, -0.1, -0.35),
-        ],
+        one: Hands {
+            fist: [
+                v(0.55, 1.17, -0.01),
+                v(0.45, 1.19, -0.30),
+                v(0.05, 1.17, -0.53),
+                v(-0.31, 1.43, -0.43),
+            ],
+            elbow: [
+                v(0.26, -0.84, 0.24),
+                v(0.46, -0.93, -0.37),
+                v(0.52, -1.28, -1.17),
+                v(-0.52, -0.59, -0.33),
+            ],
+        },
+        both: Hands {
+            fist: [
+                v(0.57, 1.13, -0.03),
+                v(0.45, 1.17, -0.32),
+                v(0.02, 1.31, -0.57),
+                v(-0.24, 1.49, -0.44),
+            ],
+            elbow: [
+                v(0.36, -0.63, 0.05),
+                v(-0.08, -0.99, -1.18),
+                v(-0.42, -1.05, -1.07),
+                v(-0.46, -0.48, -0.29),
+            ],
+        },
     },
     Stroke {
         name: "Rising forehand",
@@ -212,18 +268,34 @@ pub const STROKES: [Stroke; 7] = [
         to: 180.0,
         side: 135.0,
         back: 78.0,
-        fist: [
-            v(0.46, 0.81, 0.24),
-            v(0.32, 0.82, -0.21),
-            v(0.03, 0.92, -0.55),
-            v(-0.31, 1.47, -0.46),
-        ],
-        elbow: [
-            v(0.25, -0.7, 0.65),
-            v(0.25, -0.95, -0.05),
-            v(0.0, -0.8, -0.55),
-            v(-0.9, -0.05, -0.4),
-        ],
+        one: Hands {
+            fist: [
+                v(0.40, 0.78, 0.25),
+                v(0.45, 0.79, -0.15),
+                v(0.14, 0.99, -0.52),
+                v(-0.31, 1.48, -0.60),
+            ],
+            elbow: [
+                v(-0.08, -0.29, 0.40),
+                v(0.57, -1.24, 0.06),
+                v(0.03, -1.05, -0.28),
+                v(-0.75, -0.69, -0.69),
+            ],
+        },
+        both: Hands {
+            fist: [
+                v(0.33, 0.83, -0.01),
+                v(0.28, 0.82, -0.20),
+                v(0.00, 0.90, -0.46),
+                v(-0.25, 1.52, -0.55),
+            ],
+            elbow: [
+                v(0.25, -0.70, 0.65),
+                v(0.32, -1.45, 0.11),
+                v(-0.21, -1.42, -0.41),
+                v(-0.63, -0.74, -0.64),
+            ],
+        },
     },
     Stroke {
         name: "Rising backhand",
@@ -231,18 +303,34 @@ pub const STROKES: [Stroke; 7] = [
         to: 245.0,
         side: 225.0,
         back: 88.0,
-        fist: [
-            v(-0.14, 0.92, -0.3),
-            v(0.11, 0.99, -0.44),
-            v(0.39, 1.17, -0.53),
-            v(0.67, 1.46, -0.05),
-        ],
-        elbow: [
-            v(-0.45, -0.82, -0.35),
-            v(-0.05, -0.95, -0.3),
-            v(0.35, -0.8, -0.45),
-            v(0.8, -0.2, -0.1),
-        ],
+        one: Hands {
+            fist: [
+                v(-0.03, 0.93, -0.35),
+                v(0.16, 1.00, -0.48),
+                v(0.41, 1.20, -0.47),
+                v(0.72, 1.48, -0.11),
+            ],
+            elbow: [
+                v(0.08, -0.71, 0.22),
+                v(0.30, -1.05, 0.20),
+                v(0.65, -1.23, -0.24),
+                v(0.69, -0.60, -0.30),
+            ],
+        },
+        both: Hands {
+            fist: [
+                v(-0.08, 0.85, -0.28),
+                v(0.10, 0.99, -0.44),
+                v(0.31, 1.04, -0.49),
+                v(0.51, 1.47, -0.12),
+            ],
+            elbow: [
+                v(-0.42, -0.42, 0.07),
+                v(0.07, -1.05, -0.31),
+                v(0.11, -0.57, -0.21),
+                v(0.38, -0.57, -0.21),
+            ],
+        },
     },
     Stroke {
         name: "Level backhand",
@@ -250,18 +338,34 @@ pub const STROKES: [Stroke; 7] = [
         to: 295.0,
         side: 270.0,
         back: 115.0,
-        fist: [
-            v(-0.3, 1.41, -0.26),
-            v(-0.06, 1.28, -0.4),
-            v(0.36, 1.34, -0.53),
-            v(0.7, 1.35, -0.1),
-        ],
-        elbow: [
-            v(-0.8, -0.2, -0.5),
-            v(-0.35, -0.42, -0.82),
-            v(0.35, -0.42, -0.82),
-            v(0.92, -0.25, 0.1),
-        ],
+        one: Hands {
+            fist: [
+                v(-0.32, 1.28, -0.50),
+                v(-0.09, 1.20, -0.52),
+                v(0.31, 1.26, -0.45),
+                v(0.76, 1.37, -0.12),
+            ],
+            elbow: [
+                v(-0.96, -0.08, -0.48),
+                v(-0.56, -0.62, -0.36),
+                v(0.47, -0.82, -0.79),
+                v(0.62, -0.40, -0.09),
+            ],
+        },
+        both: Hands {
+            fist: [
+                v(-0.15, 1.41, -0.26),
+                v(0.04, 1.33, -0.39),
+                v(0.18, 1.40, -0.60),
+                v(0.50, 1.28, -0.24),
+            ],
+            elbow: [
+                v(-0.63, -0.37, -0.74),
+                v(-0.35, -0.42, -0.82),
+                v(0.35, -0.42, -0.82),
+                v(1.09, 0.66, -0.04),
+            ],
+        },
     },
     Stroke {
         name: "Falling backhand",
@@ -269,50 +373,98 @@ pub const STROKES: [Stroke; 7] = [
         to: 340.0,
         side: 315.0,
         back: 117.0,
-        fist: [
-            v(-0.18, 1.66, -0.24),
-            v(-0.01, 1.54, -0.45),
-            v(0.4, 1.1, -0.58),
-            v(0.51, 0.93, -0.15),
-        ],
-        elbow: [
-            v(-0.75, 0.05, -0.6),
-            v(-0.5, -0.3, -0.75),
-            v(0.15, -0.8, -0.55),
-            v(0.55, -0.75, 0.3),
-        ],
+        one: Hands {
+            fist: [
+                v(-0.18, 1.61, -0.44),
+                v(0.08, 1.54, -0.52),
+                v(0.38, 1.13, -0.54),
+                v(0.54, 0.89, -0.19),
+            ],
+            elbow: [
+                v(-0.50, 0.01, -0.42),
+                v(-1.19, -1.20, -0.65),
+                v(0.11, -0.60, -0.34),
+                v(0.34, -0.76, 0.01),
+            ],
+        },
+        both: Hands {
+            fist: [
+                v(-0.01, 1.62, -0.25),
+                v(-0.05, 1.63, -0.56),
+                v(0.24, 1.12, -0.68),
+                v(0.42, 0.90, -0.31),
+            ],
+            elbow: [
+                v(-1.75, -0.81, -0.22),
+                v(-0.96, -0.56, -0.56),
+                v(-0.39, -1.02, -0.75),
+                v(0.71, -1.10, 0.13),
+            ],
+        },
     },
 ];
 
 /// Hand and elbow of a stab drawn back, half way and out, as in [`Stroke`].
 pub struct Stab {
     pub name: &'static str,
-    fist: [Vec3; 3],
-    elbow: [Vec3; 3],
+    one: Hands<3>,
+    both: Hands<3>,
 }
 
 pub const STABS: [Stab; 2] = [
     Stab {
         name: "Stab from the hip",
-        fist: [v(0.27, 1.06, 0.1), v(0.24, 1.2, -0.24), v(0.09, 1.31, -0.6)],
-        elbow: [
-            v(0.3, -0.45, 0.85),
-            v(0.45, -0.9, 0.05),
-            v(0.2, -0.45, -0.85),
-        ],
+        one: Hands {
+            fist: [
+                v(0.35, 1.01, 0.02),
+                v(0.30, 1.12, -0.34),
+                v(0.10, 1.22, -0.48),
+            ],
+            elbow: [
+                v(0.44, -1.10, 0.44),
+                v(1.12, -0.68, -0.54),
+                v(0.77, -0.55, -0.85),
+            ],
+        },
+        both: Hands {
+            fist: [
+                v(0.05, 1.16, -0.13),
+                v(0.14, 1.22, -0.27),
+                v(0.14, 1.21, -0.53),
+            ],
+            elbow: [
+                v(0.56, -0.47, 0.97),
+                v(0.96, -0.96, -0.15),
+                v(0.55, -0.32, -0.33),
+            ],
+        },
     },
     Stab {
         name: "Stab from the shoulder",
-        fist: [
-            v(0.33, 1.62, 0.06),
-            v(0.27, 1.6, -0.3),
-            v(0.11, 1.44, -0.58),
-        ],
-        elbow: [
-            v(0.85, -0.05, 0.4),
-            v(0.75, 0.0, -0.6),
-            v(0.35, -0.1, -0.95),
-        ],
+        one: Hands {
+            fist: [
+                v(0.36, 1.57, 0.00),
+                v(0.33, 1.56, -0.35),
+                v(0.15, 1.42, -0.55),
+            ],
+            elbow: [
+                v(0.19, -0.01, 0.59),
+                v(0.96, 0.29, -0.71),
+                v(0.28, -0.08, -1.04),
+            ],
+        },
+        both: Hands {
+            fist: [
+                v(0.29, 1.59, -0.19),
+                v(0.21, 1.40, -0.41),
+                v(0.06, 1.29, -0.47),
+            ],
+            elbow: [
+                v(0.39, -0.26, 0.43),
+                v(1.64, -0.18, -0.32),
+                v(0.84, -0.17, -0.77),
+            ],
+        },
     },
 ];
 
@@ -326,12 +478,12 @@ impl Stab {
                 + k[1] * (4.0 * t * (1.0 - t))
                 + k[2] * (t * (2.0 * t - 1.0))
         };
-        let mut fist = way(&self.fist);
-        if haft.two_handed {
-            // Both hands hold it, before the body.
-            fist.x = 0.06 + (fist.x - 0.06) * 0.8;
-            fist.y = fist.y.min(1.46);
-        }
+        let hands = if haft.two_handed {
+            &self.both
+        } else {
+            &self.one
+        };
+        let mut fist = way(&hands.fist);
         if haft.riding {
             fist.y = fist.y.max(1.05);
         } else {
@@ -342,7 +494,7 @@ impl Stab {
         (
             fist,
             (mark - fist).normalize(),
-            way(&self.elbow).normalize_or(Vec3::NEG_Y),
+            way(&hands.elbow).normalize_or(Vec3::NEG_Y),
         )
     }
 }
@@ -393,12 +545,12 @@ impl Stroke {
 
     /// Fist and elbow as [`Stroke::at`], for a man with this in his hands.
     pub fn held(&self, stage: f32, side: Vec2, haft: Haft) -> (Vec3, Vec3) {
-        let (mut fist, elbow) = self.at(haft.way.hand(stage).max(0.0), side);
-        if haft.two_handed {
-            // The left hand has to reach the haft as well.
-            fist.x = 0.08 + (fist.x - 0.08) * 0.6;
-            fist.z = fist.z.min(-0.04);
-        }
+        let hands = if haft.two_handed {
+            &self.both
+        } else {
+            &self.one
+        };
+        let (mut fist, elbow) = self.at(hands, haft.way.hand(stage).max(0.0), side);
         if !haft.riding {
             fist.z -= LUNGE * smooth(stage);
         }
@@ -420,7 +572,7 @@ impl Stroke {
 
     /// Fist and elbow at `stage`: 0 drawn back, 1 at the crosshair, 2 followed through; turned to a
     /// blow from `side`.
-    pub fn at(&self, stage: f32, side: Vec2) -> (Vec3, Vec3) {
+    fn at(&self, hands: &Hands<4>, stage: f32, side: Vec2) -> (Vec3, Vec3) {
         let s = stage.clamp(0.0, 2.0);
         // The first two parts take half a stage each.
         let (n, t) = if s < 1.0 {
@@ -448,8 +600,8 @@ impl Stroke {
         let turn = |v: Vec3| Vec3::new(cos * v.x - sin * v.y, sin * v.x + cos * v.y, v.z);
         let about = Vec3::new(0.13, 1.28, 0.0);
         (
-            about + turn(way(&self.fist) - about),
-            turn(way(&self.elbow).normalize_or(Vec3::NEG_Y)),
+            about + turn(way(&hands.fist) - about),
+            turn(way(&hands.elbow).normalize_or(Vec3::NEG_Y)),
         )
     }
 }
@@ -499,16 +651,22 @@ mod tests {
         for s in &STROKES {
             let a = s.side.to_radians();
             let side = Vec2::new(a.sin(), a.cos());
-            for (stage, k) in [(0.0, 0), (0.5, 1), (1.0, 2), (2.0, 3)] {
-                assert!(s.at(stage, side).0.distance(s.fist[k]) < 1e-3, "{}", s.name);
-            }
-            for n in 0..200 {
-                let (a, b) = (n as f32 / 100.0, (n + 1) as f32 / 100.0);
-                assert!(
-                    s.at(a, side).0.distance(s.at(b, side).0) < 0.02,
-                    "{}",
-                    s.name
-                );
+            for hands in [&s.one, &s.both] {
+                for (stage, k) in [(0.0, 0), (0.5, 1), (1.0, 2), (2.0, 3)] {
+                    assert!(
+                        s.at(hands, stage, side).0.distance(hands.fist[k]) < 1e-3,
+                        "{}",
+                        s.name
+                    );
+                }
+                for n in 0..200 {
+                    let (a, b) = (n as f32 / 100.0, (n + 1) as f32 / 100.0);
+                    assert!(
+                        s.at(hands, a, side).0.distance(s.at(hands, b, side).0) < 0.02,
+                        "{}",
+                        s.name
+                    );
+                }
             }
         }
     }

@@ -2,6 +2,7 @@
 
 use crate::arms::{Grip, Kit};
 use crate::body::Body;
+use crate::solid::Board;
 use crate::strokes::{self, Haft, STABS, STROKES, Stroke};
 use crate::{
     Act, Controls, Cut, Event, GRAVITY, HEALTH, Horse, Mind, STAMINA, Tuning, cloth, puppet, rig,
@@ -269,7 +270,7 @@ impl Fighter {
                 Vec3::new(-0.03 + 0.2 * d.x, 1.24 + 0.27 * d.y, -0.46)
             }
             // Out of the way of his own blow: that is his opening.
-            Act::Wind { .. } | Act::Cut(_) => Vec3::new(-0.46, 1.04, -0.06),
+            Act::Wind { .. } | Act::Cut(_) => Vec3::new(-0.42, 1.2, -0.19),
             Act::Stagger { .. } | Act::Kick { .. } => Vec3::new(-0.44, 0.98, -0.1),
             _ => Vec3::new(-0.27, 1.12, -0.26),
         }
@@ -300,8 +301,27 @@ impl Fighter {
         }
     }
 
-    /// The way the shield faces, local.
+    /// The way the shield faces, local: as his arm holds it.
     pub fn shield_facing(&self) -> Vec3 {
+        if self.posed && self.kit.shield.is_some() && !self.bow_out {
+            self.turn().inverse() * self.body.board().1
+        } else {
+            self.facing()
+        }
+    }
+
+    /// The shield on his arm: the first side is dressed with kites, the other with round ones.
+    pub fn board(&self) -> Option<Board> {
+        let r = self.kit.shield?;
+        Some(if self.team.is_multiple_of(2) {
+            Board::Kite
+        } else {
+            Board::Round(r)
+        })
+    }
+
+    /// The way he means it to face.
+    pub(crate) fn facing(&self) -> Vec3 {
         let ahead = if self.shield.z > -0.2 { -0.55 } else { -1.0 };
         Vec3::new(self.shield.x * 1.5, (self.shield.y - 1.2) * 0.6, ahead).normalize()
     }

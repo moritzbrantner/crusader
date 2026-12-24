@@ -118,7 +118,7 @@ impl Default for Puppet {
 }
 
 /// Where the shield goes while he strikes, and the way it faces: out of the way of his own blow.
-const ASIDE: (Vec3, Vec3) = (Vec3::new(-0.44, 1.1, -0.12), Vec3::new(-0.9, 0.0, -0.45));
+const ASIDE: (Vec3, Vec3) = (Vec3::new(-0.4, 1.22, -0.28), Vec3::new(-0.75, 0.0, -0.65));
 
 fn near(a: Vec3, b: Vec3, rate: f32, dt: f32) -> Vec3 {
     a + (b - a) * (1.0 - (-rate * dt).exp())
@@ -417,7 +417,7 @@ impl Puppet {
                 None => [
                     Some(self.blade),
                     if c.shield.is_some() {
-                        Some(Vec3::Y)
+                        Some(Board::thumb(self.facing.normalize_or(Vec3::NEG_Z)))
                     } else if c.hold == Hold::Two {
                         Some(self.blade)
                     } else {

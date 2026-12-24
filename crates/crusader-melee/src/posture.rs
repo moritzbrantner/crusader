@@ -187,7 +187,7 @@ impl Fighter {
         let lead = (lead - self.blade * lead.dot(self.blade)).normalize_or(self.edge);
         self.edge = rotate_toward(self.edge, lead, 22.0 * dt);
         let off = if self.kit.shield.is_some() {
-            Some(Vec3::Y)
+            Some(Board::thumb(self.facing()))
         } else if self.kit.two_handed() {
             Some(self.blade)
         } else {
@@ -207,10 +207,7 @@ impl Fighter {
             firm,
             length: self.kit.blade,
             butt: self.kit.butt,
-            board: self
-                .kit
-                .shield
-                .map(|r| (Board::Round(r), self.shield_facing())),
+            board: self.board().map(|b| (b, self.facing())),
             twist: 0.0,
             sink,
             lean,

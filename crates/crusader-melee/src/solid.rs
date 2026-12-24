@@ -86,7 +86,11 @@ impl Solid {
             self.beyond(p + Vec3::Y * e) - self.beyond(p - Vec3::Y * e),
             self.beyond(p + Vec3::Z * e) - self.beyond(p - Vec3::Z * e),
         );
-        (t, self.beyond(p), self.turn * slope.normalize_or(Vec3::NEG_Z))
+        (
+            t,
+            self.beyond(p),
+            self.turn * slope.normalize_or(Vec3::NEG_Z),
+        )
     }
 }
 
@@ -103,7 +107,12 @@ pub fn head(neck: Vec3, bent: Quat, head: Quat) -> Solid {
 
 pub fn chest(at: Vec3, trunk: Quat) -> Solid {
     let half = Vec3::new(0.08, 0.07, 0.03);
-    Solid::block(at + trunk * Vec3::new(0.0, 0.004, -0.073), trunk, half, 0.115)
+    Solid::block(
+        at + trunk * Vec3::new(0.0, 0.004, -0.073),
+        trunk,
+        half,
+        0.115,
+    )
 }
 
 pub fn waist(pelvis: Vec3, chest: Vec3, bent: Quat) -> Solid {
@@ -116,14 +125,42 @@ pub fn hips(at: Vec3, hips: Quat) -> Solid {
     Solid::block(at + hips * Vec3::new(0.0, 0.0, -0.02), hips, half, 0.115)
 }
 
+/// A horse under a man whose feet would stand at `at`, looking `heading` its own way.
+pub fn horse(at: Vec3, heading: Quat) -> [Solid; 2] {
+    let rod = |a: Vec3, b: Vec3, r: f32| Solid::rod(at + heading * a, at + heading * b, r);
+    [
+        rod(Vec3::new(0.0, 1.1, 0.8), Vec3::new(0.0, 1.13, -0.5), 0.3),
+        rod(
+            Vec3::new(0.0, 1.35, -0.75),
+            Vec3::new(0.0, 1.95, -1.2),
+            0.12,
+        ),
+    ]
+}
+
 pub fn thigh(hip: Vec3, knee: Vec3) -> Solid {
     Solid::rod(hip, knee, 0.08)
 }
 
+/// How steeply a forearm lies across the back of its shield, radians.
+const STRAPS: f32 = 0.6;
+
 impl Board {
-    /// How the board stands on a left hand: the way it faces and its upward edge.
-    pub fn frame(palm: Quat) -> (Vec3, Vec3) {
-        (palm * Vec3::NEG_X, palm * Vec3::NEG_Z)
+    /// How the board stands on a left hand whose fingers and thumb point so: the way it faces and
+    /// its upward edge. The straps lead the forearm up across its back, elbow low.
+    pub fn stands(finger: Vec3, thumb: Vec3) -> (Vec3, Vec3) {
+        let (s, c) = STRAPS.sin_cos();
+        (
+            thumb.cross(finger).normalize_or(Vec3::NEG_Z),
+            (thumb * c + finger * s).normalize_or(Vec3::Y),
+        )
+    }
+
+    /// The way the thumb points under a board that faces so and stands upright.
+    pub fn thumb(face: Vec3) -> Vec3 {
+        let up = (Vec3::Y - face * face.y).normalize_or(Vec3::Y);
+        let (s, c) = STRAPS.sin_cos();
+        up * c - face.cross(up) * s
     }
 
     /// What it is made of, on a fist at `at`.
@@ -234,6 +271,8 @@ pub struct Figure {
     pub waist: Solid,
     pub hips: Solid,
     pub thighs: [Solid; 2],
+    /// The horse's barrel and neck.
+    pub horse: Option<[Solid; 2]>,
 }
 
 const PARTS: [[&str; 3]; 2] = [
@@ -283,6 +322,21 @@ impl Figure {
             ("left thigh", Of::Legs, &self.thighs[1]),
         ];
         let steel = self.weapon.map(|[from, to]| (from, to));
+        for (name, s) in self
+            .horse
+            .iter()
+            .flat_map(|[barrel, neck]| [("horse", barrel), ("horse's neck", neck)])
+        {
+            for k in 0..2 {
+                for n in 1..3 {
+                    let of = (Of::Arm(k, n), Of::Legs);
+                    meets((PARTS[k][n], name), of, part(k, n), LIMB[n], s);
+                }
+            }
+            if let Some(line) = steel {
+                meets(("weapon", name), (Of::Arm(0, 2), Of::Legs), line, STEEL, s);
+            }
+        }
         for (name, of, s) in trunk {
             for k in 0..2 {
                 for n in 0..3 {
@@ -344,6 +398,10 @@ impl Figure {
             for (name, of, s) in trunk {
                 meets(("shield", name), (Of::Arm(1, 2), of), (p, p), 0.01, s);
             }
+            for s in self.horse.iter().flatten() {
+                let of = (Of::Arm(1, 2), Of::Legs);
+                meets(("shield", "horse"), of, (p, p), 0.01, s);
+            }
         }
     }
 
@@ -380,6 +438,7 @@ pub fn figure(body: &Body, length: f32, butt: f32, both: bool, board: Option<Boa
         waist: waist(j.pelvis, j.chest, f.hips.slerp(f.trunk, 0.5)),
         hips: hips(j.pelvis, f.hips),
         thighs: [0, 1].map(|k| thigh(j.hip[k], j.knee[k])),
+        horse: None,
     }
 }
 

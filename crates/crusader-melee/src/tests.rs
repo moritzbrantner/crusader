@@ -864,9 +864,10 @@ fn arms_stay_within_what_arms_can_do() {
                 continue;
             }
             let (j, w) = (&f.body.joints, &f.body.frames);
-            let both = f.kit.two_handed();
-            let deep = upper::crossed(j, f.body.point[0], f.kit.blade, both);
-            through += f32::from(deep[0].max(deep[1]) > 0.02);
+            let board = f.board();
+            let (kit, both) = (f.kit, f.kit.two_handed());
+            let figure = solid::figure(&f.body, kit.blade, kit.butt, both, board);
+            through += f32::from(figure.worst().is_some_and(|t| t.deep > 0.02));
             alive += 1.0;
             for (k, side) in [1.0, -1.0].into_iter().enumerate() {
                 let at = [j.shoulder[k], j.elbow[k], j.wrist[k]];

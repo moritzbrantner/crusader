@@ -110,10 +110,7 @@ fn watch(weapon: MeleeWeapon, board: Option<Board>) -> Watch {
     let mut w = Watch::default();
     let sides = (0..24).map(|k| AttackDir::Slash(Side::from_degrees(k as f32 * 15.0)));
     let stabs = [false, true].map(|high| AttackDir::Stab { high });
-    for dir in sides
-        .chain(stabs)
-        .filter(|d| stats.able(*d, false) == *d)
-    {
+    for dir in sides.chain(stabs).filter(|d| stats.able(*d, false) == *d) {
         let name = match dir {
             AttackDir::Slash(s) => format!("{:.0}°", s.degrees()),
             AttackDir::Stab { high } => format!("stab {}", if high { "high" } else { "low" }),
@@ -216,7 +213,10 @@ pub fn all(only: &str) -> Vec<String> {
             ));
         }
         if w.askew > 0.45 {
-            wrong.push(format!("{name}: the shield is off its arm by {:.2}", w.askew));
+            wrong.push(format!(
+                "{name}: the shield is off its arm by {:.2}",
+                w.askew
+            ));
         }
     }
     wrong
