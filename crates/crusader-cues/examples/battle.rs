@@ -9,6 +9,14 @@ use crusader_sim::{Battle, BattleConfig};
 use glam::Vec3;
 use std::collections::BTreeMap;
 
+/// What was seen of men doing one thing: how much they trembled and who, and in how many ticks
+/// something was deeper in something than 2 cm.
+#[derive(Default)]
+struct Seen {
+    all: Vec<(f32, String)>,
+    deep: usize,
+}
+
 fn name(s: &Show) -> &'static str {
     match s {
         Show::Idle => "idle",
@@ -36,8 +44,7 @@ fn main() {
     let class = b.player_class;
     b.spawn_player(class, b.points.len());
     let mut men: BTreeMap<usize, (Puppet, Vec<[Vec3; 4]>)> = BTreeMap::new();
-    // What: every tremble, and the ticks in which something was deeper in something than 2 cm.
-    let mut seen: BTreeMap<&str, (Vec<(f32, String)>, usize)> = BTreeMap::new();
+    let mut seen: BTreeMap<&str, Seen> = BTreeMap::new();
     for tick in 0..(180.0 / TICK) as usize {
         b.tick();
         let events = std::mem::take(&mut b.events);
@@ -74,7 +81,7 @@ fn main() {
             if past.len() > 5 {
                 past.remove(0);
             }
-            let (all, deep) = seen.entry(name(&c.show)).or_default();
+            let Seen { all, deep } = seen.entry(name(&c.show)).or_default();
             if let [a, b, c, d, e] = &past[..] {
                 let most = (0..4)
                     .map(|k| (a[k] - b[k] * 4.0 + c[k] * 6.0 - d[k] * 4.0 + e[k]).length() / 0.016)
@@ -88,7 +95,7 @@ fn main() {
         }
     }
     println!("tremble in mm: mean, 99 of 100, 999 of 1000, most; deeper than 2 cm in % of ticks");
-    for (what, (mut all, deep)) in seen {
+    for (what, Seen { mut all, deep }) in seen {
         all.sort_by(|a, b| a.0.total_cmp(&b.0));
         let n = all.len();
         let at = |q: f32| all[((n as f32 * q) as usize).min(n - 1)].0;
