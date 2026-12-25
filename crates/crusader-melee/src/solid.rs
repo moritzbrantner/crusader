@@ -525,9 +525,8 @@ impl Figure {
     /// of others.
     pub fn meets(&self, others: &[(&'static str, Solid)], room: f32, mut each: impl FnMut(Touch)) {
         let mut lines: Vec<(&'static str, Of, (Vec3, Vec3), f32)> = vec![];
-        for k in 0..2 {
+        for (k, a) in self.arms.iter().enumerate() {
             for n in 0..3 {
-                let a = &self.arms[k];
                 lines.push(("arm", Of::Arm(k, n), (a[n], a[n + 1]), LIMB[n]));
             }
         }
@@ -535,10 +534,9 @@ impl Figure {
             lines.push(("weapon", Of::Arm(0, 2), (from, to), STEEL));
         }
         if let Some((board, at, face, up)) = self.board {
-            let [top, .., low, _] = board.rim(at, face, up);
-            let rim = board.rim(at, face, up);
             // Its middle line and the ways across are enough against something as large as a man.
-            for line in [(top, low), (rim[1], rim[2]), (rim[3], rim[4])] {
+            let [top, a, b, c, d, .., low, _] = board.rim(at, face, up);
+            for line in [(top, low), (a, b), (c, d)] {
                 lines.push(("shield", Of::Arm(1, 2), line, 0.02));
             }
         }
