@@ -590,7 +590,12 @@ pub(crate) fn think(b: &Battle, me: Soldier<'_>, rng: &mut Rng) -> (Brain, Contr
             brain.unstick_t = 0.9;
             let side = if rng.chance(0.5) { 1.0 } else { -1.0 };
             brain.unstick = want.normalize_or_zero().perp() * side;
-            c.jump = rng.chance(0.3);
+            // Over a wall perhaps, but not out of a press of men.
+            let mut pressed = false;
+            b.grid.near(pos, 1.5, |o| {
+                pressed |= o.id() != i && o.pos.distance_squared(pos) < 2.25;
+            });
+            c.jump = rng.chance(0.3) && !pressed;
         }
     }
     brain.last_pos = pos;
