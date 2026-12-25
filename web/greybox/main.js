@@ -499,8 +499,9 @@ class Soldier extends Figure {
             [f.joints[2][0], f.joints[2][1] - 0.06, f.joints[2][2], 1],
             k * 16 + 12,
           );
-    // A blade that would parry now shows it.
-    if (f.parry) bone(vec(f.arms[0]), vec(f.arms[1]), 0.012, GOLD);
+    // The player's blade shows when it would parry.
+    if (f.parry && !f.shield && this.index === 0 && !watching)
+      bone(vec(f.arms[0]), vec(f.arms[1]), 0.012, GOLD);
   }
   dispose() {
     super.dispose();
