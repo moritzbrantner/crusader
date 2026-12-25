@@ -21,7 +21,7 @@ for (const arena of [true, false]) {
   );
   const field = JSON.parse(g.field());
   assert.equal(g.heights().length, field.n ** 2);
-  const start = JSON.parse(g.frame());
+  const start = JSON.parse(g.frame(0));
   assert.deepEqual(start.alive, arena ? [1, 1] : [24, 24]);
   assert.equal(start.points.length === 0, arena);
   g.command(1);
@@ -29,7 +29,7 @@ for (const arena of [true, false]) {
     // A flick to the right, then a held button.
     g.tick(0, 0, 0, i < 20 ? 1 : 0, i > 1 && i < 40 ? 1 : 0, i < 2 ? 30 : 0, 0);
   }
-  const result = JSON.parse(g.frame());
+  const result = JSON.parse(g.frame(0));
   assert.ok(result.time > 2);
   if (arena)
     assert.ok(

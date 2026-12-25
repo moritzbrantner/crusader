@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- One combat: the greybox had rules, weapons, bots, archers and horses of its own beside the
+  battles'. It now is a small battle, with a slider for every rule, and the battles have what was
+  only tried there: a slash held longer lands harder, one let go can still be led round a little,
+  blows and guards cost breath, a guard without breath breaks, a parry makes the next blow quick,
+  and blades that meet stop each other. The wire version is 6.
+- Soldiers keep room about them, more to a foe than to a friend, and their arms and weapons make
+  way for each other.
+- The browser draws soldiers between the battle's steps, so they move evenly on any screen. Knees
+  no longer snap as a leg stretches.
+- Riders whose horse falls lie on the ground and get up in the battles as well.
 - The dedicated server names the variable it cannot use, refuses half a certificate, and listens on
   one address with `CRUSADER_BIND`. `docs/configuration.md` lists every variable.
 - `CRUSADER_EV` and `CRUSADER_TONEMAP` stop the game when they cannot be used; they were ignored.
@@ -58,14 +68,9 @@
 - Rebuilt the browser's battlefields: camps, palisades, stone towns, vegetation, ground,
   sky and effects. First person shows your own arms and weapon.
 - Replaced every sound with layered CC0 recordings and gave the browser a spatial mixer.
-- Added a combat greybox (`greybox.html`): click to stab, hold to charge a slash from any
-  side and guide it with the mouse, and guard with a blade that stops only what it meets.
-  Fifteen weapons with bows and crossbows, duels, every man for himself, and armies of up to
-  sixty a side drawn up in ranks, with bots or between them.
-  Horsemen with couched lances, sabres and bows ride men down and run onto braced spears; a
-  dead horse throws its rider, who fights on afoot. Shields stop what they visibly stand
-  before, whatever their bearer is doing. Beside the game's assets the fight can
-  take place in lists on one of the battlefields.
+- Added a combat greybox (`greybox.html`): duels and armies of up to sixty a side, with bots or
+  between them, drawn as soldiers or as stick figures, in slow motion and with every number of the
+  rules on a slider.
 
 - Battles are fought with those slashes too: hold and pull the mouse to any side round the circle
   to wind up there, let go to strike, click to stab. A wound blow can still be led round to

@@ -521,11 +521,17 @@ fn draw_alive(
     // The blow being wound: an arc on its side of the ring that grows until it can be let go. A
     // stab is a ring about the crosshair.
     if let Some(dir) = me.hands.action.attacking() {
-        let ready = match me.hands.action {
-            Action::Ready { t, .. } => (t / me.melee().windup).min(1.0),
-            _ => 1.0,
+        // Once it is ready the charge closes the ring.
+        let (ready, charge) = match me.hands.action {
+            Action::Ready { t, .. } => {
+                let over = (t - me.melee().windup) / s.battle.rules.charging;
+                ((t / me.melee().windup).min(1.0), over.clamp(0.0, 1.0))
+            }
+            _ => (1.0, 0.0),
         };
-        let col = if ready >= 1.0 {
+        let col = if charge >= 1.0 {
+            rgba(255, 176, 40, 1.0)
+        } else if ready >= 1.0 {
             rgba(255, 220, 120, 0.95)
         } else {
             rgba(255, 255, 255, 0.5)
@@ -541,7 +547,8 @@ fn draw_alive(
                     1.5 * k,
                     rgba(255, 255, 255, 0.16),
                 );
-                arc(ui, center, 38.0 * k, side, 6.0 + 24.0 * ready, 5.0 * k, col);
+                let wide = 6.0 + 24.0 * ready + 150.0 * charge;
+                arc(ui, center, 38.0 * k, side, wide, 5.0 * k, col);
             }
             AttackDir::Stab { high } => {
                 arc(ui, center, 12.0 * k, Side::ABOVE, 180.0, 2.5 * k, col);
@@ -552,7 +559,8 @@ fn draw_alive(
     }
     if let Action::Block { dir, t } = me.hands.action {
         let shield = me.fighter().has_shield();
-        let col = if (GUARD_START..=PARRY_WINDOW).contains(&t) {
+        let rules = &s.battle.rules;
+        let col = if (GUARD_START..=rules.parry).contains(&t) {
             rgba(255, 215, 119, 1.0)
         } else {
             rgba(140, 200, 255, 0.9)
@@ -561,7 +569,7 @@ fn draw_alive(
             arc(ui, center, 30.0 * k, Side::ABOVE, 180.0, 2.0 * k, col);
         }
         // As far as it covers.
-        arc(ui, center, 42.0 * k, dir, Side::COVERS, 4.0 * k, col);
+        arc(ui, center, 42.0 * k, dir, rules.covers, 4.0 * k, col);
     }
     // The blow coming: red where the guard has to go. A stab also closes about the crosshair.
     if let Some((dir, strength)) = s.incoming {
@@ -920,7 +928,7 @@ fn vitals(s: &Session, assets: &mut Assets, world: &mut World, ui: &mut Ui) {
     let me = b.player();
     let info = me.info();
     let k = ui.scale;
-    let extra = usize::from(info.shield.is_some()) + usize::from(me.saddle.mount.is_some());
+    let extra = 1 + usize::from(info.shield.is_some()) + usize::from(me.saddle.mount.is_some());
     let height = 111. + extra as f32 * 24. + if s.options.show_hints { 36. } else { 0. };
     let pos = Vec2::new(28. * k, ui.size.y - (height + 27.) * k);
     let at = |x, y| pos + Vec2::new(x, y) * k;
@@ -996,6 +1004,15 @@ fn vitals(s: &Session, assets: &mut Assets, world: &mut World, ui: &mut Ui) {
         );
         y += 24.;
     };
+    gauge(
+        "Breath",
+        me.hands.breath,
+        if me.hands.breath < 0.2 {
+            rgba(255, 176, 40, 1.)
+        } else {
+            rgba(168, 190, 132, 1.)
+        },
+    );
     if let Some(kind) = info.shield {
         let full = if kind == ShieldKind::Kite {
             SHIELD_HP_KITE

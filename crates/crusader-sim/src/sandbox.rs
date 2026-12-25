@@ -2,71 +2,63 @@
 //! Prepare the ring before constructing physics and navigation so the rails
 //! and cleared ground agree in every client.
 use crate::battle::Event;
+use crate::battle::RESPAWN;
 use crate::layout::{Block, BlockKind, Layout, Stone};
 use crate::maths::Exact;
-use crate::soldier::{Class, class_info};
+use crate::soldier::Class;
 use crate::terrain::{Ground, Terrain};
 use crate::{Battle, BattleConfig, Team};
 use glam::{Vec2, Vec3};
 
-/// Half the width of the lists a round is fought in.
+/// Half the width of the lists a round is mostly fought in.
 pub const HALF: f32 = 19.;
-#[derive(Clone, Copy)]
+/// Men abreast in a rank, and how far apart they and the ranks stand, metres.
+const ABREAST: usize = 9;
+const APART: f32 = 2.2;
+/// Seconds until the fallen stand up again where they do.
+const AGAIN: f32 = 2.4;
+
+#[derive(Clone, Debug)]
 pub struct Round {
-    pub fighter: Class,
-    pub opponent: Class,
-    pub allies: usize,
-    pub enemies: usize,
+    /// The player's side, himself first, and the other: anybody may fight anybody.
+    pub ours: Vec<Class>,
+    pub theirs: Vec<Class>,
+    /// Between the front ranks, metres.
     pub distance: f32,
+    /// The others only stand there.
     pub passive: bool,
+    /// Half the width of the lists.
+    pub half: f32,
+    /// The fallen stand up again at their place, and nobody ever wins.
+    pub again: bool,
 }
 
 impl Round {
     pub fn start(self, mut config: BattleConfig) -> Result<Battle, &'static str> {
-        config.player_team = class_info(self.fighter).team;
-        if class_info(self.opponent).team == config.player_team
-            || self.allies > 7
-            || !(1..=8).contains(&self.enemies)
-            || !(2.0..=28.).contains(&self.distance)
+        let fits = |side: &[Class]| (1..=64).contains(&side.len());
+        if !fits(&self.ours)
+            || !fits(&self.theirs)
+            || !(2.0..=self.half * 1.6).contains(&self.distance)
         {
             return Err("Invalid combatants or starting distance");
         }
-        config.army_size = (self.allies + 1).max(self.enemies);
+        config.army_size = self.ours.len().max(self.theirs.len());
         Ok(Battle::build(config, Some(self)))
     }
 
-    pub(crate) fn deploy(self, b: &mut Battle) {
-        b.player_class = self.fighter;
-        for i in 0..b.soldiers.len() {
-            let friendly = b.soldiers.at(i).role.team == b.config.player_team;
-            let count = if friendly {
-                self.allies + 1
-            } else {
-                self.enemies
-            };
-            let slot = i % b.config.army_size;
-            if slot >= count {
-                continue;
-            }
-            let side = if friendly { 1. } else { -1. };
-            let x = (slot as f32 - (count - 1) as f32 * 0.5) * 2.2;
-            let z = side * self.distance * 0.5;
-            let at = Vec3::new(x, b.terrain.height(x, z) + 0.04, z);
-            b.soldiers.at_mut(i).role.class = if friendly {
-                self.fighter
-            } else {
-                self.opponent
-            };
-            b.spawn(i, at);
-            let yaw = if friendly { 0. } else { std::f32::consts::PI };
-            let mut s = b.soldiers.at_mut(i);
-            s.role.dummy = !friendly && self.passive;
-            s.motion.yaw = yaw;
-            s.motion.prev_yaw = yaw;
-            if let Some(m) = &mut s.saddle.mount {
-                m.heading = yaw;
-            }
-        }
+    /// Where the man in this place of a side of `count` stands, and as what: the first in the
+    /// middle of the front rank, the rest beside and behind him.
+    fn place(&self, ours: bool, slot: usize) -> Option<(Class, Vec2)> {
+        let side = if ours { &self.ours } else { &self.theirs };
+        let class = *side.get(slot)?;
+        let rank = slot / ABREAST;
+        let abreast = (side.len() - rank * ABREAST).min(ABREAST);
+        let k = slot % ABREAST;
+        let out = k.div_ceil(2) as f32 * if k % 2 == 1 { 1.0 } else { -1.0 };
+        let middle = if abreast.is_multiple_of(2) { 0.5 } else { 0.0 };
+        let back = self.distance * 0.5 + rank as f32 * APART * 1.2;
+        let z = if ours { back } else { -back };
+        Some((class, Vec2::new((out - middle) * APART, z)))
     }
 }
 
@@ -101,7 +93,50 @@ pub fn prepare_ring(t: &mut Terrain, layout: &mut Layout, half: f32) {
 }
 
 impl Battle {
+    /// Half the width of the ground they fight on.
+    pub fn half(&self) -> f32 {
+        self.round.as_ref().map_or(self.spec.play_half, |r| r.half)
+    }
+
+    /// Everyone of the round at his place.
+    pub(crate) fn draw_up(&mut self) {
+        for i in 0..self.soldiers.len() {
+            self.take_place(i);
+        }
+        self.player_class = self.player().role.class;
+    }
+
+    fn take_place(&mut self, i: usize) {
+        let ours = self.soldiers.at(i).role.team == self.config.player_team;
+        let slot = i % self.config.army_size;
+        let Some(round) = &self.round else { return };
+        let (Some((class, at)), passive) = (round.place(ours, slot), round.passive) else {
+            return;
+        };
+        self.soldiers.at_mut(i).role.class = class;
+        let feet = self.terrain.height(at.x, at.y) + 0.04;
+        self.spawn(i, Vec3::new(at.x, feet, at.y));
+        let yaw = if ours { 0. } else { std::f32::consts::PI };
+        let mut s = self.soldiers.at_mut(i);
+        s.role.dummy = !ours && passive;
+        s.motion.yaw = yaw;
+        s.motion.prev_yaw = yaw;
+        if let Some(m) = &mut s.saddle.mount {
+            m.heading = yaw;
+        }
+    }
+
     pub(crate) fn finish_round(&mut self) {
+        if self.round.as_ref().is_some_and(|r| r.again) {
+            for i in 0..self.soldiers.len() {
+                let v = self.soldiers.at(i).vitals;
+                // He may come back five seconds after his death.
+                if !v.alive && v.respawn_at > 0.0 && self.time > v.respawn_at - RESPAWN + AGAIN {
+                    self.take_place(i);
+                }
+            }
+            return;
+        }
         for team in [Team::Crusaders, Team::Saracens] {
             if self.alive_count(team) == 0 {
                 self.winner = Some(team.enemy());
@@ -119,12 +154,12 @@ fn rounds_deploy_only_requested_sides_and_finish_without_reinforcing() {
         (Class::Archer, Class::Sergeant),
     ] {
         let round = Round {
-            fighter,
-            opponent,
-            allies: 1,
-            enemies: 3,
+            ours: vec![fighter; 2],
+            theirs: vec![opponent; 3],
             distance: 6.,
             passive: false,
+            half: HALF,
+            again: false,
         };
         let mut b = round.start(BattleConfig::default()).unwrap();
         let team = b.player().role.team;

@@ -7,8 +7,8 @@ use crate::drill::{Drill, Part, RAISING, Stance, mix};
 use crate::rig::{Held, HeldBow, palette, seat, string_rest};
 use crate::solid::{Across, Board};
 use crate::strokes::{Blow, ELBOW, LUNGE, STAB};
-use crate::upper::{Planned, Task, Upper};
-use crate::{rotate_toward, smooth};
+use crate::upper::{Planned, Task, Upper, settled};
+use crate::{rotate_toward, smooth, wrap};
 use glam::{Mat4, Quat, Vec2, Vec3};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,6 +49,10 @@ pub enum Show {
     Couched {
         tip: Vec3,
     },
+    /// Thrown to the ground `t` seconds ago, alive: he lies for [`LIES`] and gets up.
+    Down {
+        t: f32,
+    },
     /// Fallen `t` seconds ago the way of `fall` (world).
     Dead {
         t: f32,
@@ -86,6 +90,10 @@ pub struct Cue {
 pub const SADDLE: f32 = 1.6;
 const RISE: f32 = SADDLE - 0.944;
 
+/// How long a man thrown to the ground lies, and how long he takes to be up again, seconds.
+pub const LIES: f32 = 0.95;
+pub const RISES: f32 = 1.25;
+
 #[derive(Clone, Debug)]
 pub struct Puppet {
     pub body: Body,
@@ -100,6 +108,12 @@ pub struct Puppet {
     fresh: bool,
     /// The last blow, from which he recovers.
     struck: Option<usize>,
+    /// The side his blow is drawn from, radians, and how fast it is led round.
+    led: Option<(f32, f32)>,
+    /// How his horse went when he last sat on it: its heading and speed.
+    rode: Option<(f32, f32)>,
+    /// How far from where the battle has him he has fallen.
+    astray: Vec3,
     /// Where he is in what he has practised.
     act: Act,
     /// Counts the movements that did not begin where the last one was.
@@ -129,6 +143,9 @@ impl Default for Puppet {
             draw: 0.0,
             fresh: true,
             struck: None,
+            led: None,
+            rode: None,
+            astray: Vec3::ZERO,
             act: Act::Stand,
             movement: 0,
             stride: 0.0,
@@ -142,6 +159,9 @@ impl Default for Puppet {
 
 /// Where the shield goes while he strikes, and the way it faces: out of the way of his own blow.
 const ASIDE: (Vec3, Vec3) = (Vec3::new(-0.4, 1.22, -0.28), Vec3::new(-0.75, 0.0, -0.65));
+
+/// How quickly his arms follow a blow that is led round, a second.
+const LED: f32 = 40.0;
 
 /// How long a stopped weapon recoils, seconds.
 const RECOIL: f32 = 0.18;
@@ -356,8 +376,65 @@ impl Puppet {
         })
     }
 
+    /// The blow as it is drawn: the battle leads it round in steps, his arms do so smoothly.
+    fn eased(&mut self, mut b: Blow, dt: f32) -> Blow {
+        if b.stroke >= STAB {
+            self.led = None;
+            return b;
+        }
+        let to = b.side.to_angle();
+        let (at, mut speed) = self.led.unwrap_or((to, 0.0));
+        let mut off = wrap(at - to);
+        settled(&mut off, &mut speed, LED, dt);
+        self.led = Some((to + off, speed));
+        b.side = Vec2::from_angle(to + off);
+        b
+    }
+
+    /// Off his horse as it falls: over its shoulder if it went fast, off its side if it stood.
+    fn thrown(&mut self, c: &Cue) {
+        let Some((heading, speed)) = self.rode.take() else {
+            return;
+        };
+        let ahead = Quat::from_rotation_y(heading) * Vec3::NEG_Z;
+        let right = ahead.cross(Vec3::Y);
+        let aside = right * if c.vel.dot(right) < 0.0 { -1.0 } else { 1.0 };
+        let way = ahead * (speed * 0.85 + 0.5) + aside * 2.0 + Vec3::Y * 1.5;
+        let spin = Vec3::Y.cross(aside) * 2.6 + Vec3::Y.cross(ahead) * (0.4 * speed).min(3.2);
+        self.body.throw(way, spin);
+        self.body.lift();
+    }
+
     /// Poses the body and says how what it holds lies in the world.
     pub fn stand(&mut self, c: &Cue, dt: f32) -> Held {
+        let show = match c.show {
+            Show::Wind(b) => Show::Wind(self.eased(b, dt)),
+            Show::Strike(b) => Show::Strike(self.eased(b, dt)),
+            show => {
+                self.led = None;
+                show
+            }
+        };
+        let c = &Cue { show, ..*c };
+        let mut rising = None;
+        match c.show {
+            Show::Down { t } => {
+                self.thrown(c);
+                let up = ((t - LIES) / RISES).clamp(0.0, 1.0);
+                rising = Some(up);
+                if t < LIES {
+                    self.astray = (self.body.joints.pelvis - c.pos).with_y(0.0);
+                } else {
+                    // Where the battle has him he is by the time he stands.
+                    let left = 1.0 - smooth(up);
+                    self.astray *= (left / (1.0 - smooth(up - dt / RISES)).max(1e-3)).min(1.0);
+                }
+            }
+            _ => {
+                self.astray = Vec3::ZERO;
+                self.rode = c.mount.map(|(heading, speed, _)| (heading, speed));
+            }
+        }
         let turn = Quat::from_rotation_y(c.yaw);
         let fwd = turn * Vec3::NEG_Z;
         let look = Quat::from_rotation_x(c.pitch) * Vec3::NEG_Z;
@@ -492,6 +569,7 @@ impl Puppet {
                 lean = (0.04, 0.24);
                 (rate, spin) = (10.0, 7.0);
             }
+            Show::Down { t } => fallen = t < LIES,
             Show::Dead { fall, .. } => {
                 if self.body.dropped().is_none() && !self.body.smarting() {
                     // The way he was struck, if nothing said so before.
@@ -639,8 +717,7 @@ impl Puppet {
         let intent = Intent {
             plan,
             stopped: stopped.is_some(),
-            soft: true,
-            pos: c.pos,
+            pos: c.pos + self.astray,
             vel: c.vel,
             yaw: c.yaw,
             pitch: c.pitch,
@@ -695,7 +772,7 @@ impl Puppet {
             ],
             play,
             ready,
-            rising: None,
+            rising,
             fallen,
             ground: c.pos.y,
             seat,
@@ -708,13 +785,31 @@ impl Puppet {
 
         let j = &self.body.joints;
         let world = |v: Vec3| turn * v;
+        let mut weapon = (j.hand[0], self.body.point[0], self.body.edge);
+        let mut board = self.body.board();
+        if rising.is_some() {
+            // As it lies in his fist, out of the ground, and the shield strapped to his arm.
+            let f = &self.body.frames;
+            let mut point = f.grip[0];
+            point.y = point
+                .y
+                .max((c.pos.y + 0.03 - j.hand[0].y) / c.length.max(0.1));
+            let point = point.normalize_or(Vec3::NEG_Z);
+            weapon = (
+                j.hand[0],
+                point,
+                f.fingers[0].reject_from(point).normalize_or(Vec3::Y),
+            );
+            board = (
+                j.hand[1],
+                f.trunk * Vec3::new(-0.45, 0.0, -0.9),
+                f.trunk * Vec3::Y,
+            );
+        }
         let held = Held {
             dropped: false,
-            weapon: c
-                .ranged
-                .is_none()
-                .then_some((j.hand[0], self.body.point[0], self.body.edge)),
-            shield: (c.shield.is_some() && c.ranged.is_none()).then(|| self.body.board()),
+            weapon: c.ranged.is_none().then_some(weapon),
+            shield: (c.shield.is_some() && c.ranged.is_none()).then_some(board),
             bow: c.ranged.map(|crossbow| {
                 let aim = world(self.aim);
                 let at = match (crossbow, bow_at) {

@@ -71,6 +71,10 @@ function hear([kind, at, by, on, a, b, c]) {
     case "block":
       say(a ? "block-shield" : "block-steel");
       break;
+    case "broken":
+      say(a ? "block-shield" : "block-steel");
+      say("shield-break", 0.7);
+      break;
     case "stuck":
       say(a ? "arrow-shield" : "arrow-ground");
       break;
@@ -281,7 +285,7 @@ function create(args) {
   world?.dispose();
   game?.free();
   game = new Game(...args);
-  state = JSON.parse(game.frame());
+  state = JSON.parse(game.frame(0));
   world = new Field(game, state, assets);
   yaw = state.actors[state.me].yaw;
   pitch = 0;
@@ -382,7 +386,7 @@ function dialog(end = false, tips = false) {
           (arena
             ? "Change the odds or fight the same round again."
             : "The battle is over.")
-      : "WASD move  ·  Shift sprint  ·  Space jump\nMouse or arrow keys to look\nHold left mouse and pull it to any side to wind up a slash, release to strike.\nClick to stab, with the mouse going up to stab from above.\nRight mouse guards: pull it to the red mark. Time a guard to parry.\nF kick  ·  Q change weapon  ·  G fire siege engine\n1 follow  ·  2 hold  ·  3 charge\nV watch or take over  ·  C change camera\nT slow motion  ·  H clean view  ·  M mute\nR restart sandbox  ·  Esc pause\nTouch: drag to look and use the stick to move.",
+      : "WASD move  ·  Shift sprint  ·  Space jump\nMouse or arrow keys to look\nHold left mouse and pull it to any side to wind up a slash, release to strike: the longer held, the harder. Mouse on as it flies and it goes round a little.\nClick to stab, with the mouse going up to stab from above.\nRight mouse guards: pull it to the red mark. Time a guard to parry, then strike back at once.\nBlows and guards cost breath. Without any a guard breaks.\nF kick  ·  Q change weapon  ·  G fire siege engine\n1 follow  ·  2 hold  ·  3 charge\nV watch or take over  ·  C change camera\nT slow motion  ·  H clean view  ·  M mute\nR restart sandbox  ·  Esc pause\nTouch: drag to look and use the stick to move.",
   );
 }
 function resume() {
@@ -591,7 +595,7 @@ function step(dt) {
     pulses = 0;
     acc -= 1 / 60;
   }
-  state = JSON.parse(game.frame());
+  state = JSON.parse(game.frame(acc));
   const me = state.actors[state.me];
   if (!lastLife && me) {
     yaw = me.yaw;
@@ -604,12 +608,20 @@ function step(dt) {
     const [kind, , attacker, victim, damage, part] = event;
     const involved = attacker === state.me || victim === state.me;
     hear(event);
-    if (involved && ["hit", "parry", "block"].includes(kind)) {
+    if (involved && ["hit", "parry", "block", "broken"].includes(kind)) {
       const taken = victim === state.me;
       message(
         kind === "hit"
           ? (taken ? "−" : "") + damage + " · " + part
-          : kind.toUpperCase(),
+          : kind === "parry"
+            ? taken
+              ? "PARRIED · STRIKE BACK"
+              : "PARRIED"
+            : kind === "broken"
+              ? taken
+                ? "GUARD BROKEN · OUT OF BREATH"
+                : "GUARD BROKEN · STRIKE"
+              : "BLOCK",
         "damage",
         540,
       );
@@ -734,7 +746,14 @@ function aim(me) {
   else if (stab)
     // And a mark where it comes from: over the shoulder or from the hip.
     $("aimOwn").setAttribute("d", ring(12, 0, 180) + ring(38, me.guard, 7));
-  else if (blow) arc("aimOwn", 38, me.dir, winding ? 6 + 24 * me.phase : 30);
+  // Once it is ready the charge closes the ring.
+  else if (blow)
+    arc(
+      "aimOwn",
+      38,
+      me.dir,
+      winding ? 6 + 24 * me.phase + 150 * me.charge : 30,
+    );
   else if (guard) arc("aimOwn", 42, me.dir, state.covers);
   else arc("aimOwn", 0);
   $("aimOwn").setAttribute(
@@ -743,9 +762,11 @@ function aim(me) {
       ? me.phase >= start && me.phase <= end
         ? "ready"
         : "guard"
-      : blow && me.phase >= 1
-        ? "ready"
-        : "",
+      : winding && me.charge >= 1
+        ? "charged"
+        : blow && me.phase >= 1
+          ? "ready"
+          : "",
   );
   const [side, near, thrust] = state.threat ?? [];
   arc("aimThreat", 56, side, 20);
@@ -851,7 +872,7 @@ function hud() {
   show("cross", !watch && !!me);
   if (!me) {
     text("name", arena ? "Fallen" : "Reinforcing…");
-    $("health").value = 0;
+    $("health").value = $("breath").value = 0;
     text("hp", "");
     text("weapon", "");
     text("rank", "");
@@ -860,6 +881,8 @@ function hud() {
   text("name", me.class);
   text("hp", Math.ceil(me.hp) + " / " + me.max);
   $("health").value = me.hp / me.max;
+  $("breath").value = me.breath;
+  $("breath").classList.toggle("low", me.breath < 0.2);
   aim(me);
   text(
     "weapon",
@@ -876,7 +899,9 @@ function hud() {
     watch
       ? "Director  ·  " + speed + "×"
       : me.action === "wind"
-        ? "Release to strike"
+        ? me.charge >= 1
+          ? "Fully charged"
+          : "Release to strike"
         : state.rank +
           "  ·  " +
           state.command +
@@ -944,7 +969,7 @@ async function start() {
   audio.load();
   addEventListener("pointerdown", () => audio.unlock());
   addEventListener("keydown", () => audio.unlock());
-  [assets] = await Promise.all([arsenal(renderer), sceneryReady]);
+  [assets] = await Promise.all([arsenal(), sceneryReady]);
   bind();
   ready = true;
   preview();

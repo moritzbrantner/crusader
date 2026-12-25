@@ -1,13 +1,17 @@
 import * as T from "three";
-import init, { Greybox, choices } from "wasm";
+import init, { Greybox, choices } from "./wasm/crusader_web.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
-import { audio } from "./noise.js";
-import { Joints, Steed, dress, embody, shaftGeometry } from "../fighters.js";
+import { Soundscape } from "../audio.js";
+import { Joints, Steed, arsenal, embody, shaftGeometry } from "../fighters.js";
 import { Screen } from "../screen.js";
 import { Study } from "./study.js";
 
 const $ = (id) => document.getElementById(id);
 const vec = (a) => new T.Vector3(...a);
+const audio = new Soundscape();
+audio.load();
+for (const kind of ["pointerdown", "keydown"])
+  addEventListener(kind, () => audio.unlock());
 const canvas = $("view"),
   dial = $("dial").getContext("2d");
 const renderer = new T.WebGLRenderer({ canvas, antialias: false }),
@@ -29,7 +33,7 @@ const US = 0x2f6fb3,
 // Page settings that are not part of the rules.
 const page = {
   sensitivity: [1, 0.2, 3, "Mouse sensitivity"],
-  view: [0.3, 0, 1, "Mouse turns you while fighting"],
+  view: [0.35, 0, 1, "Mouse turns you while fighting"],
   stop: [1, 0, 2.5, "Hit stop"],
   shake: [1, 0, 2, "Camera shake"],
   drama: [1, 0, 1, "Slow down on parries and kills"],
@@ -190,7 +194,11 @@ class Figure {
   constructor(f) {
     this.group = new T.Group();
     stage.add(this.group);
-    this.colour = colourOf(f.team);
+    this.colour = new T.Color(f.team ? THEM : US);
+    // Where the head of the weapon begins, if it is not a blade all along.
+    this.hafted = { BeardedAxe: 0.82, Mace: 0.85, Spear: 0.88, Lance: 0.9 }[
+      f.arm
+    ];
     this.skin = this.colour.clone();
     // The blade's recent path.
     this.path = [];
@@ -249,7 +257,7 @@ class Figure {
     this.life.forEach((s, k) => {
       s.position.copy(at);
       s.scale.set(
-        size * (k ? Math.max(0.001, (0.52 * f.health) / 100) : 0.52),
+        size * (k ? Math.max(0.001, 0.52 * f.health) : 0.52),
         size * 0.04,
         1,
       );
@@ -278,8 +286,8 @@ class Figure {
     const steel = f.parry ? GOLD : f.act === "wind" && f.ready ? READY : STEEL;
     const [hilt, tip, boss] = f.arms.map(vec),
       along = tip.clone().sub(hilt),
-      hafted = f.edge > 0.4;
-    const from = hilt.clone().addScaledVector(along, hafted ? f.edge : 0);
+      hafted = this.hafted;
+    const from = hilt.clone().addScaledVector(along, hafted ?? 0);
     const butt = hilt
       .clone()
       .addScaledVector(
@@ -287,20 +295,8 @@ class Figure {
         -Math.max(f.butt / along.length(), hafted ? 0.2 : 0.17),
       );
     bone(butt, from, 0.016, hafted ? WOOD : steel);
-    const broad = /axe/i.test(f.kit)
-      ? 0.08
-      : /Mace/.test(f.kit)
-        ? 0.05
-        : f.kit === "Quarterstaff"
-          ? 0.017
-          : 0.026;
-    bone(
-      from,
-      tip,
-      broad,
-      f.kit === "Quarterstaff" ? WOOD : steel,
-      Math.min(broad, /Mace/.test(f.kit) ? 0.05 : 0.012),
-    );
+    const broad = { BeardedAxe: 0.08, Mace: 0.05 }[f.arm] ?? 0.026;
+    bone(from, tip, broad, steel, f.arm === "Mace" ? 0.05 : 0.012);
     if (!hafted) {
       const side = along
         .clone()
@@ -402,7 +398,7 @@ class Figure {
     const cutting = f.act === "cut" || f.act === "thrust" ? 1 : 0;
     if (dt > 0) {
       const [hilt, tip] = f.arms.map(vec);
-      const from = hilt.lerp(tip, f.edge > 0.4 ? f.edge : 0.05);
+      const from = hilt.lerp(tip, this.hafted ?? 0.05);
       this.path.unshift([from, tip, cutting]);
       this.path.length = Math.min(this.path.length, 40);
     }
@@ -437,7 +433,7 @@ const shafts = new Many(
 /** Those that have come down, until there are too many. */
 const spent = [];
 function drawArrows() {
-  for (const [x, y, z, a, b, c] of state.arrows) {
+  for (const [[x, y, z], [a, b, c]] of state.arrows) {
     at_.position.set(x, y, z);
     at_.scale.setScalar(1.25);
     at_.lookAt(x + a, y + b, z + c);
@@ -451,48 +447,10 @@ function drawArrows() {
   }
 }
 
-/** Blue and red for two sides; a colour of his own for every man alone. */
-function colourOf(team) {
-  if (team < 2) return new T.Color(team ? THEM : US);
-  return new T.Color().setHSL((team * 0.618) % 1, 0.55, 0.45);
-}
 let figures = [];
 /** What the player has done often enough not to be told again. */
 const learnt = new Map();
-// The game's own soldiers, when the page is served beside its assets: who stands for each side,
-// and what each weapon looks like.
-const LOOKS = [
-    ["Knight", "Sergeant", "Hospitaller"],
-    ["Mamluk", "Spearman", "Ghulam"],
-  ],
-  ARMS = {
-    Sword: "sword",
-    "Sword and shield": "sword",
-    "Great sword": "great-sword",
-    "Long axe": "long-axe",
-    Spear: "spear",
-    Dagger: "dagger",
-    Sabre: "sabre",
-    Mace: "mace",
-    "Mace and shield": "mace",
-    "Axe and shield": "hand-axe",
-    "Spear and shield": "short-spear",
-    Glaive: "glaive",
-    Quarterstaff: "staff",
-    Bow: "dagger",
-    Crossbow: "falchion",
-    Lance: "lance",
-  };
-function lookOf(f, i) {
-  if (f.horse && f.team % 2 === 0 && f.kit === "Lance") return "Templar";
-  if (f.horse && f.team % 2 && !f.shield) return "Horse archer";
-  if (f.horse && f.kit === "Bow" && f.team % 2) return "Horse archer";
-  if (f.kit === "Bow") return "Archer";
-  if (f.kit === "Crossbow") return "Crossbowman";
-  const side = LOOKS[f.team % 2];
-  // Only the first two of a side have a shield to show.
-  return side[Math.floor(i / 2 + f.team) % (f.shield ? 2 : 3)];
-}
+/** One of the game's own soldiers. */
 class Soldier extends Figure {
   constructor(f, i) {
     super(f);
@@ -501,52 +459,37 @@ class Soldier extends Figure {
     // The body and its arms rise and fall with the saddle.
     this.body = new T.Group();
     this.group.add(this.body);
-    this.kit = f.kit;
-    this.worn = [
-      wardrobe.outfits[lookOf(f, i)],
-      wardrobe.weapons[ARMS[f.kit]],
-    ].map((o) => this.wear(o));
+    this.worn = embody(
+      this.body,
+      wardrobe.outfits[f.kit],
+      this.joints,
+      wardrobe.shade,
+      60,
+    );
+    this.worn.shades[1].visible = true;
     if (f.horse) {
-      this.steed = new Steed(wardrobe, i, lookOf(f, i) === "Templar");
+      this.steed = new Steed(wardrobe, i, f.kit === "Templar");
       this.group.add(this.steed.model);
     }
   }
-  wear(o) {
-    const w = embody(this.body, o, this.joints, wardrobe.shade, 60);
-    w.shades[1].visible = true;
-    return w;
-  }
   draw(f, hidden, dt) {
-    if (f.kit !== this.kit) {
-      // The lance is gone, the sword is out.
-      this.kit = f.kit;
-      const old = this.worn.pop();
-      [...old.levels.flat(), ...old.shades].forEach((m) =>
-        m.removeFromParent(),
-      );
-      this.worn.push(this.wear(wardrobe.weapons[ARMS[f.kit]]));
-      this.level = -1;
-    }
     const h = f.horse;
     this.body.position.y = 0;
     if (h) {
       const at = vec(h.pos);
-      if (h.down === null) {
-        const rears = h.since < 0.05 && h.speed < 3.2 && dt > 0;
-        const lift = this.steed.update(at, h.heading, h.speed, dt, rears);
-        if (h.ridden) this.body.position.y = lift;
-      } else this.steed.lie(at, h.heading, h.down, h.side, dt);
+      if (h.down === null)
+        this.body.position.y = this.steed.update(at, h.heading, h.speed, dt);
+      else this.steed.lie(at, h.heading, h.down, h.side, dt);
     }
     const far = camera.position.distanceTo(vec(f.pos)),
       level = far < (figures.length > 20 ? 5 : 7) ? 0 : far < 16 ? 1 : 2;
     if (level !== this.level) {
       this.level = level;
-      for (const w of this.worn)
-        w.levels.forEach((ms, k) =>
-          ms.forEach((m) => (m.visible = k === level)),
-        );
+      this.worn.levels.forEach((ms, k) =>
+        ms.forEach((m) => (m.visible = k === level)),
+      );
     }
-    const pose = game.pose(this.index);
+    const pose = game.joints_of(this.index);
     this.joints.boneMatrices.set(pose);
     if (hidden)
       for (const k of [4, 5])
@@ -556,8 +499,9 @@ class Soldier extends Figure {
             [f.joints[2][0], f.joints[2][1] - 0.06, f.joints[2][2], 1],
             k * 16 + 12,
           );
-    // A blade that would parry now shows it.
-    if (f.parry) bone(vec(f.arms[0]), vec(f.arms[1]), 0.012, GOLD);
+    // The player's blade shows when it would parry.
+    if (f.parry && !f.shield && this.index === 0 && !watching)
+      bone(vec(f.arms[0]), vec(f.arms[1]), 0.012, GOLD);
   }
   dispose() {
     super.dispose();
@@ -749,16 +693,6 @@ function happen(e) {
       } else burst(e.at, 0x8a6b4a, 5);
       if (e.who === 0 && !watching) jolt(0.02);
       break;
-    case "charged":
-      if (e.who === 0 && !watching) {
-        glint.age = 0;
-        audio.play("draw-weapon", {
-          at: state.fighters[0].arms[1],
-          gain: 0.35,
-          rate: 1.5,
-        });
-      }
-      break;
     case "hit": {
       const hard = Math.min(1.5, e.damage / 34);
       audio.play(
@@ -770,40 +704,17 @@ function happen(e) {
       );
       if (
         !e.shot &&
-        [
-          "Great sword",
-          "Long axe",
-          "Glaive",
-          "Mace",
-          "Mace and shield",
-        ].includes(state.fighters[e.by].kit)
+        ["GreatSword", "BeardedAxe", "Mace"].includes(state.fighters[e.by].arm)
       )
         audio.play("hit-heavy", { at: e.at });
       if (e.damage > 9)
         audio.play("pain", { at: e.at, gain: 0.8, delay: 0.05 });
       burst(e.at, 0xb02a1e, 8 + hard * 14, e.way);
-      pop(
-        e.at,
-        Math.round(e.damage) + (e.edge ? "" : " haft"),
-        e.who === 0 ? "#b02a1e" : "#1f2428",
-      );
+      pop(e.at, Math.round(e.damage), e.who === 0 ? "#b02a1e" : "#1f2428");
       figures[e.who].flash = 0.5 + hard * 0.4;
       hold(35 + 45 * hard);
       jolt(0.03 + 0.05 * hard);
-      if (
-        e.by === 0 &&
-        !watching &&
-        state.fighters[e.who].team === state.fighters[0].team
-      )
-        say("That was a friend!", "#b02a1e");
-      else if (e.by === 0 && !watching)
-        say(
-          e.zone +
-            "  ·  " +
-            e.speed.toFixed(0) +
-            " m/s" +
-            (e.edge ? "" : "  ·  too close, that was the haft"),
-        );
+      if (e.by === 0 && !watching) say(e.zone);
       break;
     }
     case "block":
@@ -820,8 +731,7 @@ function happen(e) {
       jolt(0.05);
       if (mine) drama = 0.22;
       if (watching) break;
-      if (e.who === 0)
-        say(e.swept ? "Beaten aside. Strike!" : "Parried. Strike!", "#a87500");
+      if (e.who === 0) say("Parried. Strike!", "#a87500");
       else if (e.by === 0) say("Parried by the foe", "#b02a1e");
       break;
     case "clash":
@@ -832,39 +742,22 @@ function happen(e) {
       if (mine) say("Blades meet");
       break;
     case "broken":
-      audio.play("shield-break", { at: state.fighters[e.who].pos, gain: 0.7 });
+      audio.play(e.shield ? "block-shield" : "block-steel", { at: e.at });
+      audio.play("shield-break", { at: e.at, gain: 0.7 });
+      burst(e.at, 0x8a6b4a, 16);
+      hold(60);
       if (watching) break;
       if (e.who === 0) say("Guard broken: out of breath", "#b02a1e");
-      else if (state.fighters[0].target === e.who)
-        say("Guard broken. Strike!", "#a87500");
+      else if (e.by === 0) say("Guard broken. Strike!", "#a87500");
       break;
-    case "lance":
-      audio.play("shield-break", { at: e.at, gain: 0.9 });
-      audio.play("hit-heavy", { at: e.at });
+    case "shield":
+      audio.play("shield-break", { at: e.at });
       burst(e.at, 0x8a6b4a, 24);
-      hold(90);
-      jolt(0.09);
-      if (mine) drama = 0.35;
-      if (e.by === 0 && !watching)
-        say("Lance home at " + e.speed.toFixed(0) + " m/s", "#a87500");
-      break;
-    case "braced":
-      audio.play("horse", { at: e.at });
-      audio.play("hit-heavy", { at: e.at });
-      hold(60);
-      jolt(0.08);
-      if (e.who === 0 && !watching) say("Onto a spear!", "#b02a1e");
-      else if (e.by === 0 && !watching) say("The spear holds", "#a87500");
-      break;
-    case "trampled":
-      audio.play("kick", { at: e.at });
-      burst(e.at, 0x9a9f9f, 14);
-      jolt(0.06);
-      if (e.who === 0 && !watching) say("Ridden down", "#b02a1e");
+      if (e.who === 0 && !watching) say("Your shield is gone", "#b02a1e");
       break;
     case "horsedown":
-      audio.play("horse", { at: state.fighters[e.who].pos });
-      burst(state.fighters[e.who].horse.pos, 0x9a9f9f, 24);
+      audio.play("horse", { at: e.at });
+      burst(e.at, 0x9a9f9f, 24);
       if (e.who === 0 && !watching) say("Your horse is down", "#b02a1e");
       break;
     case "kick":
@@ -896,15 +789,7 @@ function settle(dt) {
     const w = state.winner;
     score[w] = (score[w] ?? 0) + 1;
     drama = 0.9;
-    say(
-      $("format").value === "all"
-        ? w === 0 && !watching
-          ? "Last man standing"
-          : state.fighters.find((f) => f.act !== "dead").kit + " wins"
-        : w === 0
-          ? "Blue holds the field"
-          : "Red holds the field",
-    );
+    say(w === 0 ? "Blue holds the field" : "Red holds the field");
     sayUntil = performance.now() + 3000;
   }
   ended += dt;
@@ -917,12 +802,6 @@ function tally() {
   if ($("format").value === "duel" && state.fighters.length < 3) return "";
   const up = (t) =>
     state.fighters.filter((f) => f.team === t && f.act !== "dead").length;
-  if ($("format").value === "all")
-    return (
-      state.fighters.filter((f) => f.act !== "dead").length +
-      " still standing\nRound " +
-      round
-    );
   return (
     "Blue " +
     up(0) +
@@ -935,14 +814,11 @@ function tally() {
 }
 /** Puts the fight on the game's own ground, in lists wide enough for it, or back in the yard. */
 function pitchCamp() {
-  const wanted = grounds && $("look").value === "2";
-  if (wanted) {
-    const half = Math.max(19, Math.ceil(state.half + 0.4)),
-      map = +(new URLSearchParams(location.search).get("map") ?? 3);
-    if (place?.lists !== half) {
+  if (grounds && $("look").value === "2") {
+    if (place?.lists !== state.half) {
       place?.dispose();
-      place = grounds.raise(map, half);
-      place.lists = half;
+      place = grounds.raise();
+      place.lists = state.half;
     }
   } else {
     place?.dispose();
@@ -956,6 +832,7 @@ function pitchCamp() {
   if (place)
     audio.scene({ arena: 1, battle: Math.min(1, state.fighters.length / 40) });
 }
+const MAP = +(new URLSearchParams(location.search).get("map") ?? 3);
 function start(watch, alone = study.open) {
   study.shown = alone;
   watching = watch || alone;
@@ -973,13 +850,11 @@ function start(watch, alone = study.open) {
       archers: +$("archers").value,
       riders: +$("riders").value,
       alone,
-      horse: !alone && $("horse").checked,
-      foe_horse: !alone && $("foeHorse").checked,
       allies: format === "army" ? +$("allies").value : 0,
-      foes: +$("foes").value,
-      all: format === "all",
-      rounds: format !== "duel",
+      foes: alone ? 1 : +$("foes").value,
+      again: format === "duel",
       watch: watch && !alone,
+      map: MAP,
       seed:
         round - 1 + +(new URLSearchParams(location.search).get("seed") ?? 1),
     }),
@@ -1099,18 +974,21 @@ addEventListener("blur", () => {
 });
 
 const down = (k) => (keys.has(k) ? 1 : 0);
+/** How far a pixel of the mouse goes on the dial (`Dial` in crusader-sim). */
+const DIAL = 0.0085;
 /** The slash viewer's man goes on by himself. */
 function practise(dt) {
   if (study.paused) return 0;
   dt *= study.speed;
   const [held, x, y] = study.hands(state.fighters[0], dt);
-  game.step(dt, 0, 0, 0, 0, held, x, y);
+  game.step(dt, 0, 0, 0, 0, held, x / DIAL, -y / DIAL);
   state = JSON.parse(game.frame(!clad));
   study.follow(state.fighters[0]);
   study.show();
   state.events.forEach(happen);
   return dt;
 }
+const charged = (me) => me.act === "wind" && me.phase >= 1;
 function advance(dt) {
   if (study.open) return practise(dt);
   let speed = slow;
@@ -1128,11 +1006,7 @@ function advance(dt) {
     mouse.y * page.sensitivity[0],
   ];
   if (game.ticks_for(dt)) {
-    const me = state.fighters[0];
-    const fighting =
-      !me.shoots &&
-      (["wind", "cut", "thrust", "guard"].includes(me.act) || flags & 7);
-    const share = fighting ? page.view[0] : 1;
+    const share = game.steers(flags | tap) ? page.view[0] : 1;
     yaw -= px * 0.0024 * share;
     pitch = T.MathUtils.clamp(pitch - py * 0.0021 * share, -1.1, 1.1);
     const held =
@@ -1144,19 +1018,23 @@ function advance(dt) {
       down("KeyD") - down("KeyA"),
       down("KeyW") - down("KeyS"),
       held,
-      px * 0.0085,
-      -py * 0.0085,
+      px,
+      py,
     );
     mouse.set(0, 0);
     tap = 0;
   } else game.step(dt, yaw, pitch, 0, 0, flags, 0, 0);
+  const full = charged(state.fighters[0]);
   state = JSON.parse(game.frame(!clad));
-  yaw += state.help[0];
-  pitch += state.help[1];
-  if (watching || state.fighters[0].act === "dead") yaw = state.fighters[0].yaw;
+  const me = state.fighters[0];
+  if (!full && charged(me) && !watching) {
+    glint.age = 0;
+    audio.play("draw-weapon", { at: me.arms[1], gain: 0.35, rate: 1.5 });
+  }
+  if (watching || me.act === "dead") yaw = me.yaw;
   // In the saddle the view goes round with the horse.
-  const h = state.fighters[0].horse;
-  if (h?.ridden && !watching) {
+  const h = me.horse;
+  if (me.rides && !watching) {
     if (heading !== null) {
       const d = h.heading - heading;
       yaw += Math.atan2(Math.sin(d), Math.cos(d));
@@ -1233,7 +1111,7 @@ function look(dt) {
         .add(new T.Vector3(0, 0.06, -0.09).applyQuaternion(q));
     else {
       // The crosshair sits where a blow lands: on the line of the strike, at the foe's distance.
-      const riding = me.horse?.ridden;
+      const riding = me.rides;
       const far =
         me.shoots || me.act === "couch"
           ? 20
@@ -1303,7 +1181,6 @@ const ACTS = {
   guard: "Guard",
   stagger: "Staggered",
   kick: "Kick",
-  dodge: "Dodge",
   dead: "Down",
   draw: "Drawing",
   load: "Loading",
@@ -1317,8 +1194,8 @@ function bars(id, f) {
   $(id + "Name").textContent =
     f.kit + (f.ammo === null || id === "foe" ? "" : "  ·  " + f.ammo + " left");
   $(id + "Act").textContent = f.riposte ? "Riposte!" : ACTS[f.act];
-  $(id + "Health").style.width = f.health + "%";
-  $(id + "Breath").style.width = f.stamina * 100 + "%";
+  $(id + "Health").style.width = f.health * 100 + "%";
+  $(id + "Breath").style.width = f.breath * 100 + "%";
 }
 function drawDial() {
   const g = dial,
@@ -1362,9 +1239,8 @@ function drawDial() {
     const a = angle(me.side);
     if (me.act === "guard") {
       const c = me.parry ? "#e0a100" : "#2f6fb3";
-      // In the middle it is against stabs, at the rim against slashes.
-      if (Math.hypot(...me.dial) < 0.35) arc(0, Math.PI, 16, 5, c);
-      else arc(a, 0.62, 52, 6, c);
+      if (me.shield) arc(0, Math.PI, 40, 2, c);
+      arc(a, (state.covers * Math.PI) / 180, 52, 6, c);
     } else {
       // The line the blow will take, from its side through the crosshair.
       const [x, y] = [Math.cos(a), Math.sin(a)];
@@ -1389,11 +1265,11 @@ function drawDial() {
         );
     }
   }
-  if (me.threat) {
-    const [x, y, loose] = me.threat;
-    const c = loose ? "#e0a100" : "#c4552d";
-    if (Math.hypot(x, y) < 0.2) arc(0, Math.PI, 14, 4, c);
-    else arc(angle([x, y]), 0.4, 70, 9, c);
+  if (state.threat) {
+    const [side, near, stab] = state.threat;
+    const c = near >= 1 ? "#e0a100" : "#c4552d";
+    if (stab) arc(0, Math.PI, 14, 4, c);
+    arc(angle(side), 0.4, 70, 9, c);
   }
 }
 
@@ -1405,10 +1281,12 @@ function coach() {
   const fresh = (k) => (learnt.get(k) ?? 0) < 3;
   const gap = vec(me.pos).distanceTo(vec(foe.pos));
   if (me.riposte && fresh("riposte")) return "Now! Click to stab back";
-  if (me.threat && me.act !== "guard" && !["cut", "thrust"].includes(me.act)) {
-    const [x, y] = me.threat;
-    if (Math.hypot(x, y) < 0.2)
-      return fresh("centre") ? "Stab coming: hold right, mouse still" : "";
+  if (
+    state.threat &&
+    me.act !== "guard" &&
+    !["cut", "thrust"].includes(me.act)
+  ) {
+    const [[x, y], , stab] = state.threat;
     const way =
       Math.abs(x) > Math.abs(y)
         ? x < 0
@@ -1417,12 +1295,14 @@ function coach() {
         : y > 0
           ? "up"
           : "down";
-    return fresh("side") ? "Slash coming: hold right, pull " + way : "";
+    return fresh("side")
+      ? (stab ? "Stab" : "Slash") + " coming: hold right, pull " + way
+      : "";
   }
   if (me.act === "guard") {
-    if (!me.threat || !fresh("side")) return "";
-    const [x, y] = me.threat,
-      off = Math.hypot(x - me.dial[0], y - me.dial[1]);
+    if (!state.threat || !fresh("side")) return "";
+    const [[x, y]] = state.threat,
+      off = Math.hypot(x - me.side[0], y - me.side[1]);
     return off > 0.7 ? "Pull the guard to the mark" : "";
   }
   if (me.shoots) {
@@ -1431,7 +1311,7 @@ function coach() {
       return "Hold to draw, let go to shoot";
     return "";
   }
-  if (me.stamina < 0.15) return "Out of breath: step back";
+  if (me.breath < 0.15) return "Out of breath: step back";
   if (foe.act === "guard" && foe.phase > 0.6 && fresh("kick"))
     return gap < 1.5 ? "F kicks a guard open" : "";
   if (me.act === "ready" && gap < 2.1) {
@@ -1450,8 +1330,7 @@ function learn(e) {
   }
   if (e.by === 0 && e.kind === "kick") did("kick");
   if (e.who === 0 && e.kind === "shot") did("shoot");
-  if (e.who === 0 && (e.kind === "block" || e.kind === "parry"))
-    did(Math.hypot(...state.fighters[0].dial) < 0.35 ? "centre" : "side");
+  if (e.who === 0 && (e.kind === "block" || e.kind === "parry")) did("side");
 }
 
 function draw(dt) {
@@ -1600,7 +1479,7 @@ function slider(name, value, min, max, label) {
   $("tuning").append(l);
   return r;
 }
-const store = "crusader-greybox";
+const store = "crusader-greybox-2";
 function save() {
   try {
     localStorage.setItem(store, JSON.stringify(changed));
@@ -1613,19 +1492,13 @@ async function survey() {
   $("say").textContent = "Pitching camp…";
   sayUntil = Infinity;
   try {
-    const at = new URL("wasm/crusader_web.js", location.href).href;
-    const [world, wasm] = await Promise.all([
-      import("../world.js"),
-      import(at),
-    ]);
-    await Promise.all([wasm.default(), world.ready]);
+    const world = await import("../world.js");
+    await world.ready;
     // Its haze has taken the place of the yard's fog in every shader.
     blank.fog = null;
     grounds = {
-      raise(map, half) {
-        const lists = new wasm.Lists(map, half),
-          field = new world.Field(lists, { team: 0, points: [] }, {});
-        lists.free();
+      raise() {
+        const field = new world.Field(game, { team: 0, points: [] }, {});
         field.game = { pose: () => new Float32Array() };
         return field;
       },
@@ -1638,15 +1511,17 @@ async function survey() {
 }
 
 async function open() {
-  const bytes = Uint8Array.from(atob(WASM), (c) => c.charCodeAt(0));
-  await init({ module_or_path: bytes });
+  await init();
   options = JSON.parse(choices());
-  options.kits.forEach((k, i) => $("studyKit").add(new Option(k, i)));
   study.know(options.strokes);
-  for (const id of ["kit", "friendKit", "foeKit"]) {
-    options.kits.forEach((k, i) => $(id).add(new Option(k, i)));
-    $(id).add(new Option("Mixed weapons", ""));
+  for (const id of ["studyKit", "kit", "friendKit", "foeKit"]) {
+    options.kits.forEach(([name, arm], i) =>
+      $(id).add(new Option(name + " · " + arm, i)),
+    );
+    if (id !== "studyKit") $(id).add(new Option("As they go to war", ""));
   }
+  // The first of the other side.
+  const other = options.kits.findIndex(([, , team]) => team);
   options.modes.forEach((k, i) => $("mode").add(new Option(k, i)));
   try {
     Object.assign(changed, JSON.parse(localStorage.getItem(store) ?? "{}"));
@@ -1679,44 +1554,37 @@ async function open() {
     }
   };
   resize();
-  if (location.protocol.startsWith("http"))
-    dress(
-      [...LOOKS.flat(), "Archer", "Crossbowman", "Templar", "Horse archer"],
-      [...new Set(Object.values(ARMS))],
-    ).then(
-      async (w) => {
-        wardrobe = w;
-        const light = () => {
-          const old = wardrobe.sky;
-          wardrobe.sky = new T.PMREMGenerator(renderer).fromScene(
-            new RoomEnvironment(),
-            0.03,
-          ).texture;
-          if (blank.environment === old && old)
-            blank.environment = wardrobe.sky;
-        };
-        light();
-        canvas.addEventListener("webglcontextrestored", () =>
-          setTimeout(light),
-        );
-        blank.environmentIntensity = 0.45;
-        $("lookRow").hidden = false;
-        $("look").onchange = async () => {
-          if ($("look").value === "2") await survey();
-          start(true);
-          $("panel").hidden = false;
-        };
-        const asked = new URLSearchParams(location.search).get("look");
-        if (asked) $("look").value = asked;
-        if ($("look").value !== "0") {
-          if ($("look").value === "2") await survey();
-          start(watching);
-          $("panel").hidden =
-            study.open || new URLSearchParams(location.search).has("watch");
-        }
-      },
-      () => {},
-    );
+  arsenal().then(
+    async (w) => {
+      wardrobe = w;
+      const light = () => {
+        const old = wardrobe.sky;
+        wardrobe.sky = new T.PMREMGenerator(renderer).fromScene(
+          new RoomEnvironment(),
+          0.03,
+        ).texture;
+        if (blank.environment === old && old) blank.environment = wardrobe.sky;
+      };
+      light();
+      canvas.addEventListener("webglcontextrestored", () => setTimeout(light));
+      blank.environmentIntensity = 0.45;
+      $("lookRow").hidden = false;
+      $("look").onchange = async () => {
+        if ($("look").value === "2") await survey();
+        start(true);
+        $("panel").hidden = false;
+      };
+      const asked = new URLSearchParams(location.search).get("look");
+      if (asked) $("look").value = asked;
+      if ($("look").value !== "0") {
+        if ($("look").value === "2") await survey();
+        start(watching);
+        $("panel").hidden =
+          study.open || new URLSearchParams(location.search).has("watch");
+      }
+    },
+    (e) => console.warn("No soldiers:", e),
+  );
   // The last setup comes back; an address can ask for another.
   const form = [
     "look",
@@ -1730,17 +1598,15 @@ async function open() {
     "archers",
     "riders",
     "format",
-    "horse",
-    "foeHorse",
   ];
   const put = (id, v) => {
-      if ($(id).type === "checkbox") $(id).checked = v === "1" || v === true;
-      else $(id).value = v;
-    },
-    get = (id) => ($(id).type === "checkbox" ? $(id).checked : $(id).value);
+    $(id).value = v;
+    // Nothing that was to be had once and no longer is.
+    if ($(id).selectedIndex === -1) $(id).selectedIndex = 0;
+  };
   $("friendKit").value = "";
-  // Beside the game's assets the soldiers stand in the lists unless asked otherwise.
-  if (location.protocol.startsWith("http")) $("look").value = "2";
+  $("foeKit").value = other;
+  $("look").value = "2";
   try {
     const old = JSON.parse(localStorage.getItem(store + "-setup") ?? "{}");
     for (const id of form) if (id in old) put(id, old[id]);
@@ -1749,7 +1615,7 @@ async function open() {
     try {
       localStorage.setItem(
         store + "-setup",
-        JSON.stringify(Object.fromEntries(form.map((id) => [id, get(id)]))),
+        JSON.stringify(Object.fromEntries(form.map((id) => [id, $(id).value]))),
       );
     } catch {}
   });
@@ -1762,15 +1628,14 @@ async function open() {
     if (+$("foes").value > most) $("foes").value = f === "duel" ? 1 : most;
     $("foes").max = most;
     $("mode").parentElement.hidden = f !== "duel";
-    $("foeHorse").parentElement.hidden = f === "army";
     for (const id of ["skill", "archers", "riders", "allies", "foes"])
       $(id).oninput();
   };
   $("format").onchange = () => {
     const army = $("format").value === "army";
     $("foes").max = 60;
-    $("foes").value = army ? 20 : $("format").value === "all" ? 7 : 1;
-    $("foeKit").value = army || $("format").value === "all" ? "" : 0;
+    $("foes").value = army ? 20 : 1;
+    $("foeKit").value = army ? "" : other;
     fitForm();
   };
   for (const id of form) if (q.has(id)) put(id, q.get(id));

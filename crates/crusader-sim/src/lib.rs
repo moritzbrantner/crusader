@@ -17,6 +17,7 @@ pub mod maths;
 pub mod nav;
 pub mod physics;
 pub mod rng;
+pub mod rules;
 pub mod sandbox;
 pub mod siege;
 pub mod soldier;

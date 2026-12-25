@@ -236,10 +236,10 @@ pub fn battle_frame(
         };
     }
     if context == Context::Combat {
-        let striking = ["attack", "guard"]
+        let pressing = ["attack", "guard"]
             .iter()
             .any(|k| keys.held(k) || keys.pressed(k));
-        let busy = striking && s.battle.player().hands.wield == Wield::Melee;
+        let busy = s.battle.player().fighter().steers(pressing);
         s.dial.lead(input.mouse_delta, busy, dt);
         let turn = sensitivity * if busy { Dial::VIEW } else { 1.0 };
         s.yaw -= input.mouse_delta.x * turn;
@@ -452,12 +452,17 @@ fn handle_events(s: &mut Session, assets: &mut Assets, world: &mut World) {
                 attacker,
                 defender,
                 parry,
+                broken,
             } => {
-                if defender == player && parry {
-                    s.guard_feedback = Some(("Parry · Counter now", 0.85));
-                } else if attacker == player {
-                    s.guard_feedback = Some((if parry { "Parried" } else { "Blocked" }, 0.55));
-                }
+                let said = match (defender == player, attacker == player) {
+                    (true, _) if parry => Some(("Parry · Counter now", 0.85)),
+                    (true, _) if broken => Some(("Guard broken · Out of breath", 0.85)),
+                    (_, true) if parry => Some(("Parried", 0.55)),
+                    (_, true) if broken => Some(("Guard broken · Strike", 0.85)),
+                    (_, true) => Some(("Blocked", 0.55)),
+                    _ => None,
+                };
+                s.guard_feedback = said.or(s.guard_feedback);
                 Effects::burst(world, assets.fx.sparks, if shield { 6 } else { 16 }, pos);
                 s.cues.push(if shield {
                     Cue::ShieldBlock(pos)

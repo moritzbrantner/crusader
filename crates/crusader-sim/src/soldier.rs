@@ -7,6 +7,7 @@
 //! and the client poses the figure by the same blow, so what is seen is what hits.
 
 use bevy_ecs::component::Component;
+pub use crusader_melee::puppet::{LIES, RISES};
 use crusader_melee::solid::Across;
 use crusader_melee::strokes::{Blow, Haft, Way, possible};
 use glam::{Vec2, Vec3};
@@ -22,12 +23,12 @@ pub struct Side(u8);
 impl Side {
     /// So many steps make the circle.
     pub const STEPS: u8 = 240;
+    /// One of them in degrees.
+    pub const STEP: f32 = 360.0 / Self::STEPS as f32;
     pub const ABOVE: Side = Side(0);
     pub const RIGHT: Side = Side(60);
     pub const BELOW: Side = Side(120);
     pub const LEFT: Side = Side(180);
-    /// How far from the line of a blow a guard still stops it, degrees.
-    pub const COVERS: f32 = 45.0;
 
     pub fn of_step(step: u8) -> Option<Side> {
         (step < Self::STEPS).then_some(Side(step))
@@ -63,7 +64,7 @@ impl Side {
     }
 
     /// Steps from here round to `o` the short way, clockwise more than nothing.
-    fn round(self, o: Side) -> i16 {
+    pub fn round(self, o: Side) -> i16 {
         let n = i16::from(Self::STEPS);
         (i16::from(o.0) - i16::from(self.0) + n / 2).rem_euclid(n) - n / 2
     }
@@ -98,9 +99,9 @@ impl AttackDir {
         }
     }
 
-    /// Whether a guard toward this side stops it.
-    pub fn stopped_by(self, guard: Side) -> bool {
-        self.guard().apart(guard) <= Side::COVERS
+    /// Whether a guard toward this side, reaching so far round (degrees), stops it.
+    pub fn stopped_by(self, guard: Side, covers: f32) -> bool {
+        self.guard().apart(guard) <= covers
     }
 
     /// The stab of a weapon held toward this side.
@@ -141,7 +142,8 @@ impl Dial {
     /// How much of the mouse's movement still turns the view while it leads the weapon.
     pub const VIEW: f32 = 0.35;
 
-    /// Takes in the mouse's movement in pixels (y down); `busy` while he winds up or guards.
+    /// Takes in the mouse's movement in pixels (y down); `busy` while it leads the weapon
+    /// ([`Fighter::steers`]).
     pub fn lead(&mut self, mouse: Vec2, busy: bool, dt: f32) {
         let mouse = Vec2::new(mouse.x, -mouse.y) * 0.0085;
         if !busy {
@@ -241,7 +243,6 @@ impl MeleeStats {
         Haft {
             length: self.length,
             two_handed: self.two_handed,
-            pole: false,
             riding,
             shielded,
             way: self.way,
@@ -260,9 +261,6 @@ impl MeleeStats {
         }
     }
 }
-
-/// A button let go sooner than this is a thrust.
-pub const TAP: f32 = 0.16;
 
 pub fn melee_stats(w: MeleeWeapon) -> MeleeStats {
     use DamageType::*;
@@ -444,9 +442,10 @@ pub struct RangedStats {
     pub ammo: u32,
 }
 
+/// A guard only just raised stops nothing yet.
 pub const GUARD_START: f32 = 0.05;
-/// A matching melee guard deflects a blow during its opening quarter second.
-pub const PARRY_WINDOW: f32 = 0.25;
+/// How fast a blow let go is still led round, steps a tick.
+pub const LEADS: i16 = 3;
 
 impl RangedStats {
     /// Angular deviation shared by the shot and the aiming reticle.
@@ -616,7 +615,7 @@ pub fn class_info(c: Class) -> ClassInfo {
                 legs: 0.33,
             },
             3.25,
-            110.0,
+            120.0,
         ),
         Spearman => (
             Team::Saracens,
@@ -631,7 +630,7 @@ pub fn class_info(c: Class) -> ClassInfo {
                 legs: 0.22,
             },
             3.35,
-            100.0,
+            109.0,
         ),
         Archer => (
             Team::Saracens,
@@ -661,7 +660,7 @@ pub fn class_info(c: Class) -> ClassInfo {
                 legs: 0.35,
             },
             3.1,
-            110.0,
+            120.0,
         ),
         Templar => (
             Team::Crusaders,
@@ -740,16 +739,18 @@ pub fn classes(team: Team) -> &'static [Class] {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Action {
     Idle,
-    /// Winding up a blow; held until released.
+    /// Winding up a blow; held until released, and the harder the longer.
     Ready {
         dir: AttackDir,
         t: f32,
     },
-    /// The blow; `hit` once it struck something.
+    /// The blow, how far it was charged (0..1), and how many steps it has been led round since it
+    /// was let go.
     Swing {
         dir: AttackDir,
         t: f32,
-        hit: bool,
+        charge: f32,
+        led: i8,
     },
     /// After a blow; `bounced` when it was blocked or struck a wall.
     Recover {
@@ -769,6 +770,10 @@ pub enum Action {
     Kick {
         t: f32,
         done: bool,
+    },
+    /// Thrown to the ground, and getting up again.
+    Down {
+        t: f32,
     },
     /// Drawing a bow or levelling a crossbow.
     Aim {
@@ -795,6 +800,7 @@ impl Action {
             Action::Block { .. } => 0.7,
             Action::Stagger { .. } => 0.3,
             Action::Kick { .. } => 0.3,
+            Action::Down { .. } => 0.0,
             Action::Aim { .. } => 0.45,
             Action::Reload { .. } => 0.55,
         }
@@ -805,6 +811,11 @@ impl Action {
             Action::Ready { dir, .. } | Action::Swing { dir, .. } => Some(dir),
             _ => None,
         }
+    }
+
+    /// Flat on the ground, where nothing swung at a standing man finds him.
+    pub fn lying(&self) -> bool {
+        matches!(self, Action::Down { t } if *t < LIES)
     }
 }
 
@@ -819,8 +830,8 @@ pub struct Controls {
     pub pitch: f32,
     /// Held: wind up (melee) or draw (missile).
     pub attack: bool,
-    /// How to strike. A slash being wound up is led round to this side, and the button let go at
-    /// once makes it a thrust.
+    /// How to strike. A slash is led round to this side while it is wound up, and a little still
+    /// once it is let go; the button let go at once makes it a thrust.
     pub attack_dir: Option<AttackDir>,
     pub block: bool,
     pub block_dir: Option<Side>,
@@ -922,6 +933,13 @@ impl Fighter<'_> {
         self.motion.pos + Vec3::Y * (EYE_HEIGHT + self.saddle.rise())
     }
 
+    /// Whether the mouse leads his weapon rather than turning the view: while he presses to strike
+    /// or to guard, and until a blow let go is through.
+    pub fn steers(&self, pressing: bool) -> bool {
+        self.hands.wield == Wield::Melee
+            && (pressing || matches!(self.hands.action, Action::Swing { .. }))
+    }
+
     pub fn has_shield(&self) -> bool {
         self.role.info().shield.is_some()
             && self.vitals.shield_hp > 0.0
@@ -938,6 +956,12 @@ impl Fighter<'_> {
             Action::Swing { dir, t, .. } => (dir, BladePhase::Swing(since(t, stats.swing))),
             _ => return None,
         };
+        Some(self.aimed(dir, phase))
+    }
+
+    /// A blow of his as he would strike it from where he stands, in his own frame.
+    pub fn aimed(&self, dir: AttackDir, phase: BladePhase) -> Blow {
+        let stats = self.role.melee();
         let haft = stats.haft(self.saddle.mount.is_some(), self.has_shield());
         let mut b = blow(dir, phase, haft);
         // It goes where he looks, up and down as well.
@@ -948,16 +972,21 @@ impl Fighter<'_> {
         b.blade = tilt(b.blade);
         b.edge = tilt(b.edge);
         b.elbow = b.elbow.map(tilt);
-        Some(b)
+        b
     }
 
-    /// The weapon's hilt and point in world space now, if a blow is being wound or struck.
-    pub fn blade_world(&self) -> Option<(Vec3, Vec3)> {
-        let b = self.blow(0.0)?;
+    /// Hilt and point of the weapon in world space, in the middle of this blow.
+    pub fn placed(&self, b: &Blow) -> (Vec3, Vec3) {
         let r = self.motion.rotation();
         let feet = self.motion.pos + Vec3::Y * self.saddle.rise();
         let point = b.hand + b.blade * self.role.melee().length;
-        Some((feet + r * b.hand, feet + r * point))
+        (feet + r * b.hand, feet + r * point)
+    }
+
+    /// The weapon's hilt and point in world space `late` seconds ago, if a blow is being wound or
+    /// struck.
+    pub fn blade_world(&self, late: f32) -> Option<(Vec3, Vec3)> {
+        Some(self.placed(&self.blow(late)?))
     }
 }
 

@@ -115,6 +115,7 @@ impl Battle {
                         pos: at,
                         shield: true,
                         parry: false,
+                        broken: false,
                     });
                     self.wear_shield(j, if m.bolt { 28.0 } else { 14.0 }, at);
                 } else {

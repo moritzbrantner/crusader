@@ -4,8 +4,8 @@
 
 use glam::{Vec2, Vec3};
 
-use crate::army::{MarchItem, Motion};
-use crate::battle::{Battle, Event};
+use crate::army::{MarchItem, Motion, Role};
+use crate::battle::{Battle, Event, Grid};
 use crate::maths::Exact;
 use crate::physics::MoveOutcome;
 use crate::soldier::{Action, CANTER, Class, GALLOP, class_info};
@@ -14,6 +14,30 @@ use crate::stride::{self, Paces, STRIDE};
 const GRAVITY: f32 = 18.0;
 /// How fast a man on his feet changes his velocity, m/s².
 const ACCELERATION: f32 = 22.0;
+
+/// The room a man afoot keeps to a foe and to a friend, metres, and how fast he gives way at most
+/// to keep it, m/s: nearer than that nobody can swing a weapon without having it in the other.
+const ROOM: [(f32, f32); 2] = [(1.25, 3.5), (0.82, 1.5)];
+
+/// How he gives way to those who stand too near him.
+fn room(grid: &Grid, me: &Role, pos: Vec3) -> Vec3 {
+    let mut away = Vec3::ZERO;
+    // With a short weapon he has to get under the other's guard.
+    let own = me.melee().reach() * 0.9;
+    grid.near(pos, ROOM[0].0, |o| {
+        let (off, d) = {
+            let off = pos - o.pos;
+            (off.with_y(0.0), off.with_y(0.0).length())
+        };
+        let (keeps, fast) = ROOM[usize::from(o.role.team == me.team)];
+        let keeps = keeps.min(own);
+        if o.role.id == me.id || d >= keeps || d < 1e-3 || (pos.y - o.pos.y).abs() > 1.5 {
+            return;
+        }
+        away += off / d * ((1.0 - d / keeps) * 20.0).min(fast);
+    });
+    away.clamp_length_max(ROOM[0].1)
+}
 
 /// One soldier's wanted motion for this tick.
 #[derive(Clone, Copy, Debug)]
@@ -54,7 +78,12 @@ impl Battle {
             if !s.vitals.alive {
                 continue;
             }
-            let (mut step, target) = intend(&mut s, dt, &mut self.events);
+            let away = if s.saddle.mount.is_none() && s.stride.left == 0 {
+                room(&self.grid, s.role, s.motion.pos)
+            } else {
+                Vec3::ZERO
+            };
+            let (mut step, target) = intend(&mut s, away, dt, &mut self.events);
             if s.stride.left > 0 {
                 batch.paces.striding += 1;
                 continue;
@@ -143,9 +172,9 @@ fn cycles(way: Vec3) -> f32 {
     Vec2::new(way.x, way.z).length() / 2.6
 }
 
-/// Turns and paces one soldier by its controls: what it wants to move this tick, and the
-/// velocity it works up to.
-fn intend(s: &mut MarchItem, dt: f32, events: &mut Vec<Event>) -> (Step, Vec3) {
+/// Turns and paces one soldier by its controls and `away` from who is too near: what it wants to
+/// move this tick, and the velocity it works up to.
+fn intend(s: &mut MarchItem, away: Vec3, dt: f32, events: &mut Vec<Event>) -> (Step, Vec3) {
     let id = s.role.id;
     let class = s.role.class;
     let c = *s.controls;
@@ -201,12 +230,17 @@ fn intend(s: &mut MarchItem, dt: f32, events: &mut Vec<Event>) -> (Step, Vec3) {
     if back {
         speed *= 0.7;
     }
-    let target = (m.right() * wish.x + m.forward() * wish.y) * speed;
+    let target = (m.right() * wish.x + m.forward() * wish.y) * speed + away;
     if s.stride.left > 0 {
         // In mid-stride: the way to its end is decided, and so is the speed there.
         return (whole(id, m, dt), target);
     }
-    let accel = if m.grounded { ACCELERATION } else { 3.0 };
+    let accel = match action {
+        _ if !m.grounded => 3.0,
+        // Thrown from the saddle he slides on.
+        Action::Down { .. } => 8.0,
+        _ => ACCELERATION,
+    };
     let horiz = Vec3::new(m.vel.x, 0.0, m.vel.z);
     let delta = target - horiz;
     let step = (accel * dt).min(delta.length());

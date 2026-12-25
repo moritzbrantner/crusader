@@ -23,7 +23,7 @@ use crate::soldier::{
 };
 use crate::{Battle, BattleConfig, Team};
 
-pub const WIRE_VERSION: u8 = 5;
+pub const WIRE_VERSION: u8 = 6;
 /// Battle ticks (60 Hz) per network tick.
 pub const BATTLE_TICKS_PER_NET_TICK: u32 = 3;
 /// Snapshots and inputs per second.
@@ -466,7 +466,8 @@ fn put_action(w: &mut Writer, a: &Action) {
     let (kind, dir, t, dur, flag) = match *a {
         Action::Idle => (0, 0, 0.0, 0.0, false),
         Action::Ready { dir, t } => (1, dir_code(dir), t, 0.0, false),
-        Action::Swing { dir, t, hit } => (2, dir_code(dir), t, 0.0, hit),
+        // Only the host leads a blow round; how far is his to know.
+        Action::Swing { dir, t, charge, .. } => (2, dir_code(dir), t, charge, false),
         Action::Recover {
             t,
             dur,
@@ -479,6 +480,7 @@ fn put_action(w: &mut Writer, a: &Action) {
         Action::Aim { t } => (7, 0, t, 0.0, false),
         Action::Reload { t, dur } => (8, 0, t, dur, false),
         Action::Switch { t } => (9, 0, t, 0.0, false),
+        Action::Down { t } => (10, 0, t, 0.0, false),
     };
     w.u8(kind);
     w.u8(dir);
@@ -502,7 +504,8 @@ fn get_action(r: &mut Reader) -> Result<Action, WireError> {
         2 => Action::Swing {
             dir: dir_of(dir)?,
             t,
-            hit: flag,
+            charge: dur,
+            led: 0,
         },
         3 => Action::Recover {
             t,
@@ -519,6 +522,7 @@ fn get_action(r: &mut Reader) -> Result<Action, WireError> {
         7 => Action::Aim { t },
         8 => Action::Reload { t, dur },
         9 => Action::Switch { t },
+        10 => Action::Down { t },
         _ => return Err(WireError::Bad("action")),
     })
 }
@@ -597,6 +601,7 @@ fn put_event(w: &mut Writer, e: &Event) {
             pos,
             shield,
             parry,
+            broken,
         } => {
             w.u8(2);
             idx(w, attacker);
@@ -604,6 +609,7 @@ fn put_event(w: &mut Writer, e: &Event) {
             w.vec3(pos);
             w.u8(shield as u8);
             w.u8(parry as u8);
+            w.u8(broken as u8);
         }
         Event::Clang { soldier, pos } => {
             w.u8(3);
@@ -722,6 +728,7 @@ fn get_event(r: &mut Reader, n: usize, points: usize) -> Result<Event, WireError
             pos: r.vec3()?,
             shield: r.u8()? != 0,
             parry: r.u8()? != 0,
+            broken: r.u8()? != 0,
         },
         3 => Event::Clang {
             soldier: idx(r)?,
@@ -857,6 +864,8 @@ pub fn encode_snapshot(b: &Battle, tick: u64, humans: &[Human], events: &[Event]
         w.u16((motion.gait.fract() * 65535.0) as u16);
         w.u8((vitals.hurt_t * 20.0).clamp(0.0, 255.0) as u8);
         w.u16(vitals.shield_hp.clamp(0.0, 65535.0) as u16);
+        w.u8((s.hands.breath.clamp(0.0, 1.0) * 255.0) as u8);
+        w.u8((s.hands.riposte * 100.0).clamp(0.0, 255.0) as u8);
         if let Some(m) = s.saddle.mount {
             w.f32(m.heading);
             w.i16((m.speed * 100.0).clamp(-32767.0, 32767.0) as i16);
@@ -1036,6 +1045,8 @@ pub fn apply_snapshot(b: &mut Battle, bytes: &[u8], me: Option<u32>) -> Result<A
         m.gait = advance_phase(m.gait, r.u16()? as f32 / 65535.0);
         s.vitals.hurt_t = r.u8()? as f32 / 20.0;
         s.vitals.shield_hp = r.u16()? as f32;
+        s.hands.breath = f32::from(r.u8()?) / 255.0;
+        s.hands.riposte = f32::from(r.u8()?) / 100.0;
         s.hands.wield = if flags & 16 != 0 {
             Wield::Ranged
         } else {
@@ -1226,6 +1237,7 @@ mod tests {
             pos: Vec3::ZERO,
             shield: false,
             parry: true,
+            broken: false,
         };
         let bytes = encode_snapshot(&b, 1, &[], &[parry]);
         let applied = apply_snapshot(&mut b, &bytes, None).unwrap();

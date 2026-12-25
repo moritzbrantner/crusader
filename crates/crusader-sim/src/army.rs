@@ -70,8 +70,48 @@ pub struct Vitals {
 pub struct Hands {
     pub action: Action,
     pub wield: Wield,
+    /// His breath, 0..1: blows and guards cost some, and it comes back while he spends none.
+    pub breath: f32,
+    /// Seconds since he last spent any.
+    pub(crate) rested: f32,
+    /// Seconds left in which he answers a parry with a quick blow.
+    pub riposte: f32,
     /// The blade's world pose at the end of the previous tick.
     pub(crate) prev_blade: Option<(Vec3, Vec3)>,
+}
+
+impl Hands {
+    /// Under this he is out of breath: slow, and his guard about to break.
+    pub const TIRED: f32 = 0.15;
+
+    pub(crate) fn fresh(wield: Wield) -> Self {
+        Self {
+            action: Action::Idle,
+            wield,
+            breath: 1.0,
+            rested: 1.0,
+            riposte: 0.0,
+            prev_blade: None,
+        }
+    }
+
+    pub(crate) fn spend(&mut self, breath: f32) {
+        self.breath = (self.breath - breath).max(0.0);
+        self.rested = 0.0;
+    }
+
+    pub(crate) fn breathe(&mut self, dt: f32) {
+        self.rested += dt;
+        self.riposte = (self.riposte - dt).max(0.0);
+        if self.rested > 0.55 {
+            // Behind a raised guard it comes back slowly.
+            let rate = match self.action {
+                Action::Block { .. } => 0.09,
+                _ => 0.26,
+            };
+            self.breath = (self.breath + rate * dt).min(1.0);
+        }
+    }
 }
 
 #[derive(Component, Clone, Copy, Debug, Default)]
@@ -273,11 +313,7 @@ impl Army {
                         age: 0.0,
                         respawn_at: 0.0,
                     },
-                    Hands {
-                        action: Action::Idle,
-                        wield: Wield::Melee,
-                        prev_blade: None,
-                    },
+                    Hands::fresh(Wield::Melee),
                     Quiver::default(),
                     Saddle::default(),
                     Stride::default(),

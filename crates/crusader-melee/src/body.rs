@@ -1,13 +1,13 @@
 //! The body as it stands: recorded motion for hips, trunk and legs ([`crate::motion`]), feet
 //! that stay where they stand, and trunk and arms ([`crate::upper`]) that go after what the hands
 //! are to do.
-//! Joints are world positions with the figure's own proportions; the rules strike at these, the
-//! greybox draws them as sticks and [`crate::rig`] dresses them.
+//! Joints are world positions with the figure's own proportions; the greybox draws them as sticks
+//! and [`crate::rig`] dresses them.
 
 use crate::motion::{Pose, moves};
 use crate::ragdoll::{Blow, Ragdoll};
 use crate::rig::Held;
-use crate::solid::{Across, Board};
+use crate::solid::{Across, Board, Solid};
 use crate::strokes::{BLOWS, STAB};
 use crate::upper::{Errand, GRIPS, Limb, Moving, Planned, Stand, Task};
 use glam::{Quat, Vec2, Vec3};
@@ -149,9 +149,6 @@ pub struct Intent {
     pub board: Option<(Board, Vec3)>,
     /// The pose of trunk and arms, if it is worked out: then nothing asked of the hands matters.
     pub plan: Option<Planned>,
-    /// If not, whether his arms may lag a little to go smoothly: not where the blow is struck by
-    /// where they are.
-    pub soft: bool,
     /// How far the left hand may slide down and up the haft both hold.
     pub slide: Option<(f32, f32)>,
     /// Turn of the trunk, radians, positive to the left.
@@ -197,7 +194,6 @@ impl Default for Intent {
             elbow: None,
             stopped: false,
             plan: None,
-            soft: false,
             slide: None,
             firm: 1.0,
             length: 0.0,
@@ -276,6 +272,8 @@ pub struct Body {
     lean: (f32, f32),
     sink: f32,
     drop: f32,
+    /// How far his legs are drawn up for being off the ground, 0..1.
+    aloft: f32,
     /// A jolt from a blow, springing back.
     jolt: Vec3,
     jolt_v: Vec3,
@@ -287,6 +285,8 @@ pub struct Body {
     shift: f32,
     /// Trunk and arms, their joints and how they move.
     upper: Moving,
+    /// What of others is near him.
+    crowd: Vec<(&'static str, Solid)>,
     /// The way what each hand holds points, and the leading edge of the right one's.
     pub point: [Vec3; 2],
     pub edge: Vec3,
@@ -317,6 +317,19 @@ pub fn bend(a: Vec3, b: Vec3, upper: f32, lower: f32, pole: Vec3) -> (Vec3, Vec3
     let out = (upper * upper - along * along).max(0.0).sqrt();
     let side = (pole - dir * pole.dot(dir)).normalize_or(dir.any_orthonormal_vector());
     (a + dir * along + side * out, a + dir * far)
+}
+
+/// Where a leg from `hip` puts the ankle that is asked for at `to`: the nearer it is to straight,
+/// the less it still gives, or the knee would snap as it gets there.
+fn stretch(hip: Vec3, to: Vec3) -> Vec3 {
+    const SOFT: f32 = 0.03;
+    let (way, from) = (to - hip, (THIGH + SHIN) * 0.998 - SOFT);
+    let far = way.length();
+    if far <= from {
+        return to;
+    }
+    let far = far.max(1e-3);
+    hip + way * ((from + SOFT * (1.0 - (-(far - from) / SOFT).exp())) / far)
 }
 
 fn toward(current: f32, target: f32, rate: f32, dt: f32) -> f32 {
@@ -374,6 +387,12 @@ impl Body {
 
     pub(crate) fn rehearsed(&mut self) -> Vec<Task> {
         self.upper.tape.take().unwrap_or_default()
+    }
+
+    /// What of others stands about him, in the world: his arms and what they hold give way to it.
+    pub fn beset(&mut self, by: impl Iterator<Item = (&'static str, Solid)>) {
+        self.crowd.clear();
+        self.crowd.extend(by);
     }
 
     /// Forgets where the feet stood: the body was put somewhere else.
@@ -540,6 +559,8 @@ impl Body {
         self.lean.0 = toward(self.lean.0, i.lean.0, 12.0, dt);
         self.lean.1 = toward(self.lean.1, i.lean.1, 12.0, dt);
         self.sink = toward(self.sink, i.sink, 10.0, dt);
+        let aloft = if i.air.is_some() { 1.0 } else { 0.0 };
+        self.aloft = toward(self.aloft, aloft, 9.0, dt);
         // The spring is stiff; step it finely however long the frame.
         let n = (dt / 0.01).ceil().clamp(1.0, 10.0);
         for _ in 0..n as usize {
@@ -614,11 +635,13 @@ impl Body {
                 let mut toe = f.at;
                 let mut ankle = toe - sole.normalize_or(Vec3::NEG_Z) * SOLE;
                 let mut pole = (turn * pose.knee[k] + f.face * 0.35).normalize_or(fwd);
-                if let Some(rising) = i.air {
-                    let tuck = 0.1 + 0.05 * rising.clamp(-2.0, 2.0);
-                    ankle =
-                        i.pos + right * side * 0.13 - fwd * side * 0.14 + Vec3::Y * (ANKLE + tuck);
-                    toe = ankle + pole * 0.12 - Vec3::Y * 0.09;
+                if self.aloft > 0.01 {
+                    let tuck = 0.1 + 0.05 * i.air.unwrap_or(0.0).clamp(-2.0, 2.0);
+                    let up = Vec3::Y * (ANKLE + tuck);
+                    let drawn = i.pos + right * side * 0.13 - fwd * side * 0.14 + up;
+                    let point = drawn + pole * 0.12 - Vec3::Y * 0.09;
+                    ankle = ankle.lerp(drawn, self.aloft);
+                    toe = toe.lerp(point, self.aloft);
                 }
                 if k == 0 && i.kick > 0.0 {
                     let up = (i.kick * PI).sin();
@@ -729,7 +752,7 @@ impl Body {
         let knees = [1.0f32, -1.0].map(|side| {
             let k = usize::from(side < 0.0);
             let hip = pelvis + hips * (HIP * Vec3::new(side, 1.0, 1.0));
-            let (knee, _) = bend(hip, legs[k].0, THIGH, SHIN, legs[k].2);
+            let (knee, _) = bend(hip, stretch(hip, legs[k].0), THIGH, SHIN, legs[k].2);
             (back * (hip - root), back * (knee - root))
         });
         let look = Quat::from_rotation_y(i.yaw) * Quat::from_rotation_x(i.pitch * 0.6);
@@ -755,9 +778,12 @@ impl Body {
                 }),
             },
         };
+        self.upper.crowd.clear();
+        let seen = self.crowd.iter().map(|(n, s)| (*n, s.seen(back, root)));
+        self.upper.crowd.extend(seen);
         match &i.plan {
             Some(plan) => self.upper.follow(plan, &task, back * right, dt),
-            None => self.upper.go(&task, i.soft, dt),
+            None => self.upper.go(&task, dt),
         }
         for k in 0..2 {
             let to = f32::from(i.holds[k].is_some());
@@ -783,7 +809,7 @@ impl Body {
         for (k, side) in [1.0f32, -1.0].into_iter().enumerate() {
             let hip = pelvis + hips * (HIP * Vec3::new(side, 1.0, 1.0));
             let (ankle, toe, pole) = legs[k];
-            let (knee, end) = bend(hip, ankle, THIGH, SHIN, pole);
+            let (knee, end) = bend(hip, stretch(hip, ankle), THIGH, SHIN, pole);
             j.hip[k] = hip;
             j.knee[k] = knee;
             j.foot[k] = end;

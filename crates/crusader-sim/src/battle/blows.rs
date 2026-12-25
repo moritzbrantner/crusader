@@ -2,7 +2,7 @@
 
 use glam::{Vec2, Vec3};
 
-use super::{Battle, Event};
+use super::{Battle, Event, TICK};
 use crate::maths::Exact;
 use crate::soldier::*;
 
@@ -46,11 +46,13 @@ impl Battle {
             }
             let d = o.pos - pos;
             let dist = Vec2::new(d.x, d.z).length();
+            let v = self.soldiers.fighter(o.id());
             if dist < 1.45
                 && d.y.abs() < 1.0
                 && fwd.dot(d.normalize_or_zero()) > 0.6
                 && best.is_none_or(|(_, bd)| dist < bd)
-                && self.soldiers.fighter(o.id()).vitals.alive
+                && v.vitals.alive
+                && !matches!(v.hands.action, Action::Down { .. })
             {
                 best = Some((o.id(), dist));
             }
@@ -58,6 +60,8 @@ impl Battle {
         if let Some((j, _)) = best {
             let mut v = self.soldiers.at_mut(j);
             let blocking = matches!(v.hands.action, Action::Block { .. });
+            v.hands
+                .spend(if blocking { 0.28 } else { 0.12 } * self.rules.breath);
             v.hands.action = Action::Stagger {
                 t: 0.0,
                 dur: if blocking { 0.95 } else { 0.55 },
@@ -85,7 +89,7 @@ impl Battle {
         } else if couched {
             a.lance_world()
         } else {
-            a.blade_world()
+            a.blade_world(0.0)
         };
         let prev = a.hands.prev_blade;
         if now.is_some() || prev.is_some() {
@@ -102,14 +106,15 @@ impl Battle {
             return;
         };
         let a = self.soldiers.fighter(i);
-        let Action::Swing { dir, t, hit } = a.hands.action else {
+        let Action::Swing { dir, t, charge, .. } = a.hands.action else {
             return;
         };
         let stats = a.role.melee();
         let u = t / stats.swing;
-        if hit || !(0.18..=0.9).contains(&u) {
+        if !(0.18..=0.9).contains(&u) {
             return;
         }
+        let rules = self.rules;
         let attacker_pos = a.motion.pos;
         let team = a.role.team;
         // A blade striking a wall glances off.
@@ -129,6 +134,22 @@ impl Battle {
             };
             return;
         }
+        if let Some((j, pos)) = self.crossed(i, (h0, p0), (h1, p1)) {
+            // Two blows meet, and neither gets through.
+            for k in [i, j] {
+                let mut s = self.soldiers.at_mut(k);
+                if let Some(dir) = s.hands.action.attacking() {
+                    s.hands.action = Action::Recover {
+                        t: 0.0,
+                        dur: 0.45,
+                        dir,
+                        bounced: true,
+                    };
+                }
+            }
+            self.events.push(Event::Clang { soldier: i, pos });
+            return;
+        }
         let mut best: Option<(usize, BodyPart, Vec3, f32)> = None;
         let soldiers = &self.soldiers;
         self.grid.near(attacker_pos, stats.reach() + 2.5, |o| {
@@ -137,7 +158,7 @@ impl Battle {
             }
             let j = o.id();
             let v = soldiers.fighter(j);
-            if !v.vitals.alive {
+            if !v.vitals.alive || v.hands.action.lying() {
                 return;
             }
             let vols = all_volumes(v.motion, v.saddle);
@@ -169,17 +190,32 @@ impl Battle {
         };
         // Blocked?
         if let Some(shield) = self.blocks(j, attacker_pos, Some(dir)) {
+            // Axes, maces and great swords hew shields apart, and beat a guard down.
+            let heavy = matches!(
+                self.soldiers.at(i).info().melee,
+                MeleeWeapon::BeardedAxe | MeleeWeapon::Mace | MeleeWeapon::GreatSword
+            );
             let mut v = self.soldiers.at_mut(j);
             let parry = matches!(v.hands.action, Action::Block { dir: guard, t }
-                if dir.stopped_by(guard) && t <= PARRY_WINDOW);
-            if !shield && !parry {
-                v.hands.action = Action::Stagger { t: 0.0, dur: 0.12 };
+                if dir.stopped_by(guard, rules.covers) && t <= rules.parry);
+            let mut broken = false;
+            if parry {
+                v.hands.breath = (v.hands.breath + 0.1).min(1.0);
+                v.hands.riposte = rules.opening;
+            } else {
+                let cost = if heavy { 0.27 } else { 0.18 } * (1.0 + 0.6 * charge) * rules.breath;
+                broken = v.hands.breath < cost;
+                v.hands.spend(cost);
+                if broken || !shield {
+                    let dur = if broken { 0.9 } else { 0.12 };
+                    v.hands.action = Action::Stagger { t: 0.0, dur };
+                }
             }
             let push = (v.motion.pos - attacker_pos).normalize_or_zero();
             v.motion.vel += push * if stats.two_handed { 2.5 } else { 1.0 };
             self.soldiers.at_mut(i).hands.action = Action::Recover {
                 t: 0.0,
-                dur: if parry { 0.95 } else { 0.6 },
+                dur: if parry { rules.opening } else { 0.6 },
                 dir,
                 bounced: true,
             };
@@ -189,13 +225,9 @@ impl Battle {
                 pos: point,
                 shield,
                 parry,
+                broken,
             });
             if shield && !parry {
-                // Axes, maces and great swords hew shields apart.
-                let heavy = matches!(
-                    self.soldiers.at(i).info().melee,
-                    MeleeWeapon::BeardedAxe | MeleeWeapon::Mace | MeleeWeapon::GreatSword
-                );
                 let wear = stats.damage(dir).0 * if heavy { 2.2 } else { 0.9 };
                 self.wear_shield(j, wear, point);
             }
@@ -216,6 +248,8 @@ impl Battle {
         };
         let (base, kind) = stats.damage(dir);
         let damage = base
+            * (1.0 + rules.charge * charge)
+            * rules.damage
             * speed_bonus
             * timing
             * mult
@@ -240,6 +274,42 @@ impl Battle {
         );
     }
 
+    /// An enemy's blow in the way of `i`'s, whose blade went from `old` to `now` this tick: whose,
+    /// and where they meet.
+    fn crossed(&self, i: usize, old: (Vec3, Vec3), now: (Vec3, Vec3)) -> Option<(usize, Vec3)> {
+        let a = self.soldiers.fighter(i);
+        let (at, team) = (a.motion.pos, a.role.team);
+        let mut met = None;
+        self.grid.near(at, a.role.melee().reach() + 2.5, |o| {
+            if o.role.team == team || met.is_some() {
+                return;
+            }
+            let v = self.soldiers.fighter(o.id());
+            let Action::Swing { t, .. } = v.hands.action else {
+                return;
+            };
+            let blades = (v.blade_world(TICK), v.blade_world(0.0));
+            let (true, (Some(before), Some(after))) = (v.vitals.alive, blades) else {
+                return;
+            };
+            if !(0.18..=0.75).contains(&(t / v.role.melee().swing)) {
+                return;
+            }
+            // Both go a hand's breadth or more a tick.
+            for k in 0..=4 {
+                let u = k as f32 / 4.0;
+                let (h, p) = (old.0.lerp(now.0, u), old.1.lerp(now.1, u));
+                let (q0, q1) = (before.0.lerp(after.0, u), before.1.lerp(after.1, u));
+                let (d, along) = segment_distance(h, p, q0, q1);
+                if d < 0.05 && along > 0.2 {
+                    met = Some((o.id(), h.lerp(p, along)));
+                    return;
+                }
+            }
+        });
+        met
+    }
+
     /// Whether `j` stops a blow from `from` (shield or matching parry); `Some(true)` with the
     /// shield.
     fn blocks(&self, j: usize, from: Vec3, dir: Option<AttackDir>) -> Option<bool> {
@@ -257,7 +327,7 @@ impl Battle {
             .dot(Vec3::new(to.x, 0.0, to.z).normalize_or_zero());
         if v.has_shield() {
             (facing > 0.2).then_some(true)
-        } else if facing > 0.45 && dir.is_none_or(|d| d.stopped_by(bdir)) {
+        } else if facing > 0.45 && dir.is_none_or(|d| d.stopped_by(bdir, self.rules.covers)) {
             Some(false)
         } else {
             None
@@ -279,7 +349,7 @@ impl Battle {
             }
             let j = o.id();
             let v = soldiers.fighter(j);
-            if !v.vitals.alive {
+            if !v.vitals.alive || v.hands.action.lying() {
                 return;
             }
             for (part, q0, q1, r) in all_volumes(v.motion, v.saddle) {
@@ -323,6 +393,7 @@ impl Battle {
                 pos: point,
                 shield: true,
                 parry: false,
+                broken: false,
             });
             return;
         }
@@ -368,7 +439,8 @@ impl Battle {
                     return;
                 }
                 let v = self.soldiers.fighter(o.id());
-                if v.vitals.alive && v.saddle.mount.is_none() {
+                let down = matches!(v.hands.action, Action::Down { .. });
+                if v.vitals.alive && v.saddle.mount.is_none() && !down {
                     victim = Some(o.id());
                 }
             });

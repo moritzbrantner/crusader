@@ -120,15 +120,11 @@ impl Battle {
             age: 0.0,
             ..*s.vitals
         };
-        *s.hands = Hands {
-            action: Action::Idle,
-            wield: if info.ranged.is_some() {
-                Wield::Ranged
-            } else {
-                Wield::Melee
-            },
-            prev_blade: None,
-        };
+        *s.hands = Hands::fresh(if info.ranged.is_some() {
+            Wield::Ranged
+        } else {
+            Wield::Melee
+        });
         *s.quiver = Quiver {
             ammo: info.ranged.map(|r| ranged_stats(r).ammo).unwrap_or(0),
             loaded: info.ranged == Some(RangedWeapon::Crossbow),
