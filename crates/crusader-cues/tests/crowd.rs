@@ -14,8 +14,8 @@ use glam::Vec3;
 #[test]
 fn men_in_a_press_keep_their_weapons_out_of_each_other() {
     let mut b = Round {
-        ours: vec![Class::Knight, Class::Sergeant, Class::Hospitaller].repeat(2),
-        theirs: vec![Class::Mamluk, Class::Ghulam, Class::Spearman].repeat(2),
+        ours: [Class::Knight, Class::Sergeant, Class::Hospitaller].repeat(2),
+        theirs: [Class::Mamluk, Class::Ghulam, Class::Spearman].repeat(2),
         distance: 5.0,
         passive: false,
         half: HALF,
