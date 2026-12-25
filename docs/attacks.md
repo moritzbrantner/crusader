@@ -70,7 +70,7 @@ Head, trunk, legs, arms, shield, weapon with its crossguard or head, and the hor
 passes into another, or he runs, he gives way to what he would touch, softly. A blow that is
 stopped by shield or blade recoils the way it came, body and legs with it.
 
-Men afoot keep 1.25 m from a foe and 0.8 m from a friend, softly (`march.rs`), and their arms make
+Men afoot keep 1.25 m from a foe (less with a short weapon) and 0.8 m from a friend, softly (`march.rs`), and their arms make
 room, slowly, for the bodies and shields of those about them (`crowd.rs`). Two blades may still
 cross for a moment, and a blow goes into the man it is meant for before it recoils.
 

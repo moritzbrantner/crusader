@@ -615,7 +615,7 @@ pub fn class_info(c: Class) -> ClassInfo {
                 legs: 0.33,
             },
             3.25,
-            110.0,
+            120.0,
         ),
         Spearman => (
             Team::Saracens,
@@ -630,7 +630,7 @@ pub fn class_info(c: Class) -> ClassInfo {
                 legs: 0.22,
             },
             3.35,
-            100.0,
+            109.0,
         ),
         Archer => (
             Team::Saracens,
@@ -660,7 +660,7 @@ pub fn class_info(c: Class) -> ClassInfo {
                 legs: 0.35,
             },
             3.1,
-            110.0,
+            120.0,
         ),
         Templar => (
             Team::Crusaders,

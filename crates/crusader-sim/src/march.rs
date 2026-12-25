@@ -22,12 +22,15 @@ const ROOM: [(f32, f32); 2] = [(1.25, 3.5), (0.82, 1.5)];
 /// How he gives way to those who stand too near him.
 fn room(grid: &Grid, me: &Role, pos: Vec3) -> Vec3 {
     let mut away = Vec3::ZERO;
+    // With a short weapon he has to get under the other's guard.
+    let own = me.melee().reach() * 0.9;
     grid.near(pos, ROOM[0].0, |o| {
         let (off, d) = {
             let off = pos - o.pos;
             (off.with_y(0.0), off.with_y(0.0).length())
         };
         let (keeps, fast) = ROOM[usize::from(o.role.team == me.team)];
+        let keeps = keeps.min(own);
         if o.role.id == me.id || d >= keeps || d < 1e-3 || (pos.y - o.pos.y).abs() > 1.5 {
             return;
         }
