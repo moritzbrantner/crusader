@@ -407,7 +407,7 @@ impl Greybox {
     fn pose(&mut self, dt: f32) {
         let (late, level) = (self.late(), self.level);
         let men = &mut self.men;
-        let all = (Vec3::ZERO, f32::MAX);
+        let all = (self.battle.player().motion.pos, f32::MAX);
         self.figures
             .pose(&self.battle, dt, late, all, |i, at, _, joints| {
                 let Some(m) = men.iter_mut().find(|m| m.id == i) else {

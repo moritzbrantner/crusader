@@ -14,6 +14,7 @@ use render_engine::world::{
     Appearance, Instance, MaterialId, MeshId, ShadowCasting, SkinId, World,
 };
 
+use crusader_cues::crowd::{BESIDE, Crowd};
 use crusader_cues::{self as cues, Stand};
 use crusader_melee::puppet::{self, Cue, Puppet, Show};
 use crusader_sim::Battle;
@@ -176,6 +177,7 @@ pub struct Figures {
     horse: Horse,
     missile: (MeshId, MaterialId),
     actors: Vec<Actor>,
+    crowd: Crowd,
     fallen: HashMap<Fell, Actor>,
     frame: u64,
     clock: f64,
@@ -664,6 +666,7 @@ impl Figures {
                 world.add_material(&flat(Vec4::ONE, 0.7, 0.0)),
             ),
             actors: Vec::new(),
+            crowd: Crowd::default(),
             fallen: HashMap::new(),
             frame: 0,
             clock: 0.0,
@@ -725,7 +728,8 @@ impl Figures {
             }
         }
 
-        let mut work: Vec<&mut Actor> = Vec::new();
+        self.crowd.turn();
+        let mut work: Vec<(usize, Soldier<'_>, &mut Actor)> = Vec::new();
         for (i, (a, s)) in self.actors.iter_mut().zip(&b.soldiers).enumerate() {
             let own = i == b.player;
             let d = s.motion.pos - v.eye;
@@ -747,7 +751,13 @@ impl Figures {
             a.own = own && v.first_person;
             a.seen = frame;
             if due(a, i, dist) {
-                work.push(a);
+                if dist < BESIDE {
+                    let team = s.role.team;
+                    self.crowd.beset(i, team, &next, &mut a.puppet.body);
+                } else {
+                    a.puppet.body.beset([].into_iter());
+                }
+                work.push((i, s, a));
             }
         }
         for (k, c) in b.corpses.iter().filter(|c| !c.horse).enumerate() {
@@ -783,14 +793,17 @@ impl Figures {
             let mut shares = work.chunks_mut(share);
             let mine = shares.next();
             for part in shares {
-                scope.spawn(move || part.iter_mut().for_each(|a| a.pose(horse, clock)));
+                scope.spawn(move || part.iter_mut().for_each(|(_, _, a)| a.pose(horse, clock)));
             }
-            for a in mine.into_iter().flatten() {
+            for (_, _, a) in mine.into_iter().flatten() {
                 a.pose(horse, clock);
             }
         });
-        for a in work {
+        for (i, s, a) in work {
             a.upload(world);
+            if let Some(cue) = a.cue.filter(|q| far(q.pos) < BESIDE) {
+                self.crowd.stands(i, s.role.team, &cue, &a.puppet.body);
+            }
         }
 
         for (i, (a, s)) in self.actors.iter().zip(&b.soldiers).enumerate() {

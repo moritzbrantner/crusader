@@ -88,6 +88,15 @@ impl Solid {
         Self::block((a + b) * 0.5, turn, half, round)
     }
 
+    /// The same seen from `root` by one turned by `back`'s inverse.
+    pub(crate) fn seen(&self, back: Quat, root: Vec3) -> Self {
+        Self {
+            at: back * (self.at - root),
+            turn: (back * self.turn).normalize(),
+            ..*self
+        }
+    }
+
     /// The same with everything behind it.
     fn and_behind(&self) -> Self {
         let far = 0.3;
@@ -298,6 +307,8 @@ pub enum Of {
     /// Of the body, but not turned by the trunk's own freedoms.
     Legs,
     Arm(usize, usize),
+    /// Of somebody else.
+    Else,
 }
 
 /// Two things too near each other.
@@ -481,6 +492,74 @@ impl Figure {
             for s in self.horse.iter().flatten() {
                 let of = (Of::Arm(1, 2), Of::Legs);
                 meets(("shield", "horse"), of, (p, p), 0.01, s);
+            }
+        }
+    }
+
+    /// What another man meets of him: trunk and thighs, shield, arms and weapon, and his horse.
+    pub fn bulk(&self) -> Vec<(&'static str, Solid)> {
+        let [a, b] = &self.arms;
+        let mut all = vec![
+            ("head", self.head),
+            ("chest", self.chest),
+            ("waist", self.waist),
+            ("hips", self.hips),
+            ("thigh", self.thighs[0]),
+            ("thigh", self.thighs[1]),
+        ];
+        if let Some((board, at, face, up)) = self.board {
+            let (solids, count) = board.solids(at, face, up);
+            all.extend(solids[..count].iter().map(|s| ("shield", *s)));
+        }
+        for a in [a, b] {
+            all.extend((0..3).map(|n| ("arm", Solid::rod(a[n], a[n + 1], LIMB[n]))));
+        }
+        if let Some([from, to]) = self.weapon {
+            all.push(("weapon", Solid::rod(from, to, STEEL)));
+        }
+        all.extend(self.horse.iter().flatten().map(|s| ("horse", *s)));
+        all
+    }
+
+    /// Tells `each` of what of his arms, weapon and shield is nearer than `room` to these things
+    /// of others.
+    pub fn meets(&self, others: &[(&'static str, Solid)], room: f32, mut each: impl FnMut(Touch)) {
+        let mut lines: Vec<(&'static str, Of, (Vec3, Vec3), f32)> = vec![];
+        for k in 0..2 {
+            for n in 0..3 {
+                let a = &self.arms[k];
+                lines.push(("arm", Of::Arm(k, n), (a[n], a[n + 1]), LIMB[n]));
+            }
+        }
+        if let Some([from, to]) = self.weapon {
+            lines.push(("weapon", Of::Arm(0, 2), (from, to), STEEL));
+        }
+        if let Some((board, at, face, up)) = self.board {
+            let [top, .., low, _] = board.rim(at, face, up);
+            let rim = board.rim(at, face, up);
+            // Its middle line and the ways across are enough against something as large as a man.
+            for line in [(top, low), (rim[1], rim[2]), (rim[3], rim[4])] {
+                lines.push(("shield", Of::Arm(1, 2), line, 0.02));
+            }
+        }
+        for (name, s) in others {
+            for (what, of, (a, b), thick) in &lines {
+                let far = (*b - *a).length() * 0.5 + thick + room + s.reach();
+                if ((*a + *b) * 0.5).distance_squared(s.at) > far * far {
+                    continue;
+                }
+                let (t, out, way) = s.near(*a, *b);
+                let deep = thick - out;
+                if deep > -room {
+                    let p = a.lerp(*b, t);
+                    each(Touch {
+                        what: (what, name),
+                        of: (*of, Of::Else),
+                        at: (p, p - way * out),
+                        way,
+                        deep,
+                    });
+                }
             }
         }
     }

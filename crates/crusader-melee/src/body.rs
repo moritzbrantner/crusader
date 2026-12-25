@@ -7,7 +7,7 @@
 use crate::motion::{Pose, moves};
 use crate::ragdoll::{Blow, Ragdoll};
 use crate::rig::Held;
-use crate::solid::{Across, Board};
+use crate::solid::{Across, Board, Solid};
 use crate::strokes::{BLOWS, STAB};
 use crate::upper::{Errand, GRIPS, Limb, Moving, Planned, Stand, Task};
 use glam::{Quat, Vec2, Vec3};
@@ -285,6 +285,8 @@ pub struct Body {
     shift: f32,
     /// Trunk and arms, their joints and how they move.
     upper: Moving,
+    /// What of others is near him.
+    crowd: Vec<(&'static str, Solid)>,
     /// The way what each hand holds points, and the leading edge of the right one's.
     pub point: [Vec3; 2],
     pub edge: Vec3,
@@ -385,6 +387,12 @@ impl Body {
 
     pub(crate) fn rehearsed(&mut self) -> Vec<Task> {
         self.upper.tape.take().unwrap_or_default()
+    }
+
+    /// What of others stands about him, in the world: his arms and what they hold give way to it.
+    pub fn beset(&mut self, by: impl Iterator<Item = (&'static str, Solid)>) {
+        self.crowd.clear();
+        self.crowd.extend(by);
     }
 
     /// Forgets where the feet stood: the body was put somewhere else.
@@ -770,6 +778,9 @@ impl Body {
                 }),
             },
         };
+        self.upper.crowd.clear();
+        let seen = self.crowd.iter().map(|(n, s)| (*n, s.seen(back, root)));
+        self.upper.crowd.extend(seen);
         match &i.plan {
             Some(plan) => self.upper.follow(plan, &task, back * right, dt),
             None => self.upper.go(&task, dt),

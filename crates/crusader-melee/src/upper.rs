@@ -8,7 +8,7 @@
 //! up it, -z ahead.
 
 use crate::body::{CHEST, FOREARM, HEAD, NECK, SHOULDER, UPPER_ARM};
-use crate::solid::{self, Across, Board, Figure, Of, Touch};
+use crate::solid::{self, Across, Board, Figure, Of, Solid, Touch};
 use glam::{Quat, Vec3};
 use std::f32::consts::PI;
 
@@ -801,7 +801,7 @@ impl Upper {
             (touch.of.0, touch.at.0, 1.0),
             (touch.of.1, touch.at.1, -1.0),
         ] {
-            if of == Of::Legs {
+            if matches!(of, Of::Legs | Of::Else) {
                 continue;
             }
             for (n, axis) in Vec3::AXES.into_iter().enumerate() {
@@ -826,11 +826,11 @@ impl Upper {
 
     /// Pushes out whatever is in anything else, by the least turn of the joints that does it, and
     /// no further from where he was than `reach` allows.
-    fn part(&mut self, t: &Task, from: Option<(&Upper, f32)>) {
+    fn part(&mut self, t: &Task, crowd: &[(&'static str, Solid)], from: Option<(&Upper, f32)>) {
         for _ in 0..4 {
             let s = self.shape();
             let mut rows: Vec<([f32; FREE], f32, f32)> = Vec::new();
-            self.figure(t, &s).touches(0.0, |touch| {
+            let mut opens = |touch: Touch| {
                 if touch.deep > 0.002 {
                     let d = self.parting(t, &s, &touch);
                     let gives: f32 = d.iter().enumerate().map(|(n, x)| x * x * ease(n)).sum();
@@ -838,7 +838,12 @@ impl Upper {
                         rows.push((d, touch.deep, gives));
                     }
                 }
-            });
+            };
+            let figure = self.figure(t, &s);
+            figure.touches(0.0, &mut opens);
+            if !crowd.is_empty() {
+                figure.meets(crowd, 0.0, &mut opens);
+            }
             if rows.is_empty() {
                 return;
             }
@@ -991,7 +996,7 @@ impl Upper {
             }
             *self = self.moved(&d).held();
         }
-        self.part(t, None);
+        self.part(t, &[], None);
     }
 
     /// No joint further from where it was than it turns in `dt`, wherever its range or a push
@@ -1084,8 +1089,12 @@ pub struct Moving {
     /// What keeps him out of himself where nothing is planned for it, between one movement and
     /// the next, and how fast that goes.
     clear: ([f32; FREE], [f32; FREE]),
+    /// What keeps him out of others.
+    makes_room: ([f32; FREE], [f32; FREE]),
     movement: Option<u32>,
     placed: bool,
+    /// What of others stands about him, for his arms to give way to.
+    pub(crate) crowd: Vec<(&'static str, Solid)>,
     /// Only writes down what is asked.
     pub(crate) tape: Option<Vec<Task>>,
 }
@@ -1100,6 +1109,9 @@ const LEAP: f32 = 45.0;
 const GIVES: (f32, f32) = (80.0, 280.0);
 /// And as he walks.
 const GIVES_WALKING: (f32, f32) = (26.0, 0.0);
+
+/// And to others: they move as well, so he makes room for them slowly, or both would shake.
+const GIVES_OTHERS: f32 = 16.0;
 
 /// `off` and its speed `dt` later, drawn to nothing without swinging over.
 pub(crate) fn settled(off: &mut f32, v: &mut f32, haste: f32, dt: f32) {
@@ -1140,8 +1152,20 @@ impl Moving {
 
     /// Out of whatever he would touch, softly.
     fn cleared(&mut self, goes: Upper, t: &Task, gives: (f32, f32), dt: f32) -> Upper {
+        let mut aside = goes;
+        if !self.crowd.is_empty() {
+            aside.part(t, &self.crowd, None);
+        }
+        let want = goes.to(&aside);
+        for n in 0..FREE {
+            let (off, v) = (&mut self.makes_room.0[n], &mut self.makes_room.1[n]);
+            let mut left = *off - want[n];
+            settled(&mut left, v, GIVES_OTHERS, dt);
+            *off = left + want[n];
+        }
+        let goes = goes.moved(&self.makes_room.0).held();
         let mut apart = goes;
-        apart.part(t, None);
+        apart.part(t, &[], None);
         let want = goes.to(&apart);
         let far = (0..FREE).fold(0.0f32, |m, n| m.max((self.clear.0[n] - want[n]).abs()));
         let haste = gives.0 + gives.1 * far.min(0.25);
@@ -1159,7 +1183,7 @@ impl Moving {
         let dt = dt.max(1e-4);
         if !self.placed {
             (self.at, self.was, self.placed) = (pose, pose, true);
-            self.at.part(t, None);
+            self.at.part(t, &[], None);
             self.clear.0 = pose.to(&self.at);
             self.movement = Some(p.movement);
             return;
@@ -1386,7 +1410,7 @@ impl Seeking {
         let d = sum.solve_apart(&low, &high, &apart);
         let was = self.at;
         self.at = self.at.moved(&d).held();
-        self.at.part(t, Some((&was, dt)));
+        self.at.part(t, &[], Some((&was, dt)));
         self.at.unhurried(&was, dt);
         // Better a quick jerk than a blade through a leg.
         let mut deep = 0.0f32;
@@ -1395,7 +1419,7 @@ impl Seeking {
             .figure(t, &shape)
             .touches(0.0, |touch| deep = deep.max(touch.deep));
         if deep > 0.01 {
-            self.at.part(t, Some((&was, 2.5 * dt)));
+            self.at.part(t, &[], Some((&was, 2.5 * dt)));
         }
         self.speed = was.to(&self.at).map(|x| x / dt);
     }

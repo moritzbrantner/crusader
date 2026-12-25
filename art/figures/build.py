@@ -20,7 +20,7 @@ import kit
 from body import man
 from build_corners import corners
 from kit import decimate, merge, occlusion, preview, reset
-from dress import ARMS, Tailor
+from dress import Tailor
 from outfits import CLASSES, held
 from textures import TILES
 
@@ -210,20 +210,6 @@ def main():
     os.makedirs(OUT, exist_ok=True)
     body = man()
     body.save(os.path.join(OUT, "skeleton.json"))
-    arms = os.path.join(OUT, "arms")
-    os.makedirs(arms, exist_ok=True)
-    for name, make in ({} if drape.STAGE else ARMS).items():
-        pieces = held(body, "weapon", make())
-        for p in pieces:
-            p.ao = np.ones(len(p.v))
-        write(os.path.join(arms, name + ".glb"), body, [pieces, pieces, thinner(pieces, 0.35, 0)])
-        print("arm", name, triangles(pieces))
-        if opt("--preview"):
-            os.makedirs(opt("--preview"), exist_ok=True)
-            at = body.rest[body.index["weapon"]]
-            preview(pieces, os.path.join(opt("--preview"), f"arm-{name}.png"), materials, views=[(40, 10)], look=(at[0], at[1] + 0.35, at[2]), dist=2.6, size=(420, 700), samples=20, ground=False)
-    if "--arms" in argv:
-        return
     only = opt("--only")
     table = {}
     for name, make in CLASSES.items():

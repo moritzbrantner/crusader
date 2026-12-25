@@ -2,6 +2,7 @@
 //! events in, `crusader-melee`'s cues out. The desktop and the browser pose their figures from the
 //! same cues, so a blow looks alike in both.
 
+pub mod crowd;
 pub mod drills;
 pub mod figures;
 

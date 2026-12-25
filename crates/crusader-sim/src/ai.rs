@@ -402,7 +402,7 @@ pub(crate) fn think(b: &Battle, me: Soldier<'_>, rng: &mut Rng) -> (Brain, Contr
         } else if wield == Wield::Melee {
             fighting = dist < 24.0;
             let reach = stats.reach();
-            let ideal = reach * 0.78;
+            let ideal = reach * 0.92;
             face = Some(angle_to(pos, t.motion.pos));
             face_pitch = level(&me, &t);
             let dir2 = Vec2::new(to.x, to.z).normalize_or_zero();

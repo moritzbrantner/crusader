@@ -7,6 +7,7 @@ use crusader_sim::battle::{Event, TICK};
 use crusader_sim::soldier::Class;
 use glam::{Mat4, Vec3};
 
+use crate::crowd::{BESIDE, Crowd};
 use crate::{Stand, cue, jolts};
 
 #[derive(Default)]
@@ -21,6 +22,7 @@ struct Figure {
 #[derive(Default)]
 pub struct Figures {
     all: Vec<Figure>,
+    crowd: Crowd,
 }
 
 /// Where soldier and picture are when the picture is `late` seconds behind the last tick.
@@ -61,6 +63,7 @@ impl Figures {
         mut each: impl FnMut(usize, &Stand, &Puppet, &[Mat4]),
     ) {
         self.all.resize_with(b.soldiers.len(), Figure::default);
+        self.crowd.turn();
         for (i, (s, f)) in b.soldiers.iter().zip(&mut self.all).enumerate() {
             let (class, motion, vitals) = (s.role.class, s.motion, s.vitals);
             let mounted = s.saddle.mount.is_some();
@@ -95,7 +98,17 @@ impl Figures {
             if let Some((t, fall)) = f.fallen {
                 cue.show = Show::Dead { t, fall };
             }
+            let team = s.role.team;
+            let seen = motion.pos.distance_squared(eye) < BESIDE * BESIDE;
+            if seen {
+                self.crowd.beset(i, team, &cue, &mut f.puppet.body);
+            } else {
+                f.puppet.body.beset([].into_iter());
+            }
             let joints = f.puppet.update(&cue, dt);
+            if seen {
+                self.crowd.stands(i, team, &cue, &f.puppet.body);
+            }
             each(i, &at, &f.puppet, &joints);
         }
     }
