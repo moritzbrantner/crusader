@@ -544,7 +544,9 @@ impl Greybox {
                 json!({"kind": "shot", "who": who(soldier)?, "crossbow": bolt})
             }
             Event::MissileStuck { pos, soldier, .. } => {
-                json!({"kind": "stuck", "at": p(pos), "who": soldier.and_then(who)})
+                let stuck = self.battle.stuck.iter().rev().find(|m| m.pos == pos);
+                let way = stuck.map_or(Vec3::NEG_Y, |m| m.dir).to_array();
+                json!({"kind": "stuck", "at": p(pos), "way": way, "who": soldier.and_then(who)})
             }
             Event::Swing { soldier, heavy, .. } => {
                 json!({"kind": "swing", "who": who(soldier)?, "heavy": heavy})
