@@ -12,16 +12,16 @@ Try [**Cavalry**](https://moritzbrantner.github.io/crusader/?preset=cavalry) **â
 
 **Conquest** runs on all eight maps with 24 fighters per side, banner capture, reinforcements, automatic camp respawns and the 30-minute clock. The browser has its own lighter renderer, HUD and controls. Campaign, multiplayer, the full scenery set and playable camels remain desktop features.
 
-| Input | Action |
-| --- | --- |
-| WASD, Shift, Space | Move, sprint, jump |
-| Mouse or arrows | Look; while striking or guarding, pull the weapon to any side |
-| Hold and release left mouse | Wind up and slash, or draw and shoot; a click stabs |
-| Right mouse | Guard or time a parry |
-| F, Q, G | Kick, change weapon, operate a siege engine |
-| 1, 2, 3 | Follow, hold, charge |
-| V, C, T, H | Watch or take over, camera, quarter speed, hide HUD |
-| P or Escape, M | Pause, mute |
+| Input                       | Action                                                        |
+| --------------------------- | ------------------------------------------------------------- |
+| WASD, Shift, Space          | Move, sprint, jump                                            |
+| Mouse or arrows             | Look; while striking or guarding, pull the weapon to any side |
+| Hold and release left mouse | Wind up and slash, or draw and shoot; a click stabs           |
+| Right mouse                 | Guard or time a parry                                         |
+| F, Q, G                     | Kick, change weapon, operate a siege engine                   |
+| 1, 2, 3                     | Follow, hold, charge                                          |
+| V, C, T, H                  | Watch or take over, camera, quarter speed, hide HUD           |
+| P or Escape, M              | Pause, mute                                                   |
 
 Click the field to recapture the mouse. Touch devices get a movement stick, drag to aim and buttons for strike, guard, kick and weapon swap. Keyboard shortcuts offer additional options.
 

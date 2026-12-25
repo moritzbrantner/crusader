@@ -68,14 +68,9 @@
 - Rebuilt the browser's battlefields: camps, palisades, stone towns, vegetation, ground,
   sky and effects. First person shows your own arms and weapon.
 - Replaced every sound with layered CC0 recordings and gave the browser a spatial mixer.
-- Added a combat greybox (`greybox.html`): click to stab, hold to charge a slash from any
-  side and guide it with the mouse, and guard with a blade that stops only what it meets.
-  Fifteen weapons with bows and crossbows, duels, every man for himself, and armies of up to
-  sixty a side drawn up in ranks, with bots or between them.
-  Horsemen with couched lances, sabres and bows ride men down and run onto braced spears; a
-  dead horse throws its rider, who fights on afoot. Shields stop what they visibly stand
-  before, whatever their bearer is doing. Beside the game's assets the fight can
-  take place in lists on one of the battlefields.
+- Added a combat greybox (`greybox.html`): duels and armies of up to sixty a side, with bots or
+  between them, drawn as soldiers or as stick figures, in slow motion and with every number of the
+  rules on a slider.
 
 - Battles are fought with those slashes too: hold and pull the mouse to any side round the circle
   to wind up there, let go to strike, click to stab. A wound blow can still be led round to
