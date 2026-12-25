@@ -82,7 +82,7 @@ dependencies = [
  "ndk-context",
  "ndk-sys",
  "num_enum",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
 ]
 
 [[package]]
@@ -133,7 +133,7 @@ dependencies = [
  "nom",
  "num-traits",
  "rusticata-macros",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "time",
 ]
 
@@ -241,7 +241,7 @@ dependencies = [
  "serde",
  "slotmap",
  "smallvec",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "variadics_please",
 ]
 
@@ -335,7 +335,7 @@ dependencies = [
  "serde",
  "smallvec",
  "smol_str",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "uuid",
  "variadics_please",
  "wgpu-types",
@@ -452,7 +452,7 @@ checksum = "87a0cf66fd1eb2fb7b822cb78370d82303750809bc6ba855f3f58e517d3238db"
 [[package]]
 name = "bvh-kernels"
 version = "0.1.0"
-source = "git+https://github.com/moritzbrantner/rust-kernels?branch=main#0efa82f5f16ebc1ea18b2b7e50dcc5b0b227c859"
+source = "git+https://github.com/moritzbrantner/rust-kernels?branch=main#5677ea3d10918322ff6394ddf4a1a3b1724d0f54"
 dependencies = [
  "spatial-kernels",
 ]
@@ -523,9 +523,9 @@ dependencies = [
 
 [[package]]
 name = "cc"
-version = "1.15.0"
+version = "1.16.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6bcc41d6ea6a5a81790848dd0b869637a838ca83a3947105d9d9e415cb25f915"
+checksum = "7739e4728d64ba8d226aaa7b43327ae0f9c96845bd55e846e2611132900b3be4"
 dependencies = [
  "find-msvc-tools",
  "jobserver",
@@ -797,16 +797,6 @@ dependencies = [
  "crusader-melee",
  "crusader-sim",
  "glam 0.34.4",
-]
-
-[[package]]
-name = "crusader-greybox"
-version = "0.4.0-beta.2"
-dependencies = [
- "crusader-melee",
- "glam 0.34.4",
- "serde_json",
- "wasm-bindgen",
 ]
 
 [[package]]
@@ -1195,7 +1185,7 @@ dependencies = [
 [[package]]
 name = "game-audio"
 version = "0.1.0"
-source = "git+https://github.com/moritzbrantner/game-audio?branch=main#a89c3565e7c8e4cd7d053655907d84843c36793a"
+source = "git+https://github.com/moritzbrantner/game-audio?branch=main#1d6ccf9ef88468bbe1d6e5e58ef0bd12a0f2f3af"
 dependencies = [
  "kira",
  "serde",
@@ -1205,12 +1195,12 @@ dependencies = [
 [[package]]
 name = "game-server"
 version = "0.1.0"
-source = "git+https://github.com/moritzbrantner/game-server?branch=main#7b2937e799c94f809dc9a5760f105acc7a8c57a1"
+source = "git+https://github.com/moritzbrantner/game-server?branch=main#b46cd433e0e186a4fa607c8edd4439e4c125376f"
 dependencies = [
  "hyper",
  "hyper-util",
  "ring",
- "rustix 1.1.6",
+ "rustix 1.1.7",
  "tokio",
  "url",
  "wtransport",
@@ -1219,7 +1209,7 @@ dependencies = [
 [[package]]
 name = "geometry-kernels"
 version = "0.1.0"
-source = "git+https://github.com/moritzbrantner/rust-kernels?branch=main#0efa82f5f16ebc1ea18b2b7e50dcc5b0b227c859"
+source = "git+https://github.com/moritzbrantner/rust-kernels?branch=main#5677ea3d10918322ff6394ddf4a1a3b1724d0f54"
 dependencies = [
  "spatial-kernels",
 ]
@@ -1230,7 +1220,7 @@ version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1bd49230192a3797a9a4d6abe9b3eed6f7fa4c8a8a4947977c6f80025f92cbd8"
 dependencies = [
- "rustix 1.1.6",
+ "rustix 1.1.7",
  "windows-link 0.2.1",
 ]
 
@@ -1359,7 +1349,7 @@ dependencies = [
  "hashbrown 0.16.1",
  "log",
  "presser",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "windows",
 ]
 
@@ -1378,7 +1368,7 @@ dependencies = [
 [[package]]
 name = "hash-kernels"
 version = "0.1.0"
-source = "git+https://github.com/moritzbrantner/rust-kernels?branch=main#0efa82f5f16ebc1ea18b2b7e50dcc5b0b227c859"
+source = "git+https://github.com/moritzbrantner/rust-kernels?branch=main#5677ea3d10918322ff6394ddf4a1a3b1724d0f54"
 
 [[package]]
 name = "hash32"
@@ -1670,7 +1660,7 @@ checksum = "a257582fdcde896fd96463bf2d40eefea0580021c0712a0e2b028b60b47a837a"
 [[package]]
 name = "input-bindings-core"
 version = "0.1.0"
-source = "git+https://github.com/moritzbrantner/input-bindings?branch=main#3910b64df021c8a06b32961fc7843872b4ae32cd"
+source = "git+https://github.com/moritzbrantner/input-bindings?branch=main#e649974a65fdbbeee8219c3a3126c711ee87e256"
 dependencies = [
  "serde",
 ]
@@ -1693,7 +1683,7 @@ dependencies = [
  "jni-sys 0.4.1",
  "log",
  "simd_cesu8",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "windows-link 0.100.0",
 ]
 
@@ -1917,7 +1907,7 @@ dependencies = [
  "bitflags 2.13.2",
  "cc",
  "float-cmp",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
 ]
 
 [[package]]
@@ -2001,7 +1991,7 @@ dependencies = [
  "once_cell",
  "rustc-hash 1.1.0",
  "spirv",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "unicode-ident",
 ]
 
@@ -2015,7 +2005,7 @@ dependencies = [
  "indexmap",
  "rustc-hash 1.1.0",
  "serde",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
 ]
 
 [[package]]
@@ -2051,7 +2041,7 @@ dependencies = [
 [[package]]
 name = "noise-kernels"
 version = "0.1.0"
-source = "git+https://github.com/moritzbrantner/rust-kernels?branch=main#0efa82f5f16ebc1ea18b2b7e50dcc5b0b227c859"
+source = "git+https://github.com/moritzbrantner/rust-kernels?branch=main#5677ea3d10918322ff6394ddf4a1a3b1724d0f54"
 dependencies = [
  "hash-kernels",
 ]
@@ -2565,9 +2555,9 @@ dependencies = [
 
 [[package]]
 name = "pastey"
-version = "0.2.3"
+version = "0.2.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2ee67f1008b1ba2321834326597b8e186293b049a023cdef258527550b9935b4"
+checksum = "7a28d003a040eac4d70a6c40185593e79451f27a6e870dcdfb90b53fa7b2083b"
 
 [[package]]
 name = "pem"
@@ -2588,7 +2578,7 @@ checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
 [[package]]
 name = "physics-engine"
 version = "0.1.0"
-source = "git+https://github.com/moritzbrantner/physics-engine?branch=main#7ea1e258f25a33a1f302bed11ece3c13f57cad66"
+source = "git+https://github.com/moritzbrantner/physics-engine?branch=main#1f8a4e5d2e137ecc30277878df3bfaa0868f7a82"
 dependencies = [
  "bvh-kernels",
  "geometry-kernels",
@@ -2658,7 +2648,7 @@ dependencies = [
  "concurrent-queue",
  "hermit-abi",
  "pin-project-lite",
- "rustix 1.1.6",
+ "rustix 1.1.7",
  "windows-sys 0.101.0",
 ]
 
@@ -2730,9 +2720,9 @@ checksum = "3d595e54a326bc53c1c197b32d295e14b169e3cfeaa8dc82b529f947fba6bcf5"
 
 [[package]]
 name = "pxfm"
-version = "0.2.2"
+version = "0.2.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9d5207175643fe365c695fd1305b42d6092df342c55a9e9468fed7f65b6ad54f"
+checksum = "26c301690eb006f320690710c034b16ae9951e083276b5c0adc6dce26be3d1ae"
 
 [[package]]
 name = "quick-error"
@@ -2763,7 +2753,7 @@ dependencies = [
  "rustc-hash 2.1.5",
  "rustls",
  "socket2",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "tokio",
  "tracing",
  "web-time",
@@ -2785,7 +2775,7 @@ dependencies = [
  "rustls",
  "rustls-pki-types",
  "slab",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "tinyvec",
  "tracing",
  "web-time",
@@ -2939,7 +2929,7 @@ checksum = "cab834c73d247e67f4fae452806d17d3c7501756d98c8808d7c9c7aa7d18f973"
 [[package]]
 name = "render-engine"
 version = "0.1.0"
-source = "git+https://github.com/moritzbrantner/render-engine?branch=main#01bddcae79c4b19f6e55d63aae7b40c74cee02dd"
+source = "git+https://github.com/moritzbrantner/render-engine?branch=main#df30968b944c55ab87904d44748fb31b91ae6080"
 dependencies = [
  "arrayvec",
  "bevy_mikktspace",
@@ -2956,14 +2946,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "render-engine-animation"
+version = "0.1.0"
+source = "git+https://github.com/moritzbrantner/render-engine?branch=main#df30968b944c55ab87904d44748fb31b91ae6080"
+dependencies = [
+ "glam 0.34.4",
+]
+
+[[package]]
 name = "render-engine-kits"
 version = "0.1.0"
-source = "git+https://github.com/moritzbrantner/render-engine?branch=main#01bddcae79c4b19f6e55d63aae7b40c74cee02dd"
+source = "git+https://github.com/moritzbrantner/render-engine?branch=main#df30968b944c55ab87904d44748fb31b91ae6080"
 dependencies = [
  "basisu",
  "gltf",
  "image",
  "render-engine",
+ "render-engine-animation",
  "serde_json",
 ]
 
@@ -3038,15 +3037,15 @@ dependencies = [
 
 [[package]]
 name = "rustix"
-version = "1.1.6"
+version = "1.1.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e5e76742e5294153d4dde1207dbec5bdd81eef6fabdc0d2118babadabfd858aa"
+checksum = "78fc28619c8989d5a51b5e9d2aa50debdfbb0ede0659b117f31a1bf800072f51"
 dependencies = [
  "bitflags 2.13.2",
  "errno",
  "libc",
  "linux-raw-sys 0.12.1",
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
@@ -3223,11 +3222,11 @@ dependencies = [
 [[package]]
 name = "settings-core"
 version = "0.1.0"
-source = "git+https://github.com/moritzbrantner/settings?branch=main#c8654cb27b8511abdcd3d9f92d9d90cdcb41826e"
+source = "git+https://github.com/moritzbrantner/settings?branch=main#bbfa9a6af8ca447b3119318f2c69e51e136a4d99"
 dependencies = [
  "serde",
  "serde_json",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
 ]
 
 [[package]]
@@ -3346,7 +3345,7 @@ dependencies = [
 [[package]]
 name = "spatial-kernels"
 version = "0.1.0"
-source = "git+https://github.com/moritzbrantner/rust-kernels?branch=main#0efa82f5f16ebc1ea18b2b7e50dcc5b0b227c859"
+source = "git+https://github.com/moritzbrantner/rust-kernels?branch=main#5677ea3d10918322ff6394ddf4a1a3b1724d0f54"
 
 [[package]]
 name = "spin"
@@ -3552,11 +3551,11 @@ dependencies = [
 
 [[package]]
 name = "thiserror"
-version = "2.0.21"
+version = "2.0.24"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "09e52cb86a36cede5cb101bf8908837b3e4c6e5e59fe7fd85c23fb56200d189e"
+checksum = "c21300cb2a837045128c2d4c73955e9e85128ad08d789c1b41c24ee1b116d8d6"
 dependencies = [
- "thiserror-impl 2.0.21",
+ "thiserror-impl 2.0.24",
 ]
 
 [[package]]
@@ -3572,9 +3571,9 @@ dependencies = [
 
 [[package]]
 name = "thiserror-impl"
-version = "2.0.21"
+version = "2.0.24"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fe5197923287db20a58125f0bc85c062f7f2c892de97b18c356f9efb14b28524"
+checksum = "a34eeede7ab47a68da2c8682932c532f95f05d48040854615b1abea0beb3f2a1"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -3852,14 +3851,24 @@ checksum = "3a3b425286980a367278453f3b6d28cdcb134b574e5a35824a6ff5eebad50bb6"
 
 [[package]]
 name = "uuid"
-version = "1.29.3"
+version = "1.30.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3c14b15dffa2f4bd712103e857140aa04a4f2ff6e955c77d7eb8e53ee02a3b64"
+checksum = "22fba122fa19a06b197404c06a270ca3f71336b6be37e3caacbb1f8060bd844b"
 dependencies = [
  "getrandom 0.4.4",
  "js-sys",
  "serde_core",
+ "uuid-rng-internal",
  "wasm-bindgen",
+]
+
+[[package]]
+name = "uuid-rng-internal"
+version = "1.30.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d90d96a7f8195eef73b28dbfe2934da0b4c8b605407bf8c6abd58d7e00ed68cb"
+dependencies = [
+ "getrandom 0.4.4",
 ]
 
 [[package]]
@@ -3947,7 +3956,7 @@ checksum = "38a91b4eaddff87b1cd1074985e3713da4af2c49742d1b356b2c01670a67a078"
 dependencies = [
  "cc",
  "downcast-rs 1.2.1",
- "rustix 1.1.6",
+ "rustix 1.1.7",
  "scoped-tls",
  "smallvec",
  "wayland-sys",
@@ -3960,7 +3969,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e3c36a0f861ad76d0901f2800b46321410d9f73f2ea88aac0650d86c32688073"
 dependencies = [
  "bitflags 2.13.2",
- "rustix 1.1.6",
+ "rustix 1.1.7",
  "wayland-backend",
  "wayland-scanner",
 ]
@@ -3982,7 +3991,7 @@ version = "0.31.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4a52d18780be9b1314328a3de5f930b73d2200112e3849ca6cb11822793fb34d"
 dependencies = [
- "rustix 1.1.6",
+ "rustix 1.1.7",
  "wayland-client",
  "xcursor",
 ]
@@ -4135,7 +4144,7 @@ dependencies = [
  "raw-window-handle",
  "rustc-hash 1.1.0",
  "smallvec",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "wgpu-core-deps-apple",
  "wgpu-core-deps-emscripten",
  "wgpu-core-deps-windows-linux-android",
@@ -4216,7 +4225,7 @@ dependencies = [
  "renderdoc-sys",
  "smallvec",
  "static_assertions",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "wasm-bindgen",
  "wayland-sys",
  "web-sys",
@@ -4568,7 +4577,7 @@ dependencies = [
  "rustls-pki-types",
  "sha2",
  "socket2",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "time",
  "tokio",
  "tracing",
@@ -4585,7 +4594,7 @@ checksum = "aad9059572c7dbd6901ccef37f3b7321678cd708dcf58a64b1921dbeab7bfede"
 dependencies = [
  "httlib-huffman",
  "octets",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "url",
 ]
 
@@ -4611,7 +4620,7 @@ dependencies = [
  "libc",
  "libloading",
  "once_cell",
- "rustix 1.1.6",
+ "rustix 1.1.7",
  "x11rb-protocol",
 ]
 
@@ -4635,7 +4644,7 @@ dependencies = [
  "oid-registry",
  "ring",
  "rusticata-macros",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "time",
 ]
 
@@ -4797,15 +4806,15 @@ checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
 
 [[package]]
 name = "zune-core"
-version = "0.5.5"
+version = "0.5.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3514e5fd6f1c692bc739bae3db0800e91556c305919b06c4d757f69be1da4453"
+checksum = "7a0c9618cb48dd637f299644aee840956c4e0a4c758e53740bed4f0a780c595a"
 
 [[package]]
 name = "zune-jpeg"
-version = "0.5.17"
+version = "0.5.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6eb1cee40a2340f6da285a47e41ff72a40a3a62b23ded56a1612683014489165"
+checksum = "e39092388c778273591853da532df6a144145767ed5e4f7ab7c909e1bd59ca15"
 dependencies = [
  "zune-core",
 ]

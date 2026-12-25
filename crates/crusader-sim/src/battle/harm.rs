@@ -2,7 +2,8 @@
 
 use glam::Vec3;
 
-use super::{Battle, Corpse, Event, KillEntry, team_index};
+use super::{Battle, Corpse, Event, KillEntry, RESPAWN, team_index};
+use crate::maths::Exact;
 use crate::soldier::*;
 
 impl Battle {
@@ -45,13 +46,15 @@ impl Battle {
         v.vitals.health -= damage;
         v.vitals.hurt_t = 0.0;
         v.motion.vel += Vec3::new(dir.x, 0.0, dir.z) * (damage * 0.03).min(2.0);
-        let interrupt =
-            damage > 14.0 && !matches!(v.hands.action, Action::Swing { t, .. } if t > 0.15);
-        if interrupt {
-            v.hands.action = Action::Stagger {
-                t: 0.0,
-                dur: 0.22 + (damage / 160.0).min(0.35),
-            };
+        // A blow well on its way is not taken back, and nobody is struck to his feet.
+        let goes_on = match v.hands.action {
+            Action::Swing { t, .. } => t > 0.15,
+            Action::Down { .. } => true,
+            _ => false,
+        };
+        let dur = (0.22 + (damage / 160.0).min(0.35)) * self.rules.stagger;
+        if damage > 14.0 && !goes_on && dur > 0.0 {
+            v.hands.action = Action::Stagger { t: 0.0, dur };
         }
         let dead = v.vitals.health <= 0.0;
         if let Some(a) = by {
@@ -84,7 +87,7 @@ impl Battle {
         }
         v.vitals.alive = false;
         v.vitals.health = 0.0;
-        v.vitals.respawn_at = self.time + 5.0;
+        v.vitals.respawn_at = self.time + RESPAWN;
         v.record.deaths += 1;
         v.hands.action = Action::Idle;
         v.brain.order = None;
@@ -162,8 +165,12 @@ impl Battle {
             died_at: self.time,
             horse: true,
         });
-        s.hands.action = Action::Stagger { t: 0.0, dur: 1.3 };
-        s.motion.vel = Vec3::new(dir.x, 0.0, dir.z) * 2.0;
+        s.hands.action = Action::Down { t: 0.0 };
+        // On over the horse's shoulder, and off to the side he was struck to.
+        let ahead = Vec3::new(-m.heading.sine(), 0.0, -m.heading.cosine());
+        let right = ahead.cross(Vec3::Y);
+        let aside = right * if dir.dot(right) < 0.0 { -1.0 } else { 1.0 };
+        s.motion.vel = ahead * (m.speed.max(0.0) * 0.85 + 0.5) + aside * 2.0;
         s.vitals.health -= 12.0;
         s.vitals.hurt_t = 0.0;
         let dead = s.vitals.health <= 0.0;

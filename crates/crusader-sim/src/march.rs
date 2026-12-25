@@ -206,7 +206,12 @@ fn intend(s: &mut MarchItem, dt: f32, events: &mut Vec<Event>) -> (Step, Vec3) {
         // In mid-stride: the way to its end is decided, and so is the speed there.
         return (whole(id, m, dt), target);
     }
-    let accel = if m.grounded { ACCELERATION } else { 3.0 };
+    let accel = match action {
+        _ if !m.grounded => 3.0,
+        // Thrown from the saddle he slides on.
+        Action::Down { .. } => 8.0,
+        _ => ACCELERATION,
+    };
     let horiz = Vec3::new(m.vel.x, 0.0, m.vel.z);
     let delta = target - horiz;
     let step = (accel * dt).min(delta.length());

@@ -3,6 +3,7 @@
 //! same cues, so a blow looks alike in both.
 
 pub mod drills;
+pub mod figures;
 
 use crusader_melee::puppet::{Cue, Hold, Show};
 use crusader_melee::solid::Board;
@@ -83,10 +84,14 @@ pub fn jolts(b: &Battle, e: &Event) -> impl Iterator<Item = (usize, Vec3)> {
             [Some((victim, push)), None]
         }
         Event::Blocked {
-            attacker, defender, ..
+            attacker,
+            defender,
+            broken,
+            ..
         } => {
             let way = away(attacker, defender);
-            [Some((defender, way * 0.8)), Some((attacker, way * -0.7))]
+            let hard = if broken { 1.5 } else { 0.8 };
+            [Some((defender, way * hard)), Some((attacker, way * -0.7))]
         }
         Event::Kick {
             attacker, victim, ..
@@ -116,6 +121,7 @@ fn show(s: Fighter<'_>, late: f32) -> Show {
         Action::Block { dir, .. } => Show::Guard { side: dir.vec() },
         Action::Kick { t, .. } => Show::Kick { u: since(t) / 0.5 },
         Action::Stagger { t, dur } => Show::Stagger { u: since(t) / dur },
+        Action::Down { t } => Show::Down { t: since(t) },
         Action::Aim { t } => Show::Aim {
             draw: s
                 .role

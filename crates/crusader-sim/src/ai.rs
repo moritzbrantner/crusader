@@ -440,8 +440,28 @@ pub(crate) fn think(b: &Battle, me: Soldier<'_>, rng: &mut Rng) -> (Brain, Contr
                         brain.attack_cool = rng.range(0.35, 1.5) * (1.35 - skill);
                     }
                 }
-                Action::Idle | Action::Block { .. } if !blocking && brain.block_hold <= 0.0 => {
-                    if in_reach && brain.attack_cool <= 0.0 {
+                Action::Swing {
+                    dir: AttackDir::Slash(from),
+                    ..
+                } => {
+                    // Round the guard in its way, if he is quick enough to see it.
+                    if let Action::Block { dir: guard, .. } = t.hands.action
+                        && skill > 0.5
+                        && !t.has_shield()
+                        && AttackDir::Slash(from).stopped_by(guard, b.rules.covers)
+                    {
+                        let open = Side::from_degrees(guard.mirrored().degrees() + 180.0);
+                        c.attack_dir = Some(AttackDir::Slash(from.turned(open, 24)));
+                    }
+                }
+                Action::Idle | Action::Block { .. }
+                    if me.hands.riposte > 0.0 && in_reach
+                        || !blocking && brain.block_hold <= 0.0 =>
+                {
+                    // A foe he has parried stands open; otherwise he gets his breath first.
+                    let open = me.hands.riposte > 0.0;
+                    let breath = me.hands.breath > 0.25 * b.rules.breath.min(1.0);
+                    if in_reach && (open || breath && brain.attack_cool <= 0.0) {
                         let thrusts = match stats.thrust {
                             t if t > stats.cut => 0.8,
                             t if t > 0.0 => 0.25,
@@ -454,7 +474,11 @@ pub(crate) fn think(b: &Battle, me: Soldier<'_>, rng: &mut Rng) -> (Brain, Contr
                         } else {
                             AttackDir::Slash(side(rng))
                         };
-                        let hold = stats.windup + rng.range(0.0, 0.45) * (1.2 - skill);
+                        let hold = if open {
+                            stats.windup
+                        } else {
+                            stats.windup + rng.range(0.0, 0.45) * (1.2 - skill)
+                        };
                         brain.windup = Some((dir, hold));
                         c.attack = true;
                         c.attack_dir = Some(dir);

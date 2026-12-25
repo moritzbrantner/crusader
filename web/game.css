@@ -664,3 +664,16 @@ meter::-webkit-meter-optimum-value {
     top: 31%;
   }
 }
+#breath {
+  height: 7px;
+}
+#breath::-webkit-meter-optimum-value {
+  background: #a8be84;
+}
+#breath.low::-webkit-meter-optimum-value {
+  background: #ffb028;
+}
+#aimOwn.charged {
+  stroke: #ffb028;
+  stroke-width: 6;
+}

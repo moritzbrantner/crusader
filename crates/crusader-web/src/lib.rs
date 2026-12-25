@@ -1,11 +1,12 @@
 //! Browser boundary. The native simulation owns combat, orders, collisions and scoring.
+use crusader_cues::figures::{Figures, stand};
 use crusader_sim::{
     Battle, BattleConfig, Team,
     ai::Order,
     battle::{Event, MATCH_SECONDS, TICK, team_index},
-    layout::{self, Layout},
-    maps::{self, MapId, MapSpec},
-    sandbox::Round,
+    layout::Layout,
+    maps::{MapId, MapSpec},
+    sandbox::{HALF, Round},
     soldier::*,
     terrain::Terrain,
 };
@@ -14,19 +15,22 @@ use serde_json::{Value, json};
 use wasm_bindgen::prelude::*;
 
 mod figures;
+mod greybox;
 
 #[wasm_bindgen]
 pub struct Game {
     battle: Battle,
     arena: bool,
     events: Vec<Value>,
-    figures: figures::Figures,
+    figures: Figures,
+    /// How far the picture is behind the battle's last tick, seconds.
+    late: f32,
     dial: Dial,
 }
 
-/// Whether the mouse leads a weapon: striking or guarding with one in hand.
+/// Whether the mouse leads a weapon rather than the view.
 fn steers(b: &Battle, flags: u32) -> bool {
-    flags & 3 != 0 && b.player().hands.wield == Wield::Melee
+    b.player().fighter().steers(flags & 3 != 0)
 }
 
 fn roster() -> impl Iterator<Item = Class> {
@@ -81,50 +85,6 @@ fn place(spec: &MapSpec, t: &Terrain, layout: &Layout) -> Value {
     json!({"biome":format!("{:?}", t.biome),"azimuth":light.sun_azimuth,"roads":roads,"playHalf":spec.play_half,"n":t.n,"cell":t.cell,"origin":t.origin.to_array(),"sea":t.has_sea,"blocks":blocks,"props":props,"arena":true,"name":spec.name,"date":spec.date})
 }
 
-/// Lists of any size on one of the battlefields, for the combat greybox to fight in. The level
-/// ground is at height nought.
-#[wasm_bindgen]
-pub struct Lists {
-    spec: MapSpec,
-    terrain: Terrain,
-    layout: Layout,
-    half: f32,
-}
-#[wasm_bindgen]
-impl Lists {
-    #[wasm_bindgen(constructor)]
-    pub fn new(map: usize, half: f32) -> Result<Lists, String> {
-        let spec = maps::spec(*MapId::ALL.get(map).ok_or("Unknown map")?);
-        let mut terrain = Terrain::generate(&spec);
-        let mut layout = layout::build(&spec, &terrain);
-        crusader_sim::sandbox::prepare_ring(&mut terrain, &mut layout, half);
-        let level = terrain.height(0., 0.);
-        terrain.heights.iter_mut().for_each(|h| *h -= level);
-        layout.blocks.iter_mut().for_each(|b| b.center.y -= level);
-        layout.props.iter_mut().for_each(|p| p.pos.y -= level);
-        Ok(Self {
-            spec,
-            terrain,
-            layout,
-            half,
-        })
-    }
-    pub fn joints(&self) -> usize {
-        crusader_melee::rig::rig().names.len()
-    }
-    pub fn heights(&self) -> Vec<f32> {
-        self.terrain.heights.clone()
-    }
-    pub fn ground(&self) -> Vec<u8> {
-        kinds(&self.terrain)
-    }
-    pub fn field(&self) -> String {
-        let mut place = place(&self.spec, &self.terrain, &self.layout);
-        place["lists"] = json!(self.half);
-        place.to_string()
-    }
-}
-
 #[wasm_bindgen]
 impl Game {
     #[wasm_bindgen(constructor)]
@@ -142,6 +102,7 @@ impl Game {
         seed: u32,
     ) -> Result<Game, String> {
         let fighter = roster().nth(fighter).ok_or("Unknown fighter")?;
+        let opponent = roster().nth(opponent).ok_or("Unknown opponent")?;
         let config = BattleConfig {
             map: *MapId::ALL.get(map).ok_or("Unknown map")?,
             player_team: class_info(fighter).team,
@@ -151,12 +112,12 @@ impl Game {
         };
         let battle = if arena {
             Round {
-                fighter,
-                opponent: roster().nth(opponent).ok_or("Unknown opponent")?,
-                allies,
-                enemies,
+                ours: vec![fighter; allies + 1],
+                theirs: vec![opponent; enemies],
                 distance,
                 passive,
+                half: HALF,
+                again: false,
             }
             .start(config)?
         } else {
@@ -168,7 +129,8 @@ impl Game {
             battle,
             arena,
             events: vec![],
-            figures: figures::Figures::default(),
+            figures: Figures::default(),
+            late: 0.0,
             dial: Dial::default(),
         })
     }
@@ -176,7 +138,8 @@ impl Game {
     /// Every soldier near (x, y, z), `dt` seconds on: for each [shown, x, y, z, steps, neck] and a
     /// 4x4 matrix a joint.
     pub fn pose(&mut self, dt: f32, x: f32, y: f32, z: f32, far: f32) -> Vec<f32> {
-        self.figures.pose(&self.battle, dt, Vec3::new(x, y, z), far)
+        let eye = Vec3::new(x, y, z);
+        figures::pose(&mut self.figures, &self.battle, dt, self.late, eye, far)
     }
     /// The skeleton's joint count.
     pub fn joints(&self) -> usize {
@@ -263,9 +226,7 @@ impl Game {
         }
         b.tick();
         for e in std::mem::take(&mut b.events) {
-            for (i, way) in crusader_cues::jolts(b, &e) {
-                self.figures.jolt(i, way);
-            }
+            self.figures.feel(b, &e);
             let item = match e {
                 Event::Hit {
                     attacker,
@@ -290,8 +251,15 @@ impl Game {
                     parry,
                     pos,
                     shield,
+                    broken,
                 } => json!([
-                    if parry { "parry" } else { "block" },
+                    if parry {
+                        "parry"
+                    } else if broken {
+                        "broken"
+                    } else {
+                        "block"
+                    },
                     pos.to_array(),
                     attacker,
                     defender,
@@ -336,8 +304,12 @@ impl Game {
         }
     }
 
-    pub fn frame(&mut self) -> String {
+    /// Everything but the bodies, as it is `since` seconds after the last tick. The picture runs a
+    /// tick behind, so that it can go smoothly from one to the next.
+    pub fn frame(&mut self, since: f32) -> String {
+        self.late = (TICK - since).clamp(0.0, TICK);
         let b = &self.battle;
+        let charging = b.rules.charging;
         // Degrees clockwise from above as he sees it; a stab comes from no side.
         let from = |dir: AttackDir| dir.slash().map(Side::degrees);
         let actors=b.soldiers.iter().map(|s| {
@@ -346,6 +318,7 @@ impl Game {
             let stats=s.melee();
             let (action,dir,phase)=match s.hands.action {
                 Action::Ready{dir,t}=>("wind",from(dir),t/stats.windup),
+                Action::Down{t}=>("down",None,t/(LIES+RISES)),
                 Action::Swing{dir,t,..}=>("strike",from(dir),t/stats.swing),
                 Action::Recover{dir,t,dur,..}=>("recover",from(dir),t/dur),
                 Action::Block{dir,t}=>("guard",Some(dir.degrees()),t),
@@ -355,7 +328,14 @@ impl Game {
                 Action::Reload{t,dur}=>("reload",None,t/dur),
                 _=>("idle",None,0.)
             };
-            json!({"p":m.pos.to_array(),"yaw":m.yaw,"pitch":m.pitch,"team":team_index(s.role.team),"class":info.name,
+            // How far beyond ready his blow is charged.
+            let charge=match s.hands.action {
+                Action::Ready{t,..}=>((t-stats.windup)/charging).clamp(0.,1.),
+                Action::Swing{charge,..}=>charge,
+                _=>0.
+            };
+            let at=stand(m,self.late);
+            json!({"p":at.pos.to_array(),"yaw":at.yaw,"pitch":m.pitch,"breath":s.hands.breath,"riposte":s.hands.riposte>0.,"charge":charge,"team":team_index(s.role.team),"class":info.name,
                 "weapon":format!("{:?}",info.melee),"hp":v.health,"max":info.health,"shield":v.shield_hp,"ranged":s.hands.wield==Wield::Ranged,"ammo":s.quiver.ammo,
                 "speed":m.vel.length(),"mount":s.saddle.mount.map(|m|m.heading),"tip":s.fighter().lance_world().map(|(_,t)|t.to_array()),
                 "guard":s.hands.action.attacking().map(|d|d.guard().degrees()),
@@ -383,7 +363,7 @@ impl Game {
         let threat = b
             .threat(b.player)
             .map(|(dir, near)| json!([dir.guard().degrees(), near, dir.slash().is_none()]));
-        json!({"threat":threat,"covers":Side::COVERS,"parry":[GUARD_START,PARRY_WINDOW],"time":b.time,"remaining":MATCH_SECONDS-b.time,"me":b.player,"team":team_index(b.player().role.team),
+        json!({"threat":threat,"covers":b.rules.covers,"parry":[GUARD_START,b.rules.parry],"time":b.time,"remaining":MATCH_SECONDS-b.time,"me":b.player,"team":team_index(b.player().role.team),
             "kills":b.player().record.kills,"rank":b.player().command().title,"command":b.following().map_or(0,|(_,n)|n),
             "tickets":b.tickets,"alive":[b.alive_count(Team::Crusaders),b.alive_count(Team::Saracens)],
             "winner":b.winner.map(team_index),"actors":actors,"points":points,"arrows":arrows,"stone":b.stone.map(|s|s.position(b.time).to_array()),"events":events}).to_string()

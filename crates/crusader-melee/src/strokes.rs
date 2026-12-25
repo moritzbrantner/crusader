@@ -9,9 +9,7 @@
 use crate::smooth;
 use glam::{Vec2, Vec3};
 
-pub const OVERHEAD: usize = 0;
-pub const LEVEL_FOREHAND: usize = 2;
-pub const LEVEL_BACKHAND: usize = 5;
+const LEVEL_FOREHAND: usize = 2;
 /// The stabs come after the slashes among the recorded blows: from the hip, and from over the
 /// shoulder.
 pub const STAB: usize = 7;
@@ -49,9 +47,6 @@ impl Way {
     pub const GREAT_AXE: Way = Way::new(0.95, 1.2, 0.18);
     /// Short and quick, near the body.
     pub const DAGGER: Way = Way::new(0.7, 0.95, 0.0);
-    /// Turned about its middle with both hands.
-    pub const STAFF: Way = Way::new(0.75, 1.05, 0.0);
-    pub const GLAIVE: Way = Way::new(0.9, 1.3, 0.1);
 
     const fn new(back: f32, through: f32, lead: f32) -> Self {
         Self {
@@ -68,8 +63,6 @@ pub struct Haft {
     /// From the fist to the point, metres.
     pub length: f32,
     pub two_handed: bool,
-    /// Levelled with the left hand leading, the right one by the hip.
-    pub pole: bool,
     pub riding: bool,
     /// A shield on the left arm.
     pub shielded: bool,
@@ -126,7 +119,7 @@ impl Blow {
         let (hand, elbow) = held(stage, side, haft);
         let (sin, cos) = libm::sincosf(front - swept);
         Self {
-            stroke: pick(side, None),
+            stroke: pick(side),
             side,
             over: 0.0,
             stage,
@@ -555,7 +548,7 @@ impl Stab {
                 + k[1] * (4.0 * t * (1.0 - t))
                 + k[2] * (t * (2.0 * t - 1.0))
         };
-        let hands = if haft.two_handed && !haft.pole {
+        let hands = if haft.two_handed {
             &self.both
         } else {
             &self.one
@@ -609,13 +602,8 @@ impl Way {
 }
 
 impl Stroke {
-    /// How far behind the crosshair such a weapon is drawn, radians.
-    pub fn back(&self, way: Way) -> f32 {
-        self.back.to_radians() * way.back
-    }
-
     /// Fist and elbow as [`Stroke::at`], for a man with this in his hands.
-    pub fn held(&self, stage: f32, side: Vec2, haft: Haft) -> (Vec3, Vec3) {
+    fn held(&self, stage: f32, side: Vec2, haft: Haft) -> (Vec3, Vec3) {
         let hands = if haft.two_handed {
             &self.both
         } else {
@@ -677,14 +665,9 @@ impl Stroke {
     }
 }
 
-/// The stroke for a blow from this side. One already begun is kept a little past its sector's end.
-pub fn pick(side: Vec2, now: Option<usize>) -> usize {
+/// The stroke for a blow from this side.
+fn pick(side: Vec2) -> usize {
     let at = clock(side);
-    if let Some(k) = now
-        && STROKES[k].outside(at) < 7.0
-    {
-        return k;
-    }
     (0..STROKES.len())
         .min_by(|&a, &b| STROKES[a].outside(at).total_cmp(&STROKES[b].outside(at)))
         .unwrap_or(LEVEL_FOREHAND)
@@ -698,7 +681,7 @@ mod tests {
     fn every_side_has_the_stroke_of_its_sector() {
         let of = |d: f32| {
             let a = d.to_radians();
-            STROKES[pick(Vec2::new(a.sin(), a.cos()), None)].name
+            STROKES[pick(Vec2::new(a.sin(), a.cos()))].name
         };
         for (d, name) in [
             (0.0, "Overhead"),
@@ -711,10 +694,6 @@ mod tests {
         ] {
             assert_eq!(of(d), name);
         }
-        // Not from one to the other and back at the edge of a sector.
-        let edge = |d: f32| Vec2::new(d.to_radians().sin(), d.to_radians().cos());
-        assert_eq!(pick(edge(119.0), Some(LEVEL_FOREHAND)), LEVEL_FOREHAND);
-        assert_eq!(pick(edge(130.0), Some(LEVEL_FOREHAND)), 3);
     }
 
     #[test]
@@ -723,7 +702,6 @@ mod tests {
             let haft = Haft {
                 length: 0.86,
                 two_handed,
-                pole: false,
                 riding: false,
                 shielded: false,
                 way: Way::SWORD,

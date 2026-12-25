@@ -402,7 +402,7 @@
     </section>
     <section id="panel">
       <h1>Combat greybox</h1>
-      <p>Stick figures, real rules. Change anything, then fight.</p>
+      <p>The game's own rules, slowed, drawn or changed as you like.</p>
       <label class="row" id="lookRow" hidden
         >Look
         <select id="look">
@@ -420,21 +420,16 @@
         <select id="format">
           <option value="duel">Duel, again and again</option>
           <option value="army">Army against army</option>
-          <option value="all">Every man for himself</option>
         </select></label
       >
       <label class="row" id="friendsRow"
-        >Allies carry
+        >Beside you
         <select id="friendKit"></select
       ></label>
       <label class="row"
-        >They carry
+        >Against
         <select id="foeKit"></select
       ></label>
-      <label class="check"><input id="horse" type="checkbox" /> You ride</label>
-      <label class="check"
-        ><input id="foeHorse" type="checkbox" /> They ride</label
-      >
       <label class="row"
         >They
         <select id="mode"></select
@@ -476,7 +471,8 @@
       <dl>
         <dt>Stab</dt>
         <dd>
-          Click. Quick and long, but narrow: a guard in the middle stops it.
+          Click. Quick and long. With the mouse going up it comes over the
+          shoulder: a guard held high stops it, one held low the other.
         </dd>
         <dt>Slash</dt>
         <dd>
@@ -485,23 +481,24 @@
         </dd>
         <dt>Guide it</dt>
         <dd>
-          While the blade flies, the mouse bends its path a little. The line in
-          the air shows where it goes.
+          While the blade flies, the mouse still leads it round a little, past a
+          guard perhaps. The line in the air shows where it goes.
         </dd>
         <dt>Guard</dt>
         <dd>
-          Hold right. In the middle it stops stabs; pull it to the red mark to
-          stop a slash from that side.
+          Hold right and pull it to the red mark. A shield stops everything from
+          the front. Every blow stopped costs breath, and without breath the
+          guard breaks.
         </dd>
         <dt>Parry</dt>
         <dd>
-          Raise the guard as the mark turns gold, or sweep the guard into the
-          blow. Then strike back at once.
+          Raise the guard to that side just before the blow lands. Then strike
+          back at once: your next blow is ready in half the time.
         </dd>
         <dt>Bow</dt>
         <dd>
           Hold left to draw, let go to shoot. The line shows the arrow's flight.
-          Q changes to a blade. Arrows hit friends too.
+          Q changes to a blade.
         </dd>
         <dt>Horse</dt>
         <dd>
@@ -511,30 +508,28 @@
         <dt>Lance</dt>
         <dd>
           At a canter or faster, hold left: the lance goes under the arm and
-          strikes by itself. Q drops it for the sword.
+          strikes by itself.
         </dd>
         <dt>Against horses</dt>
         <dd>
           Stand still with a spear, face the rider and hold right: he runs onto
-          the point. Without one, dodge aside and strike as he passes.
+          the point.
         </dd>
         <dt>Feint</dt>
         <dd>Press right during a wind-up.</dd>
         <dt>Also</dt>
         <dd>
-          WASD move, Shift run, Space dodge, F kick, C camera, T slow motion, R
+          WASD move, Shift run, Space jump, F kick, C camera, T slow motion, R
           again, M mute, Esc this panel.
         </dd>
       </dl>
-      <h2>Feel</h2>
+      <h2>Rules and feel</h2>
       <div id="tuning"></div>
       <div class="buttons">
         <button id="reset">Reset</button
         ><button id="copy">Copy settings</button>
       </div>
     </section>
-    <script type="module">
-      /*GAME*/
-    </script>
+    <script type="module" src="greybox.js"></script>
   </body>
 </html>

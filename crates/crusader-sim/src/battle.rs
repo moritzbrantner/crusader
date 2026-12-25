@@ -26,6 +26,8 @@ use crate::march::Batch;
 use crate::nav::Nav;
 use crate::physics::Physics;
 use crate::rng::Rng;
+use crate::rules::Rules;
+use crate::sandbox::Round;
 use crate::soldier::*;
 use crate::stride::Open;
 use crate::terrain::Terrain;
@@ -33,6 +35,8 @@ use crate::terrain::Terrain;
 pub const TICK: f32 = 1.0 / 60.0;
 pub const MATCH_SECONDS: f32 = 30. * 60.;
 pub const POINT_RADIUS: f32 = 11.0;
+/// Seconds the dead stay away at least.
+pub(crate) const RESPAWN: f32 = 5.0;
 const MAX_CORPSES: usize = 220;
 
 #[derive(Clone, Copy, Debug)]
@@ -132,6 +136,8 @@ pub enum Event {
         pos: Vec3,
         shield: bool,
         parry: bool,
+        /// The guard gave way: he had no breath left to hold it.
+        broken: bool,
     },
     Clang {
         soldier: usize,
@@ -196,9 +202,11 @@ pub struct KillEntry {
 
 pub struct Battle {
     pub config: BattleConfig,
+    pub rules: Rules,
     pub spec: MapSpec,
     pub hour: maps::Hour,
-    pub(crate) sandbox: bool,
+    /// Fought in the lists rather than over banners.
+    pub(crate) round: Option<Round>,
     pub terrain: Terrain,
     pub layout: Layout,
     pub physics: Physics,
@@ -280,12 +288,12 @@ impl Battle {
         Self::build(config, None)
     }
 
-    pub(crate) fn build(config: BattleConfig, round: Option<crate::sandbox::Round>) -> Self {
+    pub(crate) fn build(config: BattleConfig, round: Option<Round>) -> Self {
         let spec = maps::spec(config.map);
         let mut terrain = Terrain::generate(&spec);
         let mut layout = layout::build(&spec, &terrain);
-        if round.is_some() {
-            crate::sandbox::prepare_ring(&mut terrain, &mut layout, crate::sandbox::HALF);
+        if let Some(round) = &round {
+            crate::sandbox::prepare_ring(&mut terrain, &mut layout, round.half);
         }
         let physics = Physics::new(&terrain, &layout);
         let mut destinations: Vec<Vec2> = spec.points.iter().map(|p| p.at).collect();
@@ -355,7 +363,8 @@ impl Battle {
                 .map(|weight| ((20 * config.army_size + 260) * weight as usize / 220) as i32),
             deadline: Some(MATCH_SECONDS),
             hour: maps::Hour::Own,
-            sandbox: round.is_some(),
+            rules: Rules::default(),
+            round,
             base_fields: [np, np + 1],
             battery: crate::siege::Battery::new(&layout, &points),
             stone: None,
@@ -388,11 +397,11 @@ impl Battle {
             stats: [TeamStats::default(); 2],
             start_tickets: [0, 0],
         };
-        if let Some(round) = round {
+        if battle.round.is_some() {
             battle.battery = None;
             battle.deadline = None;
             battle.start_tickets = battle.tickets;
-            round.deploy(&mut battle);
+            battle.draw_up();
             battle.events.clear();
             return battle;
         }
@@ -494,7 +503,7 @@ impl Battle {
         }
         self.trample();
         self.fly_missiles(dt);
-        if self.sandbox {
+        if self.round.is_some() {
             self.finish_round();
         } else {
             self.capture(dt);

@@ -26,6 +26,7 @@ fn name(s: &Show) -> &'static str {
         Show::Guard { .. } => "guard",
         Show::Kick { .. } => "kick",
         Show::Stagger { .. } => "stagger",
+        Show::Down { .. } => "down",
         Show::Aim { .. } => "aim",
         Show::Reload { .. } => "reload",
         Show::Couched { .. } => "couched",

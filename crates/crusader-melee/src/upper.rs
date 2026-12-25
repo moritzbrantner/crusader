@@ -1102,7 +1102,7 @@ const GIVES: (f32, f32) = (80.0, 280.0);
 const GIVES_WALKING: (f32, f32) = (26.0, 0.0);
 
 /// `off` and its speed `dt` later, drawn to nothing without swinging over.
-fn settled(off: &mut f32, v: &mut f32, haste: f32, dt: f32) {
+pub(crate) fn settled(off: &mut f32, v: &mut f32, haste: f32, dt: f32) {
     let k = *v + haste * *off;
     let fades = (-haste * dt).exp();
     *off = (*off + k * dt) * fades;
@@ -1110,9 +1110,9 @@ fn settled(off: &mut f32, v: &mut f32, haste: f32, dt: f32) {
 }
 
 impl Moving {
-    /// Nothing planned: the joints find their way to what is asked.
-    /// `soft`ly he comes a little later, and without a tremble.
-    pub fn go(&mut self, t: &Task, soft: bool, dt: f32) {
+    /// Nothing planned: the joints find their way to what is asked, and he comes softly after
+    /// them, without a tremble.
+    pub fn go(&mut self, t: &Task, dt: f32) {
         if let Some(tape) = &mut self.tape {
             tape.push(*t);
             return;
@@ -1127,11 +1127,6 @@ impl Moving {
         }
         self.movement = None;
         let was = self.at;
-        if !soft {
-            self.at = self.seeking.at;
-            self.speed = self.seeking.speed;
-            return;
-        }
         let mut off = self.seeking.at.to(&was);
         let mut v = self.speed;
         for (off, v) in off.iter_mut().zip(&mut v) {
@@ -1520,14 +1515,14 @@ mod tests {
         let mut m = Moving::default();
         let t = task(Vec3::new(0.25, 0.18, -0.35), Vec3::new(-0.2, 0.7, -0.6));
         for _ in 0..120 {
-            m.go(&t, false, 1.0 / 120.0);
+            m.go(&t, 1.0 / 120.0);
         }
         let l = m.at.shape().arms[0];
         assert!(l.hand.distance(t.errands[0].hand.unwrap().0) < 0.03);
         // Behind his own neck, blade into his back: he goes as far as he can.
         let t = task(Vec3::new(-0.3, 0.48, 0.3), Vec3::new(0.3, -1.0, 0.0));
         for _ in 0..240 {
-            m.go(&t, false, 1.0 / 120.0);
+            m.go(&t, 1.0 / 120.0);
             assert_eq!(m.at.held().to(&m.at).map(|x| x.abs() < 0.02), [true; FREE]);
         }
     }

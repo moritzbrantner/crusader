@@ -3,19 +3,29 @@
 use glam::Vec3;
 
 use super::{Battle, Event};
+use crate::army::Hands;
 use crate::soldier::*;
 
 impl Battle {
     /// The action state machine of soldier `i`.
     pub(super) fn act(&mut self, i: usize, dt: f32) {
         let riding = self.soldiers.at(i).saddle.mount.is_some();
+        let rules = self.rules;
         let mut s = self.soldiers.arms(i);
         if !s.vitals.alive {
             return;
         }
+        s.hands.breathe(dt);
         let c = *s.controls;
         let info = s.role.info();
         let stats = s.role.melee();
+        // Out of breath he strikes slowly.
+        let pace = if s.hands.breath < Hands::TIRED {
+            0.78
+        } else {
+            1.0
+        } * rules.pace;
+        let mut spent = 0.0;
         let mut action = s.hands.action;
         let wield = s.hands.wield;
         let pos = s.motion.pos;
@@ -64,14 +74,21 @@ impl Battle {
                 }
             }
             Action::Ready { dir, t } => {
-                *t += dt;
+                // After a parry the weapon is back at once.
+                let quick = if s.hands.riposte > 0.0 && *t < stats.windup {
+                    2.0
+                } else {
+                    1.0
+                };
+                *t += dt * pace * quick;
                 if c.block && *t < stats.windup * 0.9 {
                     // A feint: abandon the blow and block.
+                    spent = 0.04;
                     action = Action::Block {
                         dir: c.block_dir.unwrap_or(Side::ABOVE),
                         t: 0.0,
                     };
-                } else if !c.attack && *t < TAP && stats.thrust > 0.0 {
+                } else if !c.attack && *t < rules.tap * quick && stats.thrust > 0.0 {
                     *dir = AttackDir::stab(match (*dir, c.attack_dir) {
                         (_, Some(AttackDir::Slash(side))) | (AttackDir::Slash(side), _) => side,
                         _ => Side::BELOW,
@@ -93,11 +110,25 @@ impl Battle {
                 } else if !c.attack && *t >= stats.windup {
                     // Led round below he may be where nobody strikes from.
                     *dir = stats.able(*dir, riding);
-                    start_swing = Some(*dir);
+                    let charge = ((*t - stats.windup) / rules.charging).min(1.0);
+                    start_swing = Some((*dir, charge));
                 }
             }
-            Action::Swing { dir, t, .. } => {
-                *t += dt;
+            Action::Swing { dir, t, led, .. } => {
+                *t += dt * pace;
+                // On its way to the crosshair it can still be led round a little.
+                if let (AttackDir::Slash(from), Some(AttackDir::Slash(to))) = (*dir, c.attack_dir)
+                    && *t < stats.swing * 0.5
+                {
+                    let next = from.turned(to, LEADS);
+                    let round = i16::from(*led) + from.round(next);
+                    if f32::from(round.abs()) * Side::STEP <= rules.led
+                        && stats.able(AttackDir::Slash(next), riding) == AttackDir::Slash(next)
+                    {
+                        *dir = AttackDir::Slash(next);
+                        *led = round as i8;
+                    }
+                }
                 if *t >= stats.swing {
                     action = Action::Recover {
                         t: 0.0,
@@ -108,7 +139,7 @@ impl Battle {
                 }
             }
             Action::Recover { t, dur, .. } => {
-                *t += dt;
+                *t += dt * pace;
                 if *t >= *dur {
                     action = Action::Idle;
                 }
@@ -139,8 +170,15 @@ impl Battle {
                 if *t >= 0.16 && !*done {
                     *done = true;
                     kick_now = true;
+                    spent = 0.1;
                 }
                 if *t >= 0.5 {
+                    action = Action::Idle;
+                }
+            }
+            Action::Down { t } => {
+                *t += dt;
+                if *t >= LIES + RISES {
                     action = Action::Idle;
                 }
             }
@@ -187,19 +225,27 @@ impl Battle {
                 }
             }
         }
-        if let Some(dir) = start_swing {
+        if let Some((dir, charge)) = start_swing {
             action = Action::Swing {
                 dir,
                 t: 0.0,
-                hit: false,
+                charge,
+                led: 0,
             };
+            spent = if stats.two_handed { 0.12 } else { 0.09 };
+            s.hands.riposte = 0.0;
             self.events.push(Event::Swing {
                 soldier: i,
                 pos: pos + Vec3::Y * 1.4,
-                heavy: stats.two_handed || dir.slash().is_some_and(|s| s.apart(Side::ABOVE) < 30.0),
+                heavy: stats.two_handed
+                    || charge > 0.6
+                    || dir.slash().is_some_and(|s| s.apart(Side::ABOVE) < 30.0),
             });
         }
         s.hands.action = action;
+        if spent > 0.0 {
+            s.hands.spend(spent * rules.breath);
+        }
         *s.quiver = quiver;
         if let Some(w) = switch_to {
             s.hands.wield = w;

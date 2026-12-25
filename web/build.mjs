@@ -1,4 +1,5 @@
 import { build } from "esbuild";
+// Builds the game and the combat greybox beside it: npm run build
 import { cpSync, mkdirSync, rmSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 
@@ -26,6 +27,7 @@ run("wasm-bindgen", [
 const copy = (from, to = from) =>
   cpSync(from, dest + "/" + to, { recursive: true });
 for (const name of ["index.html", "game.css"]) copy(name);
+copy("greybox/index.html", "greybox.html");
 copy("node_modules/three/LICENSE", "THREE-LICENSE.txt");
 for (const name of [
   "figures",
@@ -37,7 +39,11 @@ for (const name of [
 ])
   copy(source + "/" + name, name);
 await build({
-  entryPoints: { game: "main.js", "texture-worker": "texture-worker.js" },
+  entryPoints: {
+    game: "main.js",
+    greybox: "greybox/main.js",
+    "texture-worker": "texture-worker.js",
+  },
   bundle: true,
   format: "esm",
   outdir: dest,
@@ -45,5 +51,3 @@ await build({
   minify: true,
   legalComments: "linked",
 });
-// The combat greybox, beside the assets it dresses its fighters from.
-await import("./greybox/build.mjs");

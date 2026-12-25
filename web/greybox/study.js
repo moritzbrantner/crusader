@@ -101,7 +101,7 @@ export class Study {
     this.show();
   }
 
-  /** What the player would be doing: flags and the way the mouse goes, in dial units. */
+  /** What the player would be doing: flags and the way the mouse goes, right and up. */
   hands(me, dt) {
     this.t += dt;
     const stab = $("studyStab").checked;

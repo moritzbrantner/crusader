@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/crusader-sim", "crates/crusader-server", "crates/crusader-client", "crates/crusader-web", "crates/crusader-melee", "crates/crusader-cues", "crates/crusader-greybox"]
+members = ["crates/crusader-sim", "crates/crusader-server", "crates/crusader-client", "crates/crusader-web", "crates/crusader-melee", "crates/crusader-cues"]
 resolver = "3"
 
 [workspace.package]

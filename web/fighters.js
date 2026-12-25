@@ -140,7 +140,7 @@ function outfit(gltf, name, shared) {
   return { levels, shade };
 }
 
-export async function arsenal(renderer) {
+export async function arsenal() {
   const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
   const shared = wardrobe();
   const list = await (await fetch(FIGURES + "figures.json")).json();
@@ -325,42 +325,6 @@ export function embody(group, { levels, shade }, joints, unseen, size = 2.4) {
   };
 }
 
-/** These classes bare of their own weapons, and these weapons apart, for the combat greybox. */
-export async function dress(names, arms) {
-  const list = await (await fetch(FIGURES + "figures.json")).json();
-  const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
-  const shared = wardrobe();
-  const outfits = {},
-    weapons = {};
-  const [stock] = await Promise.all([
-    stable(loader, shared),
-    ...names.map(async (name) => {
-      const { file } = list[name];
-      const gltf = await loader.loadAsync(FIGURES + file);
-      disarm(gltf);
-      outfits[name] = outfit(gltf, file.replace(".glb", ""), shared);
-    }),
-    ...arms.map(async (name) => {
-      const gltf = await loader.loadAsync(FIGURES + "arms/" + name + ".glb");
-      weapons[name] = outfit(gltf, name, shared);
-    }),
-  ]);
-  return { outfits, weapons, ...stock, shade: unseen() };
-}
-/** Drops the triangles that hang on the weapon's joint. */
-function disarm(gltf) {
-  gltf.scene.traverse((n) => {
-    if (!n.isSkinnedMesh) return;
-    const own = n.skeleton.bones.findIndex((b) => b.name === "weapon"),
-      joint = n.geometry.attributes.skinIndex,
-      index = n.geometry.index,
-      kept = [];
-    for (let i = 0; i < index.count; i += 3)
-      if (joint.getX(index.getX(i)) !== own)
-        kept.push(index.getX(i), index.getX(i + 1), index.getX(i + 2));
-    n.geometry.setIndex(kept);
-  });
-}
 const unseen = () =>
   new T.MeshBasicMaterial({ colorWrite: false, depthWrite: false });
 

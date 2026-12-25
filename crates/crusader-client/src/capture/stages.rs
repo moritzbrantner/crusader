@@ -83,7 +83,8 @@ pub(super) fn lineup(s: &mut Session, pose: &str, close: Option<crusader_sim::so
             "swing" => Action::Swing {
                 dir: dirs[k % 4],
                 t: 0.17,
-                hit: false,
+                charge: 0.0,
+                led: 0,
             },
             "block" => Action::Block {
                 dir: dirs[k % 4].guard(),
