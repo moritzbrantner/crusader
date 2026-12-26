@@ -33,7 +33,7 @@ for (const name of [
   "figures",
   "scenery",
   "sounds",
-  "vistas/hattin.jpg",
+  "vistas",
   "fonts/NotoSerifDisplay-Bold.ttf",
   "fonts/LICENSE.md",
 ])

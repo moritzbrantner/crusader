@@ -2,6 +2,7 @@ import * as T from "three";
 import init, { Game, options } from "./wasm/crusader_web.js";
 import { Soundscape } from "./audio.js";
 import { arsenal } from "./fighters.js";
+import { chooseFighter } from "./picker.js";
 import { Screen } from "./screen.js";
 import { Field, ready as sceneryReady } from "./world.js";
 
@@ -157,6 +158,7 @@ function release() {
   flags = 0;
   pulses = 0;
   motion.set(0, 0);
+  mouse.set(0, 0);
   drag = stick = null;
 }
 function pilot(yes) {
@@ -172,6 +174,26 @@ function pilot(yes) {
   text("view", yes ? "Take over" : "Watch AI");
   if (!menu)
     message(yes ? "Director camera  ·  V to take over" : "You have command");
+}
+function changePilot() {
+  if (ended || state.winner !== null) return;
+  if (!watch) {
+    pilot(true);
+    return;
+  }
+  paused = true;
+  release();
+  audio.pause(true);
+  show("hud", false);
+  chooseFighter(game, state, world.field.name, (taken) => {
+    if (taken) {
+      state = JSON.parse(game.frame(acc));
+      lastLife = true;
+      pilot(false);
+    }
+    show("hud", !hidden);
+    resume();
+  });
 }
 function setMode(isArena) {
   arena = isArena;
@@ -306,7 +328,26 @@ function enter(asAI, retry = false) {
   for (const id of ["menu", "shade", "panel", "caption"]) show(id, false);
   show("hud", false);
   show("loading", true);
-  text("loading", "Mustering the troops…");
+  const map = choices.maps[config[0]];
+  $("loading").style.setProperty(
+    "--vista",
+    "url(./vistas/" + map.vista + ".jpg)",
+  );
+  text("loadTitle", map.name);
+  text("loadMode", (arena ? "Combat sandbox" : "Conquest") + " · " + map.date);
+  text(
+    "brief",
+    arena
+      ? choices.fighters[config[1]].name +
+          " × " +
+          (config[3] + 1) +
+          "　·　" +
+          choices.fighters[config[2]].name +
+          " × " +
+          config[4]
+      : map.banners.join("　·　"),
+  );
+  text("stage", "Mustering the troops…");
   if (!asAI && matchMedia("(pointer:fine)").matches) lock();
   ready = false;
   requestAnimationFrame(() =>
@@ -317,7 +358,7 @@ function enter(asAI, retry = false) {
         setSpeed(1);
         show("hud", true);
         hud();
-        show("loading", false);
+        text("stage", "Preparing the first view…");
         audio.unlock();
         audio.scene({
           arena: arena ? 1 : 0,
@@ -453,9 +494,10 @@ function bind() {
   $("resume").onclick = resume;
   $("restart").onclick = () => enter(watch, true);
   $("slow").onclick = toggle;
-  $("view").onclick = () => pilot(!watch);
+  $("view").onclick = changePilot;
   $("pause").onclick = () => dialog();
   window.addEventListener("keydown", (e) => {
+    if ($("picker").open || !$("loading").hidden) return;
     if (e.code === "Escape" || e.code === "KeyP") {
       if (paused && !ended) resume();
       else if (!menu && !paused && ready) dialog();
@@ -478,7 +520,7 @@ function bind() {
         game.command(4);
         break;
       case "KeyV":
-        pilot(!watch);
+        changePilot();
         break;
       case "KeyC":
         cameraMode = (cameraMode + 1) % 3;
@@ -508,7 +550,7 @@ function bind() {
   window.addEventListener("keyup", (e) => keys.delete(e.code));
   window.addEventListener("blur", () => {
     release();
-    if (!menu && !paused && ready) dialog();
+    if (!menu && !paused && ready && $("loading").hidden) dialog();
   });
   canvas.oncontextmenu = (e) => e.preventDefault();
   canvas.onpointerdown = (e) => {
@@ -912,6 +954,15 @@ function hud() {
   $("flash").style.opacity = Math.max(0, +$("flash").style.opacity - 0.045);
 }
 function loop(t) {
+  try {
+    renderFrame(t);
+  } catch (e) {
+    failure(e);
+    return;
+  }
+  requestAnimationFrame(loop);
+}
+function renderFrame(t) {
   const dt = Math.max(0, Math.min(0.1, (t - last) / 1000));
   last = t;
   if (!paused && ready) {
@@ -926,6 +977,10 @@ function loop(t) {
       audio.time(speed);
     }
     screen.render(world.scene, camera);
+    if (!$("loading").hidden) {
+      show("loading", false);
+      $("menu").inert = false;
+    }
     if (!menu && !hidden) hud();
     if (state.winner !== null) {
       ended += dt;
@@ -938,20 +993,24 @@ function loop(t) {
       }
     }
   }
-  requestAnimationFrame(loop);
 }
 function failure(e) {
   console.error(e);
+  ready = false;
+  document.exitPointerLock?.();
   show("loading", true);
+  $("loading").querySelector("progress").hidden = true;
+  show("retry", true);
+  $("retry").onclick = () => location.reload();
   text(
-    "loading",
+    "stage",
     "Could not load Crusader. Check WebGL 2 and reload. " + (e.message || e),
   );
 }
 async function start() {
   await init();
   choices = JSON.parse(options());
-  choices.maps.forEach((name, i) => $("map").add(new Option(name, i)));
+  choices.maps.forEach(({ name }, i) => $("map").add(new Option(name, i)));
   choices.fighters.forEach((f, i) => $("fighter").add(new Option(f.name, i)));
   restoreSetup();
   renderer = new T.WebGLRenderer({
@@ -969,11 +1028,12 @@ async function start() {
   audio.load();
   addEventListener("pointerdown", () => audio.unlock());
   addEventListener("keydown", () => audio.unlock());
+  text("stage", "Loading fighters and scenery…");
   [assets] = await Promise.all([arsenal(), sceneryReady]);
   bind();
   ready = true;
   preview();
-  show("loading", false);
+  text("stage", "Preparing the first view…");
   $("play").disabled = $("watch").disabled = false;
   requestAnimationFrame(loop);
 }
