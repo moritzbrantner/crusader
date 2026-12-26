@@ -18,6 +18,7 @@ let menu = true,
   arena = true,
   named = "",
   briefing = false,
+  resized = false,
   speed = 1,
   ended = 0,
   hidden = false,
@@ -148,6 +149,8 @@ function resize() {
     ),
   );
   renderer.setSize(innerWidth, innerHeight, false);
+  // A new size empties the picture, also under a window over a paused battle.
+  resized = true;
 }
 function show(id, on) {
   $(id).hidden = !on;
@@ -928,7 +931,6 @@ function hud() {
   });
   score();
   help();
-  $("flash").style.opacity = Math.max(0, +$("flash").style.opacity - 0.045);
   show("cross", !watch && !!me);
   const leads = !watch && !!me && (state.command > 0 || !arena || config[3]);
   show("orders", leads);
@@ -997,6 +999,7 @@ function loop(t) {
         audio.time(speed);
       }
       screen.render(world.scene, camera);
+      $("flash").style.opacity = Math.max(0, $("flash").style.opacity - 0.045);
       if (!menu && !hidden) hud();
       if (state.winner !== null) {
         ended += dt;
@@ -1012,7 +1015,8 @@ function loop(t) {
     } catch (e) {
       failure(e);
     }
-  }
+  } else if (resized && ready) screen.render(world.scene, camera);
+  resized = false;
   requestAnimationFrame(loop);
 }
 function failure(e) {
