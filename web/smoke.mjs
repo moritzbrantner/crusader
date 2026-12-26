@@ -75,3 +75,15 @@ const practice = new Game(0, knight, mamluk, 0, 1, 5, true, 0.55, true, 21);
 assert.equal(JSON.parse(practice.candidates()).length, 1);
 assert.equal(practice.take_over(1), false);
 practice.free();
+
+// A resume callback can run after the timestamp of that same animation frame.
+// Posing twice without advancing time must leave the following frame usable.
+const paused = new Game(2, knight, mamluk, 0, 1, 5, false, 0.55, false, 21);
+for (let i = 0; i < 10; i++) {
+  paused.tick(0, 0, 0, 0, 64, 0, 0);
+  const state = JSON.parse(paused.frame(0));
+  const eye = state.actors[state.me].p;
+  if (i === 6) paused.pose(0, ...eye, 120);
+  assert.ok(paused.pose(0.1, ...eye, 120).every(Number.isFinite));
+}
+paused.free();
