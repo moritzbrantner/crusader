@@ -10,6 +10,39 @@ use crate::physics::{RIDER_RADIUS, SOLDIER_RADIUS};
 use crate::soldier::*;
 
 impl Battle {
+    /// Local spectator choices. Never displace a network player or a training target.
+    pub fn can_take_over(&self, i: usize) -> bool {
+        self.winner.is_none()
+            && !self.player().seat.human
+            && self
+                .soldiers
+                .get(i)
+                .is_some_and(|s| s.vitals.alive && !s.role.dummy && !s.seat.human)
+    }
+
+    /// Move control, leaving each soldier's body, equipment and record on the field.
+    pub fn take_over(&mut self, i: usize) -> bool {
+        if !self.can_take_over(i) {
+            return false;
+        }
+        if i != self.player {
+            self.dismiss(self.player);
+            self.soldiers.at_mut(self.player).role.is_player = false;
+            self.player = i;
+        }
+        let mut s = self.soldiers.at_mut(i);
+        s.role.is_player = true;
+        s.brain.reset();
+        self.player_class = s.role.class;
+        self.player_controls = Controls {
+            yaw: s.motion.yaw,
+            pitch: s.motion.pitch,
+            ..Controls::default()
+        };
+        self.autopilot = false;
+        true
+    }
+
     /// Places where `team` may spawn: its camp (index `points.len()`) and every banner it
     /// holds that no enemy stands near.
     pub fn spawn_options(&self, team: Team) -> Vec<(usize, Vec3, &'static str)> {
@@ -238,6 +271,22 @@ mod tests {
     use super::*;
     use crate::BattleConfig;
     use crate::battle::StuckMissile;
+
+    #[test]
+    fn takeover_rechecks_the_seat_and_battle_before_releasing_control() {
+        let mut b = Battle::new(BattleConfig::default());
+        let original = b.player;
+        assert!(!b.can_take_over(original)); // waiting to deploy
+        let bot = b.config.army_size;
+        assert!(b.can_take_over(bot));
+        b.soldiers.at_mut(bot).seat.human = true;
+        assert!(!b.take_over(bot));
+        b.soldiers.at_mut(bot).seat.human = false;
+        b.winner = Some(Team::Saracens);
+        assert!(!b.take_over(bot));
+        assert_eq!(b.player, original);
+        assert!(b.player().role.is_player);
+    }
 
     #[test]
     fn a_person_taking_over_a_bot_is_not_stuck_with_its_arrows() {

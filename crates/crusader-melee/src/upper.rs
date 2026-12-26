@@ -1343,6 +1343,11 @@ impl Seeking {
             self.placed = true;
             return;
         }
+        // A redraw on resume can have the same timestamp as the previous pose.
+        // Keep the joint speeds until there is an interval to measure them over.
+        if dt <= 0.0 {
+            return;
+        }
         let steps = if dt < 0.009 {
             1.0
         } else {

@@ -13,7 +13,7 @@
   <body>
     <canvas id="field" aria-label="Battlefield"></canvas>
     <div id="shade"></div>
-    <main id="menu">
+    <main id="menu" inert>
       <header>
         <div class="seal">✠</div>
         <div>
@@ -140,7 +140,29 @@
       </article>
     </div>
     <div id="flash"></div>
-    <div id="loading" role="status">Preparing the field…</div>
+    <dialog id="picker" aria-labelledby="pickTitle">
+      <div class="caps" id="pickField"></div>
+      <h2 id="pickTitle">Choose a fighter</h2>
+      <div class="pair">
+        <label>Side<select id="side"></select></label>
+        <label>Class<select id="kit"></select></label>
+        <label>Nearest to<select id="placeFilter"></select></label>
+      </div>
+      <div class="pair">
+        <span id="matches" role="status"></span>
+        <button id="clearFilters" class="sub">Clear filters</button>
+      </div>
+      <div id="fighters"></div>
+      <button id="backToView">Keep watching</button>
+    </dialog>
+    <div id="loading" role="status">
+      <div class="caps" id="loadMode">Battles of Outremer</div>
+      <h2 id="loadTitle">Crusader</h2>
+      <div id="brief"></div>
+      <progress aria-label="Loading"></progress>
+      <div id="stage">Preparing the field…</div>
+      <button id="retry" hidden>Reload</button>
+    </div>
     <script type="module" src="./game.js"></script>
   </body>
 </html>

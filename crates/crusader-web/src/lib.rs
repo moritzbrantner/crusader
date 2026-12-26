@@ -33,12 +33,16 @@ fn steers(b: &Battle, flags: u32) -> bool {
     b.player().fighter().steers(flags & 3 != 0)
 }
 
+fn playable(class: Class) -> bool {
+    class != Class::CamelArcher
+}
+
 fn roster() -> impl Iterator<Item = Class> {
     [Team::Crusaders, Team::Saracens]
         .into_iter()
         .flat_map(classes)
         .copied()
-        .filter(|c| *c != Class::CamelArcher)
+        .filter(|c| playable(*c))
 }
 
 #[wasm_bindgen]
@@ -49,8 +53,12 @@ pub fn options() -> String {
             json!({"name":i.name,"team":team_index(i.team),"role":i.role})
         })
         .collect::<Vec<_>>();
-    json!({"fighters":fighters,"maps":MapId::ALL.map(|id|crusader_sim::maps::spec(id).name)})
-        .to_string()
+    let maps = MapId::ALL.map(|id| {
+        let field = crusader_sim::maps::spec(id);
+        json!({"name":field.name,"date":field.date,"vista":format!("{id:?}").to_lowercase(),
+            "banners":field.points.iter().map(|p|p.name).collect::<Vec<_>>()})
+    });
+    json!({"fighters":fighters,"maps":maps}).to_string()
 }
 
 fn kinds(t: &Terrain) -> Vec<u8> {
@@ -110,7 +118,7 @@ impl Game {
             seed: seed as u64,
             difficulty: skill.clamp(0., 1.),
         };
-        let battle = if arena {
+        let mut battle = if arena {
             Round {
                 ours: vec![fighter; allies + 1],
                 theirs: vec![opponent; enemies],
@@ -125,6 +133,8 @@ impl Game {
             b.spawn_player(fighter, b.points.len());
             b
         };
+        // The starting fighter keeps his identity even if we later switch sides.
+        battle.soldiers.at_mut(battle.player).persona.name = "Captain".into();
         Ok(Self {
             battle,
             arena,
@@ -165,6 +175,56 @@ impl Game {
             .ray(Vec3::new(x, y, z), Vec3::new(dx, dy, dz))
             .map_or(1., |hit| (hit.fraction - 0.05).max(0.))
     }
+    /// Collected only when the spectator opens the roster, never on the frame path.
+    pub fn candidates(&self) -> String {
+        let b = &self.battle;
+        let mut places = Vec::new();
+        if self.arena {
+            places.extend([
+                ("Centre", Vec2::ZERO),
+                ("West flank", Vec2::new(-4., 0.)),
+                ("East flank", Vec2::new(4., 0.)),
+                ("North end", Vec2::new(0., -4.)),
+                ("South end", Vec2::new(0., 4.)),
+            ]);
+        } else {
+            places.extend([
+                ("Crusader camp", b.spec.bases[0]),
+                ("Saracen camp", b.spec.bases[1]),
+            ]);
+            places.extend(b.spec.points.iter().map(|p| (p.name, p.at)));
+        }
+        b.soldiers
+            .iter()
+            .enumerate()
+            .filter(|(i, s)| b.can_take_over(*i) && playable(s.role.class))
+            .map(|(id, s)| {
+                let pos = Vec2::new(s.motion.pos.x, s.motion.pos.z);
+                let (place, distance) = places
+                    .iter()
+                    .map(|(name, at)| (*name, pos.distance(*at)))
+                    .min_by(|a, b| a.1.total_cmp(&b.1))
+                    .expect("ring or camps");
+                json!({"id":id,"name":s.persona.name,"place":place,"distance":distance.round()})
+            })
+            .collect::<Value>()
+            .to_string()
+    }
+
+    pub fn take_over(&mut self, id: usize) -> bool {
+        if self
+            .battle
+            .soldiers
+            .get(id)
+            .is_some_and(|s| !playable(s.role.class))
+            || !self.battle.take_over(id)
+        {
+            return false;
+        }
+        self.dial = Dial::default();
+        true
+    }
+
     pub fn command(&mut self, code: u8) {
         let b = &mut self.battle;
         match code {
