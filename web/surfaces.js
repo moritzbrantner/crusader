@@ -4,30 +4,10 @@ import * as T from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
 import "./atmosphere.js";
+import { quality } from "./quality.js";
 import { LayerPool, workerCount } from "./texture-layers.js";
 
-/** "high", "medium" or "low": integrated and mobile GPUs start low. */
-export const quality = (() => {
-  const asked = new URLSearchParams(globalThis.location?.search ?? "").get(
-    "quality",
-  );
-  if (["high", "medium", "low"].includes(asked)) return asked;
-  try {
-    const gl = document.createElement("canvas").getContext("webgl2");
-    const info = gl.getExtension("WEBGL_debug_renderer_info");
-    const name = gl.getParameter(
-      info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER,
-    );
-    gl.getExtension("WEBGL_lose_context")?.loseContext();
-    if (/swiftshader|llvmpipe|mali|adreno|powervr|videocore/i.test(name))
-      return "low";
-    if (/intel|apple|radeon(\(tm\))? (vega|graphics)/i.test(name))
-      return "medium";
-  } catch {
-    return "low";
-  }
-  return "high";
-})();
+export { quality };
 export const settings = {
   high: {
     texture: 1024,
@@ -68,10 +48,11 @@ async function layers(pool, list, size) {
     detail = new Uint32Array(area * list.length);
   await Promise.all(
     list.map(async ({ name }, k) => {
-      const layer = await pool.layer(
-        new URL(root + name, document.baseURI).href,
-        size,
-      );
+      const url = new URL(root + name, document.baseURI).href;
+      const layer = await pool.layer(url, size);
+      // Fetched in a worker; the loading bar counts it like the rest.
+      T.DefaultLoadingManager.itemStart(url);
+      T.DefaultLoadingManager.itemEnd(url);
       color.set(layer.color, k * area);
       detail.set(layer.detail, k * area);
     }),
