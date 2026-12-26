@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- The browser menu says what the game, each battle, battlefield and fighter is, sums the choice up
+  under **Play now**, and can be read while the game loads, with a loading bar in megabytes. The
+  first battle opens with its goal and the controls. The battle shows who is ahead in words, who
+  holds each banner by a sign and not only by colour, and which order your men follow. New:
+  settings for sound, turning speed and graphics, orders and running on touch screens, Escape
+  pauses at the first press, and messages for a failed download, missing WebGL 2 and a lost
+  graphics card.
 - One combat: the greybox had rules, weapons, bots, archers and horses of its own beside the
   battles'. It now is a small battle, with a slider for every rule, and the battles have what was
   only tried there: a slash held longer lands harder, one let go can still be led round a little,

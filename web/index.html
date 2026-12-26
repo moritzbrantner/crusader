@@ -4,10 +4,37 @@
     <meta charset="utf-8" />
     <meta
       name="viewport"
-      content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
     />
     <title>Crusader · Battles of Outremer</title>
-    <link rel="icon" href="data:," />
+    <meta
+      name="description"
+      content="Fight as one soldier in the battles of the Crusader states, 1177 to 1197: duels, cavalry charges and battles of 24 against 24. Free, in the browser, no account."
+    />
+    <meta name="theme-color" content="#131619" />
+    <link rel="canonical" href="https://moritzbrantner.github.io/crusader/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="Crusader · Battles of Outremer" />
+    <meta
+      property="og:description"
+      content="Fight as one soldier in the battles of the Crusader states. Free, in the browser, no account."
+    />
+    <meta
+      property="og:url"
+      content="https://moritzbrantner.github.io/crusader/"
+    />
+    <meta
+      property="og:image"
+      content="https://moritzbrantner.github.io/crusader/preview.jpg"
+    />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta
+      property="og:image:alt"
+      content="A knight and a Mamluk fight with sword and sabre in a ring of tents"
+    />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="icon" href="./icon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="./game.css" />
   </head>
   <body>
@@ -15,93 +42,139 @@
     <div id="shade"></div>
     <main id="menu">
       <header>
-        <div class="seal">✠</div>
+        <div class="seal" aria-hidden="true">✠</div>
         <div>
           <h1>CRUSADER</h1>
           <div class="caps">Battles of Outremer</div>
         </div>
       </header>
-      <nav>
-        <button id="arena" class="selected">Combat sandbox</button
-        ><button id="battle">Conquest</button>
-      </nav>
-      <section id="presets">
-        <button data-preset="0" class="selected">Duel</button
-        ><button data-preset="1">Shield clash</button
-        ><button data-preset="2">Cavalry</button
-        ><button data-preset="3">Practice</button>
-      </section>
-      <div class="pair">
-        <label>Battlefield<select id="map"></select></label
-        ><label
-          >Light<select id="light">
-            <option>Dusk</option>
-            <option>Noon</option>
-            <option>Moonlight</option>
-            <option>Cycle</option>
-          </select></label
-        >
-      </div>
-      <div class="pair">
-        <label>Your fighter<select id="fighter"></select></label
-        ><label id="rival">Opponent<select id="enemy"></select></label
-        ><label id="bannerInfo" hidden>Battle size<span>24 × 24</span></label>
-      </div>
-      <p id="role"></p>
-      <div id="rules">
-        <div class="pair">
-          <label
-            >Allies <output id="allyN"></output
-            ><input id="allies" type="range" min="0" max="7" value="0"
-          /></label>
-          <label
-            >Enemies <output id="enemyN"></output
-            ><input id="enemies" type="range" min="1" max="8" value="1"
-          /></label>
-        </div>
-        <label
-          >Starting distance <output id="distN"></output
-          ><input id="distance" type="range" min="2" max="28" value="5"
-        /></label>
-      </div>
-      <p id="objective" hidden>
-        Take and hold the banners. Drain enemy reserves or lead on percentage
-        remaining at 30 minutes. Redeploy automatically at camp.
+      <p id="lead">
+        Fight as one soldier in the battles of the Crusader states, 1177 to
+        1197. Choose the side of every blow and guard against theirs.
       </p>
-      <div class="pair">
-        <label
-          >Enemy skill<select id="skill">
-            <option value=".22">Levy</option>
-            <option value=".55" selected>Veteran</option>
-            <option value=".9">Elite</option>
-          </select></label
-        ><label id="behaviour"
-          >Opponent stance<select id="stance">
-            <option>Fight back</option>
-            <option>Training target</option>
-          </select></label
-        >
-      </div>
+      <form id="battle">
+        <div id="start">
+          <div id="trouble" role="alert" hidden></div>
+          <div class="buttons">
+            <button type="submit" id="play">Play now</button
+            ><button type="button" id="watch">Watch a battle</button>
+          </div>
+          <p id="summary" aria-live="polite"></p>
+          <p id="weight" hidden></p>
+          <div id="loading" hidden>
+            <span id="loadingText" role="status"></span
+            ><progress id="bar" max="1"></progress>
+            <button type="button" id="again" hidden>Try again</button>
+          </div>
+        </div>
+        <noscript
+          ><p>This game needs JavaScript. Turn it on and reload the page.</p>
+        </noscript>
+        <fieldset id="modeList">
+          <legend>Kind of battle</legend>
+        </fieldset>
+        <details name="options">
+          <summary>Your fighter <b id="fighterNow"></b></summary>
+          <fieldset id="fighterList">
+            <legend class="unseen">Your fighter</legend>
+          </fieldset>
+        </details>
+        <details name="options" id="rival">
+          <summary>Opponent <b id="enemyNow"></b></summary>
+          <fieldset id="enemyList">
+            <legend class="unseen">Opponent</legend>
+          </fieldset>
+        </details>
+        <details name="options">
+          <summary>Battlefield <b id="mapNow"></b></summary>
+          <fieldset id="mapList">
+            <legend class="unseen">Battlefield</legend>
+          </fieldset>
+        </details>
+        <details name="options">
+          <summary>Light and difficulty <b id="moreNow"></b></summary>
+          <div class="pair">
+            <label
+              >Light<select name="light">
+                <option value="Dusk">Dusk</option>
+                <option value="Noon">Noon</option>
+                <option value="Moonlight">Moonlight</option>
+                <option value="Cycle">A day in 22 minutes</option>
+              </select></label
+            ><label
+              >Enemy skill<select name="skill">
+                <option value=".22">Levy (easy)</option>
+                <option value=".55" selected>Veteran (normal)</option>
+                <option value=".9">Elite (hard)</option>
+              </select></label
+            >
+          </div>
+        </details>
+        <details name="options" id="rules">
+          <summary>Numbers and distance <b id="numbersNow"></b></summary>
+          <div class="pair">
+            <label
+              >Men beside you <output id="alliesN"></output
+              ><input name="allies" type="range" min="0" max="7" value="0"
+            /></label>
+            <label
+              >Enemies <output id="enemiesN"></output
+              ><input name="enemies" type="range" min="1" max="8" value="1"
+            /></label>
+          </div>
+          <div class="pair">
+            <label
+              >Distance at the start <output id="distanceN"></output
+              ><input name="distance" type="range" min="2" max="28" value="5"
+            /></label>
+            <label
+              >The enemies<select name="stance">
+                <option value="Fight back">Fight back</option>
+                <option value="Training target">Stand still</option>
+              </select></label
+            >
+          </div>
+        </details>
+      </form>
       <footer>
-        <button id="play" disabled>Loading…</button
-        ><button id="watch" disabled>Watch AI</button>
+        <button type="button" data-open="manual">Controls</button
+        ><button type="button" data-open="settings">Settings</button
+        ><button type="button" id="share">Copy link to this battle</button
+        ><a href="./greybox.html">Test the fighting rules</a
+        ><a href="https://github.com/moritzbrantner/crusader">Source code</a>
       </footer>
-      <div class="pair">
-        <button class="sub" id="controls">Controls &amp; tips</button
-        ><button class="sub" id="share">Copy setup link</button>
-      </div>
     </main>
-    <div id="caption">
+    <div id="caption" hidden>
       <div class="caps">Live preview</div>
       <h2 id="place"></h2>
       <span id="date"></span>
     </div>
-    <aside id="hud" hidden>
-      <div id="strip"></div>
+    <aside id="hud" aria-label="Battle" hidden>
+      <div id="strip">
+        <div id="score">
+          <div data-side="0">
+            <span class="sign">✠</span> <span class="word">Crusaders</span>
+            <b></b>
+          </div>
+          <div id="clock"></div>
+          <div data-side="1">
+            <b></b> <span class="word">Saracens</span>
+            <span class="sign">☾</span>
+          </div>
+        </div>
+        <div id="balance"><i></i></div>
+        <div id="lead-line"></div>
+        <div id="banners"></div>
+      </div>
       <div id="markers"></div>
       <div id="foe" hidden>
         <span id="opponent"></span
-        ><meter id="enemyHealth" min="0" max="1"></meter>
+        ><meter
+          id="enemyHealth"
+          min="0"
+          max="1"
+          aria-label="Health of the nearest enemy"
+        ></meter>
       </div>
       <svg id="cross" viewBox="-64 -64 128 128" aria-hidden="true">
         <circle r="2.4" />
@@ -111,36 +184,114 @@
         <path id="aimStab" />
       </svg>
       <div id="damage"></div>
-      <div id="notice"></div>
+      <div id="notice" role="status"></div>
       <div id="stats">
-        <b id="name"></b><span id="hp"></span
-        ><meter id="health" min="0" max="1"></meter
-        ><meter id="breath" min="0" max="1" aria-label="Breath"></meter>
+        <b id="name"></b>
+        <div class="gauge">
+          <span>Health</span
+          ><meter id="health" min="0" max="1" aria-label="Health"></meter
+          ><span id="hp"></span>
+        </div>
+        <div class="gauge">
+          <span>Breath</span
+          ><meter id="breath" min="0" max="1" aria-label="Breath"></meter
+          ><span id="winded"></span>
+        </div>
         <div id="weapon"></div>
         <div id="rank"></div>
+        <div id="orders">
+          <button type="button" data-order="1"><kbd>1</kbd> Follow</button
+          ><button type="button" data-order="2"><kbd>2</kbd> Hold</button
+          ><button type="button" data-order="3"><kbd>3</kbd> Charge</button>
+        </div>
       </div>
       <div id="help"></div>
       <div id="tools">
-        <button id="slow">1×</button><button id="view">Camera</button
-        ><button id="pause">Ⅱ</button>
+        <button type="button" id="slow" title="Slow motion (T)">1×</button
+        ><button type="button" id="view" title="V">Watch</button
+        ><button type="button" id="pause" title="Esc">Pause</button>
       </div>
       <div id="touch">
-        <div id="stick">✥</div>
-        <button id="guard">Guard</button><button id="strike">Strike</button
-        ><button id="kick">Kick</button><button id="swap">Swap</button>
+        <div id="stick" aria-hidden="true">✥</div>
+        <button type="button" id="run" aria-pressed="false">Run</button
+        ><button type="button" id="guard">Guard</button
+        ><button type="button" id="strike">Strike</button
+        ><button type="button" id="kick">Kick</button
+        ><button type="button" id="swap">Swap</button>
       </div>
     </aside>
-    <div id="panel" hidden>
-      <article>
-        <div class="seal">✠</div>
-        <h2 id="title"></h2>
-        <div id="copy"></div>
-        <button id="resume">Resume</button><button id="restart">Rematch</button
-        ><button id="setup">Change setup</button>
-      </article>
-    </div>
     <div id="flash"></div>
-    <div id="loading" role="status">Preparing the field…</div>
-    <script type="module" src="./game.js"></script>
+    <div id="muster" role="status" hidden>Mustering the troops…</div>
+
+    <dialog id="panel" aria-labelledby="title">
+      <div class="seal" aria-hidden="true">✠</div>
+      <h2 id="title"></h2>
+      <p id="outcome"></p>
+      <p id="copy"></p>
+      <div class="buttons">
+        <button type="button" id="resume">Resume</button
+        ><button type="button" id="restart">Same battle again</button
+        ><button type="button" id="setup">New battle</button>
+      </div>
+      <div class="links">
+        <button type="button" data-open="manual" id="toManual">
+          All controls</button
+        ><button type="button" data-open="settings">Settings</button>
+      </div>
+      <dl id="brief" class="keys"></dl>
+    </dialog>
+    <dialog id="manual" aria-labelledby="manualTitle">
+      <h2 id="manualTitle">Controls</h2>
+      <dl class="keys" data-keys="fight"></dl>
+      <dl class="keys" data-keys="more"></dl>
+      <p>
+        The ring in the middle shows your blow and the enemy's: red is the side
+        his comes from, gold means yours is ready or your guard will parry.
+        Blows and guards cost breath. Without breath a guard breaks.
+      </p>
+      <form method="dialog"><button>Close</button></form>
+    </dialog>
+    <dialog id="settings" aria-labelledby="settingsTitle">
+      <h2 id="settingsTitle">Settings</h2>
+      <label
+        >Volume <output id="volumeN"></output
+        ><input id="volume" type="range" min="0" max="100" step="5"
+      /></label>
+      <label class="check"
+        ><input id="muted" type="checkbox" /> Sound off</label
+      >
+      <label
+        >Turning speed of the view <output id="sensitivityN"></output
+        ><input id="sensitivity" type="range" min="25" max="250" step="5"
+      /></label>
+      <label
+        >Graphics<select id="quality">
+          <option value="auto">Automatic</option>
+          <option value="high">High</option>
+          <option value="medium">Medium</option>
+          <option value="low">Low, for slower devices</option>
+        </select></label
+      >
+      <p id="reloadNote" hidden>
+        The new graphics are used after the page is loaded again.
+        <button type="button" id="reload">Reload now</button>
+      </p>
+      <form method="dialog"><button>Close</button></form>
+    </dialog>
+    <dialog id="failure" aria-labelledby="failureTitle">
+      <h2 id="failureTitle"></h2>
+      <p id="failureText"></p>
+      <div class="buttons">
+        <button type="button" id="retry">Reload the page</button>
+      </div>
+      <details>
+        <summary>Error details</summary>
+        <pre id="failureDetails"></pre>
+        <a href="https://github.com/moritzbrantner/crusader/issues"
+          >Report it on GitHub</a
+        >
+      </details>
+    </dialog>
+    <script type="module" src="./start.js"></script>
   </body>
 </html>

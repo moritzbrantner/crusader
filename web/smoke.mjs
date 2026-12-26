@@ -1,9 +1,24 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import init, { Game, options } from "./dist/wasm/crusader_web.js";
+import { FIGHTERS, MAPS } from "./guide.js";
 
 await init({ module_or_path: readFileSync("dist/wasm/crusader_web_bg.wasm") });
 const { maps, fighters } = JSON.parse(options());
+// The menu stands before the game is downloaded, so it has names of its own.
+assert.deepEqual(
+  MAPS.map((m) => m.name),
+  maps,
+);
+assert.deepEqual(
+  FIGHTERS.map((f) => [f.name, f.team]),
+  fighters.map((f) => [f.name, f.team]),
+);
+MAPS.forEach((map, i) => {
+  const g = new Game(i, 0, 5, 0, 1, 5, false, 0.5, true, 21);
+  assert.equal(map.date, JSON.parse(g.field()).date);
+  g.free();
+});
 const knight = fighters.findIndex((f) => f.name === "Knight");
 const mamluk = fighters.findIndex((f) => f.name === "Mamluk");
 for (const arena of [true, false]) {

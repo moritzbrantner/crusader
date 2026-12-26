@@ -1,7 +1,8 @@
 import * as T from "three";
-import init, { Game, options } from "./wasm/crusader_web.js";
+import init, { Game } from "./wasm/crusader_web.js";
 import { Soundscape } from "./audio.js";
 import { arsenal } from "./fighters.js";
+import { CONTROLS, goal, SIDES } from "./guide.js";
 import { Screen } from "./screen.js";
 import { Field, ready as sceneryReady } from "./world.js";
 
@@ -10,14 +11,22 @@ const canvas = $("field"),
   camera = new T.PerspectiveCamera(54, 1, 0.05, 900);
 const keys = new Set(),
   motion = new T.Vector2();
-let game, world, assets, renderer, screen, state, choices, config;
+let game, world, assets, renderer, screen, state, config;
 let menu = true,
   paused = false,
   watch = false,
   arena = true,
+  named = "",
+  briefing = false,
   speed = 1,
   ended = 0,
-  hidden = false;
+  hidden = false,
+  started = [1, 1],
+  order = 0,
+  asked = 0;
+/** The page around the battle: start.js. */
+let shell;
+const still = matchMedia("(prefers-reduced-motion: reduce)");
 let yaw = 0,
   pitch = 0,
   flags = 0,
@@ -169,116 +178,16 @@ function pilot(yes) {
     pitch = me.pitch;
   }
   release();
-  text("view", yes ? "Take over" : "Watch AI");
+  text("view", yes ? "Take over" : "Watch");
+  document.body.classList.toggle("watching", yes);
   if (!menu)
-    message(yes ? "Director camera  ·  V to take over" : "You have command");
-}
-function setMode(isArena) {
-  arena = isArena;
-  $("arena").classList.toggle("selected", arena);
-  $("battle").classList.toggle("selected", !arena);
-  for (const id of ["presets", "rules", "rival", "behaviour"]) show(id, arena);
-  for (const id of ["objective", "bannerInfo"]) show(id, !arena);
-  text("play", arena ? "Enter the ring" : "To battle");
-}
-function updateLabels() {
-  text("allyN", $("allies").value);
-  text("enemyN", $("enemies").value);
-  text("distN", $("distance").value + " m");
-  text("role", choices.fighters[$("fighter").value].role);
-}
-function opponents() {
-  const side = choices.fighters[$("fighter").value].team;
-  $("enemy").replaceChildren();
-  choices.fighters.forEach((f, i) => {
-    if (f.team !== side) $("enemy").add(new Option(f.name, i));
-  });
-  updateLabels();
-}
-function preset(i) {
-  const [fighter, enemy, allies, enemies, distance, stance] = [
-    [0, 5, 0, 1, 5, 0],
-    [1, 6, 5, 6, 14, 0],
-    [4, 6, 2, 5, 28, 0],
-    [0, 5, 0, 1, 2, 1],
-  ][i];
-  $("fighter").value = fighter;
-  opponents();
-  $("enemy").value = enemy;
-  $("allies").value = allies;
-  $("enemies").value = enemies;
-  $("distance").value = distance;
-  $("stance").selectedIndex = stance;
-  document
-    .querySelectorAll("[data-preset]")
-    .forEach((b) => b.classList.toggle("selected", +b.dataset.preset === i));
-  updateLabels();
-}
-// Shared links restore a setup. Validate it through the same controls as local edits.
-const fields = [
-  "map",
-  "light",
-  "fighter",
-  "enemy",
-  "allies",
-  "enemies",
-  "distance",
-  "skill",
-  "stance",
-];
-function restoreSetup() {
-  const q = new URLSearchParams(location.search);
-  const presetIndex = ["duel", "clash", "cavalry", "practice"].indexOf(
-    q.get("preset"),
-  );
-  preset(Math.max(0, presetIndex));
-  setMode(q.get("mode") !== "conquest");
-  for (const key of fields) {
-    if (!q.has(key)) continue;
-    const field = $(key),
-      value = q.get(key);
-    if (field.options) {
-      if (!Array.from(field.options).some((o) => o.value === value)) continue;
-    } else if (
-      !Number.isInteger(+value) ||
-      +value < +field.min ||
-      +value > +field.max
-    )
-      continue;
-    field.value = value;
-    if (key === "fighter") opponents();
-    document
-      .querySelectorAll("[data-preset]")
-      .forEach((b) => b.classList.remove("selected"));
-  }
-  updateLabels();
-}
-async function shareSetup() {
-  const link = new URL(location.href);
-  link.search = "";
-  link.searchParams.set("mode", arena ? "sandbox" : "conquest");
-  for (const key of fields) link.searchParams.set(key, $(key).value);
-  try {
-    await navigator.clipboard.writeText(link.href);
-    text("share", "Link copied");
-    setTimeout(() => text("share", "Copy setup link"), 1800);
-  } catch {
-    window.prompt("Copy this setup link", link.href);
-  }
-}
-function settings() {
-  return [
-    +$("map").value,
-    +$("fighter").value,
-    +$("enemy").value,
-    +$("allies").value,
-    +$("enemies").value,
-    +$("distance").value,
-    $("stance").selectedIndex === 1,
-    +$("skill").value,
-    arena,
-    21,
-  ];
+    message(
+      yes
+        ? shell.touch
+          ? "The computer fights. Take over to play"
+          : "The computer fights. V to take over"
+        : "You are in command",
+    );
 }
 function create(args) {
   release();
@@ -289,7 +198,9 @@ function create(args) {
   world = new Field(game, state, assets);
   yaw = state.actors[state.me].yaw;
   pitch = 0;
-  acc = elapsed = ended = shake = hitstop = 0;
+  acc = elapsed = ended = shake = hitstop = order = asked = 0;
+  // The reserves are counted against these.
+  started = args[8] ? state.alive : state.tickets;
   last = performance.now();
   lastLife = true;
   text("place", world.field.name);
@@ -298,16 +209,21 @@ function create(args) {
   text("damage", "");
   $("flash").style.opacity = 0;
 }
-function enter(asAI, retry = false) {
+/** `waited`: the press was long ago, so the player is asked before the fight starts. */
+function enter(asAI, { retry = false, waited = false } = {}) {
   if (!ready) return;
-  if (!retry) config = settings();
+  if (!retry) {
+    config = shell.setup();
+    arena = config[8];
+    named = shell.battleName();
+  }
+  const brief = !asAI && !retry && (waited || !shell.prefs.briefed);
   menu = paused = hidden = false;
   audio.pause(false);
-  for (const id of ["menu", "shade", "panel", "caption"]) show(id, false);
-  show("hud", false);
-  show("loading", true);
-  text("loading", "Mustering the troops…");
-  if (!asAI && matchMedia("(pointer:fine)").matches) lock();
+  $("panel").close();
+  for (const id of ["menu", "shade", "caption", "hud"]) show(id, false);
+  show("muster", true);
+  if (!asAI && !brief) lock();
   ready = false;
   requestAnimationFrame(() =>
     requestAnimationFrame(() => {
@@ -315,19 +231,23 @@ function enter(asAI, retry = false) {
         create(config);
         pilot(asAI);
         setSpeed(1);
+        helped = asAI || retry ? 0 : HELP;
         show("hud", true);
         hud();
-        show("loading", false);
+        show("muster", false);
         audio.unlock();
         audio.scene({
           arena: arena ? 1 : 0,
           sea: world.field.sea ? 1 : 0,
-          night: +($("light").selectedIndex === 2),
+          night: +(shell.light() === 2),
           battle: arena ? 0 : 1,
         });
         sound("horn", { gain: 0.5 });
         if (!arena) sound("warcry", { gain: 0.6, delay: 1.2 });
         ready = true;
+        if (brief) briefing = true;
+        else if (!arena && !asAI)
+          message("Take the banners and hold them", "notice", 5000);
       } catch (e) {
         failure(e);
       }
@@ -339,131 +259,178 @@ function home() {
   release();
   menu = true;
   paused = false;
-  show("panel", false);
+  $("panel").close();
   show("hud", false);
-  for (const id of ["menu", "shade", "caption"]) show(id, true);
+  for (const id of ["menu", "shade"]) show(id, true);
   $("flash").style.opacity = 0;
   preview();
+  $("play").focus();
 }
 function preview() {
   if (!ready || !menu) return;
-  const args = settings();
-  args[8] = true;
-  if (!arena) args.splice(3, 4, 0, 1, 5, false);
-  create(args);
+  try {
+    const args = shell.setup();
+    if (!args[8]) args.splice(3, 4, 0, 1, 5, false);
+    args[8] = true;
+    create(args);
+  } catch (e) {
+    failure(e);
+    return;
+  }
+  show("caption", true);
   watch = true;
   speed = 0.52;
 }
-function dialog(end = false, tips = false) {
+const SIDE = SIDES.map((s) => s.name);
+/** How the battle ended, for whoever watched or fought it. */
+function outcome() {
+  const won = state.winner,
+    lost = 1 - won;
+  return (
+    `The ${SIDE[won]} win. ` +
+    (arena
+      ? `${state.alive[won]} of ${started[won]} still stand.`
+      : state.tickets[lost] <= 0
+        ? `The ${SIDE[lost]} have no reserves left.`
+        : `When the time was up they had ${share(won)}% of their reserves left, the ${SIDE[lost]} ${share(lost)}%.`)
+  );
+}
+/** The window over a battle that stands still: its "start", a "pause" or its "end". */
+function dialog(kind = "pause") {
   paused = true;
   audio.pause(true);
   release();
   document.exitPointerLock?.();
-  show("panel", true);
-  show("resume", !end);
-  show("restart", !tips);
-  show("setup", !tips);
+  const end = kind === "end",
+    start = kind === "start",
+    passive = config[6];
   text(
     "title",
-    tips
-      ? "Field manual"
-      : end
-        ? state.winner === state.team
-          ? "Victory"
-          : "Defeat"
-        : "Paused",
+    start
+      ? named
+      : !end
+        ? "Paused"
+        : watch
+          ? "The battle is over"
+          : state.winner === state.team
+            ? "Victory"
+            : "Defeat",
   );
-  text("resume", tips ? "Back" : "Resume");
+  text("outcome", end ? outcome() : "");
   text(
     "copy",
     end
-      ? world.field.name +
-          "  ·  " +
-          clock(state.time) +
-          "  ·  " +
-          state.kills +
-          " kills\n" +
-          (arena
-            ? "Change the odds or fight the same round again."
-            : "The battle is over.")
-      : "WASD move  ·  Shift sprint  ·  Space jump\nMouse or arrow keys to look\nHold left mouse and pull it to any side to wind up a slash, release to strike: the longer held, the harder. Mouse on as it flies and it goes round a little.\nClick to stab, with the mouse going up to stab from above.\nRight mouse guards: pull it to the red mark. Time a guard to parry, then strike back at once.\nBlows and guards cost breath. Without any a guard breaks.\nF kick  ·  Q change weapon  ·  G fire siege engine\n1 follow  ·  2 hold  ·  3 charge\nV watch or take over  ·  C change camera\nT slow motion  ·  H clean view  ·  M mute\nR restart sandbox  ·  Esc pause\nTouch: drag to look and use the stick to move.",
+      ? `${world.field.name}  ·  ${clock(state.time)}` +
+          (watch ? "" : `  ·  You struck down ${state.kills}`)
+      : goal(arena, passive),
   );
+  show("outcome", end);
+  show("resume", !end);
+  show("restart", !start);
+  text("resume", start ? "Begin" : "Resume");
+  text("setup", end ? "New battle" : "Back to the menu");
+  shell.keys(
+    $("brief"),
+    end
+      ? []
+      : CONTROLS[shell.touch ? "touch" : "mouse"].slice(
+          0,
+          start ? 5 : undefined,
+        ),
+  );
+  $("panel").classList.toggle("ending", end);
+  if (!$("panel").open) $("panel").showModal();
+  $("panel").scrollTop = 0;
+  $(end ? "restart" : "resume").focus();
 }
 function resume() {
-  if (menu) {
-    show("panel", false);
-    paused = false;
-    return;
-  }
-  show("panel", false);
+  if (ended) return;
+  $("panel").close();
+  if (!shell.prefs.briefed) shell.keep({ briefed: true });
   paused = false;
   last = performance.now();
   audio.pause(false);
-  if (!watch && matchMedia("(pointer:fine)").matches) lock();
+  if (!watch) lock();
 }
 function lock() {
+  if (!matchMedia("(pointer:fine)").matches) return;
+  const refused = () => {
+    if (!menu && !paused && !watch)
+      message("Click the battlefield to turn with the mouse", "notice", 4000);
+  };
   try {
-    canvas.requestPointerLock?.()?.catch(() => {});
-  } catch {}
+    canvas.requestPointerLock?.()?.catch(refused);
+  } catch {
+    refused();
+  }
 }
 function setSpeed(n) {
   speed = n;
-  text("slow", n + "×");
+  text("slow", n === 1 ? "Slow" : "Slow: on");
 }
 function toggle() {
   setSpeed(speed === 1 ? 0.25 : 1);
 }
-function look(dx, dy) {
+/** A pointer's movement, as far as the player wants it to turn the view. */
+function look(dx, dy, sensitivity = shell.prefs.sensitivity) {
   if (watch) return;
-  const share = game.view_share(flags);
+  const share = game.view_share(flags) * sensitivity;
   yaw -= dx * 0.0032 * share;
   pitch = T.MathUtils.clamp(pitch - dy * 0.0026 * share, -1.15, 1.05);
   mouse.x += dx;
   mouse.y += dy;
 }
+function command(n) {
+  if (watch || !state.actors[state.me]) return;
+  game.command(n);
+  asked = n;
+}
+/** Takes the sound settings over. */
+function settle() {
+  audio.volume = shell.prefs.volume;
+  audio.muted = shell.prefs.muted;
+}
 function bind() {
-  $("arena").onclick = () => {
-    setMode(true);
-    preview();
-  };
-  $("battle").onclick = () => {
-    setMode(false);
-    preview();
-  };
-  $("fighter").onchange = opponents;
-  for (const b of document.querySelectorAll("[data-preset]"))
-    b.onclick = () => {
-      preset(+b.dataset.preset);
-      preview();
-    };
-  $("menu").oninput = () => {
-    updateLabels();
-    document
-      .querySelectorAll("[data-preset]")
-      .forEach((b) => b.classList.remove("selected"));
-  };
-  $("menu").onchange = (e) => {
-    if (e.target.id !== "light") preview();
-  };
-  $("play").onclick = () => enter(false);
-  $("watch").onclick = () => enter(true);
-  $("share").onclick = shareSetup;
-  $("controls").onclick = () => dialog(false, true);
   $("setup").onclick = home;
   $("resume").onclick = resume;
-  $("restart").onclick = () => enter(watch, true);
+  $("restart").onclick = () => enter(watch, { retry: true });
   $("slow").onclick = toggle;
   $("view").onclick = () => pilot(!watch);
   $("pause").onclick = () => dialog();
+  $("panel").oncancel = (e) => {
+    e.preventDefault();
+    resume();
+  };
+  for (const button of document.querySelectorAll("[data-order]"))
+    button.onclick = () => command(+button.dataset.order);
+  $("run").onclick = () =>
+    $("run").setAttribute(
+      "aria-pressed",
+      $("run").getAttribute("aria-pressed") !== "true",
+    );
+  // Escape gives the mouse back without a key press for the page.
+  document.addEventListener("pointerlockchange", () => {
+    if (!document.pointerLockElement && !menu && !paused && !watch && ready)
+      dialog();
+  });
+  canvas.addEventListener("webglcontextlost", (e) => {
+    e.preventDefault();
+    ready = false;
+    audio.pause(true);
+    shell.fail("lost", "webglcontextlost");
+  });
   window.addEventListener("keydown", (e) => {
-    if (e.code === "Escape" || e.code === "KeyP") {
-      if (paused && !ended) resume();
-      else if (!menu && !paused && ready) dialog();
+    if (e.ctrlKey || e.metaKey || e.altKey || /^F\d/.test(e.code)) return;
+    if (document.querySelector("dialog[open]")) {
+      // Escape is the dialog's own.
+      if (e.code === "KeyP" && !$("manual").open && !$("settings").open)
+        resume();
       return;
     }
     if (menu || paused || !ready || e.repeat) return;
-    keys.add(e.code);
     e.preventDefault();
+    if (e.code === "Escape" || e.code === "KeyP") return dialog();
+    keys.add(e.code);
     switch (e.code) {
       case "Space":
         pulses |= 32;
@@ -477,6 +444,9 @@ function bind() {
       case "KeyG":
         game.command(4);
         break;
+      case "KeyK":
+        helped = helped > 0 ? 0 : Infinity;
+        break;
       case "KeyV":
         pilot(!watch);
         break;
@@ -484,7 +454,7 @@ function bind() {
         cameraMode = (cameraMode + 1) % 3;
         break;
       case "KeyR":
-        if (arena) enter(watch, true);
+        if (arena) enter(watch, { retry: true });
         break;
       case "KeyT":
         toggle();
@@ -494,14 +464,14 @@ function bind() {
         show("hud", !hidden);
         break;
       case "KeyM":
-        audio.muted = !audio.muted;
-        message(audio.muted ? "Muted" : "Sound on");
+        shell.keep({ muted: !audio.muted });
+        settle();
+        message(audio.muted ? "Sound off" : "Sound on");
         break;
       case "Digit1":
       case "Digit2":
       case "Digit3":
-        game.command(+e.key);
-        message(["", "Follow me", "Hold ground", "Charge"][+e.key]);
+        command(+e.key);
         break;
     }
   });
@@ -569,6 +539,8 @@ const ahead = new T.Vector3(),
 const clock = (t) =>
   Math.floor(t / 60) + ":" + String(Math.floor(t % 60)).padStart(2, "0");
 const key = (k) => Number(keys.has(k));
+const running = () => $("run").getAttribute("aria-pressed") === "true";
+const ORDERS = ["", "follow you", "hold this ground", "charge"];
 function step(dt) {
   if (hitstop > 0) {
     hitstop -= dt;
@@ -580,6 +552,7 @@ function step(dt) {
     look(
       (key("ArrowRight") - key("ArrowLeft")) * dt * 600,
       (key("ArrowDown") - key("ArrowUp")) * dt * 470,
+      1,
     );
   while (acc >= 1 / 60) {
     game.tick(
@@ -587,7 +560,10 @@ function step(dt) {
       pitch,
       key("KeyD") - key("KeyA") + motion.x,
       key("KeyW") - key("KeyS") + motion.y,
-      flags | pulses | (key("ShiftLeft") ? 16 : 0) | (watch ? 64 : 0),
+      flags |
+        pulses |
+        (key("ShiftLeft") || running() ? 16 : 0) |
+        (watch ? 64 : 0),
       mouse.x,
       mouse.y,
     );
@@ -603,31 +579,54 @@ function step(dt) {
   }
   lastLife = !!me;
   if (menu) return;
+  if (asked) {
+    if (state.command) order = asked;
+    message(
+      state.command
+        ? `${state.command} ${state.command === 1 ? "man" : "men"} will ${ORDERS[asked]}`
+        : "None of your men is near enough to hear you",
+      "notice",
+      2200,
+    );
+    asked = 0;
+  }
   state.actors.forEach((s, i) => s && (classes[i] = s.class));
   for (const event of state.events) {
     const [kind, , attacker, victim, damage, part] = event;
     const involved = attacker === state.me || victim === state.me;
     hear(event);
+    if (kind === "captured")
+      message(
+        attacker === null
+          ? "A banner has lost its owner"
+          : `The ${SIDE[attacker]} took a banner`,
+        "notice",
+        2600,
+      );
     if (involved && ["hit", "parry", "block", "broken"].includes(kind)) {
       const taken = victim === state.me;
       message(
         kind === "hit"
-          ? (taken ? "−" : "") + damage + " · " + part
+          ? (taken ? "You lose " : "You hit for ") + damage + " · " + part
           : kind === "parry"
             ? taken
-              ? "PARRIED · STRIKE BACK"
-              : "PARRIED"
+              ? "You parried · strike back"
+              : "They parried"
             : kind === "broken"
               ? taken
-                ? "GUARD BROKEN · OUT OF BREATH"
-                : "GUARD BROKEN · STRIKE"
-              : "BLOCK",
+                ? "Your guard broke · out of breath"
+                : "Their guard broke · strike"
+              : taken
+                ? "You blocked"
+                : "They blocked",
         "damage",
-        540,
+        900,
       );
-      shake = kind === "hit" ? 0.065 : 0.03;
+      $("damage").classList.toggle("taken", taken && kind === "hit");
+      if (!still.matches) shake = kind === "hit" ? 0.065 : 0.03;
       hitstop = 0.042;
-      if (taken && kind === "hit") $("flash").style.opacity = 0.94;
+      if (taken && kind === "hit")
+        $("flash").style.opacity = still.matches ? 0.5 : 0.94;
     }
   }
 }
@@ -656,7 +655,7 @@ function compose(dt) {
       if (gap < 36) target.lerp(q, 0.5);
     }
     target.y += 1.05;
-    const angle = elapsed * 0.18 + 1.25,
+    const angle = (still.matches ? 0 : elapsed * 0.18) + 1.25,
       dist =
         2.6 +
         (Math.min(gap, 22) * 0.86) / Math.max(0.45, Math.min(1, camera.aspect));
@@ -713,7 +712,7 @@ function compose(dt) {
   camera.position.y += shake * Math.sin(elapsed * 196);
   shake *= Math.exp(-dt * 20);
 }
-const SIDES = [
+const BEARINGS = [
   "high",
   "high right",
   "right",
@@ -774,10 +773,93 @@ function aim(me) {
   for (const id of ["aimThreat", "aimStab"])
     $(id).style.opacity = 0.4 + 0.6 * (near ?? 0);
 }
+const OWNERS = ["#fc9481", "#68d4cb", "#ffe4ae"],
+  SIGNS = [...SIDES.map((s) => s.sign), "–"];
+/** What is left of a side's reserves, in percent of what it began with. */
+const share = (team) =>
+  Math.max(0, Math.round((100 * state.tickets[team]) / started[team]));
+/** Who is ahead: numbers, a bar and words, so that nobody has to read colours. */
+function score() {
+  const counts = arena ? state.alive : [share(0), share(1)],
+    [ours, theirs] = [counts[state.team], counts[1 - state.team]];
+  for (const el of document.querySelectorAll("#score [data-side]")) {
+    const n = counts[el.dataset.side] + (arena ? "" : "%"),
+      b = el.querySelector("b");
+    if (b.textContent !== n) b.textContent = n;
+    el.classList.toggle("own", +el.dataset.side === state.team);
+  }
+  text("clock", clock(arena ? state.time : Math.max(0, state.remaining)));
+  const total = counts[0] + counts[1];
+  $("balance").firstChild.style.width =
+    (total ? (100 * counts[0]) / total : 50) + "%";
+  const side = watch ? "the " + SIDE[state.team] : "your side";
+  text(
+    "lead-line",
+    (arena ? "Still standing" : "Reserves left") +
+      ": " +
+      (ours === theirs
+        ? "even"
+        : side +
+          (watch ? " are " : " is ") +
+          (ours > theirs ? "ahead" : "behind")),
+  );
+  const banners = $("banners");
+  while (banners.children.length > state.points.length)
+    banners.lastChild.remove();
+  state.points.forEach(([, name, team], i) => {
+    const b =
+      banners.children[i] ??
+      banners.appendChild(document.createElement("span"));
+    const label = letter(i) + " " + SIGNS[team ?? 2];
+    if (b.textContent === label) return;
+    b.textContent = label;
+    b.title = name + ": " + (SIDE[team] ?? "nobody's");
+    b.style.color = b.style.borderColor = OWNERS[team ?? 2];
+  });
+}
+const letter = (i) => String.fromCharCode(i + 65);
+/** The controls in the corner: open for the first seconds and on K. */
+const HELP = 30;
+let helped = 0,
+  helpShown;
+function help() {
+  const open = helped > 0,
+    now = shell.touch ? "" : (watch ? "watch" : "fight") + open;
+  if (now === helpShown) return;
+  helpShown = now;
+  const line = (s) => {
+    const div = document.createElement("div");
+    // Keys stand before the first two spaces.
+    const [k, what] = s.split("  ");
+    const kbd = document.createElement("kbd");
+    kbd.textContent = k;
+    div.append(kbd, " " + what);
+    return div;
+  };
+  $("help").replaceChildren(
+    ...(now === ""
+      ? []
+      : watch
+        ? ["V  Take over", "C  Camera", "T  Slow motion", "Esc  Pause"]
+        : open
+          ? [
+              "W A S D  Move, Shift runs",
+              "Hold left  Slash, pull to a side",
+              "Click left  Stab",
+              "Right  Guard",
+              "F  Kick",
+              "Q  Change weapon",
+              "C  Camera",
+              "K  Hide this",
+              "Esc  Pause, all controls",
+            ]
+          : ["K  Controls", "Esc  Pause"]
+    ).map(line),
+  );
+  show("help", now !== "");
+}
 function hud() {
-  const me = state.actors[state.me],
-    counts = arena ? state.alive : state.tickets;
-  const time = clock(arena ? state.time : Math.max(0, state.remaining));
+  const me = state.actors[state.me];
   const foe =
     me &&
     state.actors
@@ -791,14 +873,16 @@ function hud() {
     const wind = foe.action === "wind" || foe.action === "strike";
     text(
       "opponent",
-      foe.class +
+      SIGNS[foe.team] +
+        " " +
+        foe.class +
         "  ·  " +
         distance(foe).toFixed(1) +
         " m" +
         (wind
           ? "  ·  " +
             (foe.dir === null ? "Stab: guard " : "Guard ") +
-            SIDES[Math.round(foe.guard / 45) % 8]
+            BEARINGS[Math.round(foe.guard / 45) % 8]
           : ""),
     );
     $("foe").classList.toggle("danger", wind);
@@ -826,63 +910,49 @@ function hud() {
       Math.min(innerHeight * 0.75, innerHeight * (0.5 - pos.y * 0.5)),
     );
     while (
-      placed.some(([a, b]) => Math.abs(a - x) < 88 && Math.abs(b - y) < 28)
+      placed.some(([a, b]) => Math.abs(a - x) < 100 && Math.abs(b - y) < 30)
     )
-      y += 29;
+      y += 31;
     placed.push([x, y]);
     mark.style.left = x + "px";
     mark.style.top = y + "px";
-    mark.style.borderColor = ["#fc9481", "#68d4cb", "#ffe4ae"][team ?? 2];
+    mark.style.borderColor = OWNERS[team ?? 2];
     mark.textContent =
-      String.fromCharCode(i + 65) +
+      letter(i) +
+      " " +
+      SIGNS[team ?? 2] +
       " · " +
       (meters < 18
         ? name + " " + Math.round(Math.abs(progress) * 100) + "%"
         : Math.round(meters) + " m");
   });
-  const marks = state.points
-    .map(
-      ([, , team], i) =>
-        '<b style="color:' +
-        ["#ff997d", "#77dbc8", "#ffedcd"][team ?? 2] +
-        '">' +
-        String.fromCharCode(i + 65) +
-        "</b>",
-    )
-    .join(" ");
-  const html =
-    "<i>✠ " +
-    counts[0] +
-    "</i><span>" +
-    time +
-    (marks ? "　" + marks : "") +
-    "</span><em>" +
-    counts[1] +
-    " ☾</em>";
-  if (html !== $("strip").dataset.value) {
-    $("strip").innerHTML = html;
-    $("strip").dataset.value = html;
-  }
-  text(
-    "help",
-    watch
-      ? "V Take over　 C Camera　 T Slow motion　 H Hide HUD"
-      : "WASD Move　 LMB Strike　 RMB Guard　 F Kick　 Esc Help",
-  );
+  score();
+  help();
+  $("flash").style.opacity = Math.max(0, +$("flash").style.opacity - 0.045);
   show("cross", !watch && !!me);
+  const leads = !watch && !!me && (state.command > 0 || !arena || config[3]);
+  show("orders", leads);
   if (!me) {
-    text("name", arena ? "Fallen" : "Reinforcing…");
+    text("name", arena ? "You have fallen" : "You fell: back at the camp soon");
     $("health").value = $("breath").value = 0;
     text("hp", "");
+    text("winded", "");
     text("weapon", "");
-    text("rank", "");
+    text(
+      "rank",
+      arena ? "Your side fights on" : `You struck down ${state.kills}`,
+    );
     return;
   }
-  text("name", me.class);
+  text(
+    "name",
+    SIGNS[me.team] + " " + me.class + (arena ? "" : ", " + state.rank),
+  );
   text("hp", Math.ceil(me.hp) + " / " + me.max);
   $("health").value = me.hp / me.max;
   $("breath").value = me.breath;
   $("breath").classList.toggle("low", me.breath < 0.2);
+  text("winded", me.breath < 0.2 ? "Low" : "");
   aim(me);
   text(
     "weapon",
@@ -890,70 +960,95 @@ function hud() {
       ? (me.class === "Crossbowman" ? "Crossbow" : "Bow") +
           "  ·  " +
           me.ammo +
-          " left　Q Swap"
+          " left"
       : me.weapon.replace(/([a-z])([A-Z])/g, "$1 $2") +
           (me.shield > 0 ? "  ·  Shield " + Math.ceil(me.shield) : ""),
   );
   text(
     "rank",
     watch
-      ? "Director  ·  " + speed + "×"
+      ? "The computer fights" + (speed < 1 ? ", slowly" : "")
       : me.action === "wind"
         ? me.charge >= 1
           ? "Fully charged"
           : "Release to strike"
-        : state.rank +
-          "  ·  " +
-          state.command +
-          " following  ·  " +
-          state.kills +
-          " kills",
+        : `You struck down ${state.kills}` +
+          (state.command ? `  ·  ${state.command} under orders` : ""),
   );
-  $("flash").style.opacity = Math.max(0, +$("flash").style.opacity - 0.045);
+  // Orders end when the last man under them falls or the player does.
+  if (!state.command) order = 0;
+  for (const button of document.querySelectorAll("[data-order]"))
+    button.classList.toggle("selected", +button.dataset.order === order);
 }
 function loop(t) {
   const dt = Math.max(0, Math.min(0.1, (t - last) / 1000));
   last = t;
   if (!paused && ready) {
-    elapsed += dt;
-    step(dt);
-    compose(dt);
-    world.eyes = !menu && !watch && cameraMode === 1 ? state.me : -1;
-    world.update(state, dt * speed, camera, $("light").selectedIndex);
-    if (!menu) {
-      footfalls(dt * speed);
-      audio.listen(camera.position, camera.getWorldDirection(ahead));
-      audio.time(speed);
-    }
-    screen.render(world.scene, camera);
-    if (!menu && !hidden) hud();
-    if (state.winner !== null) {
-      ended += dt;
-      if (ended > 1.55) {
-        if (menu) preview();
-        else {
-          sound(state.winner === state.team ? "victory" : "defeat");
-          dialog(true);
-        }
+    try {
+      elapsed += dt;
+      if (!menu) helped -= dt;
+      step(dt);
+      compose(dt);
+      world.eyes = !menu && !watch && cameraMode === 1 ? state.me : -1;
+      world.update(state, dt * speed, camera, shell.light());
+      if (!menu) {
+        footfalls(dt * speed);
+        audio.listen(camera.position, camera.getWorldDirection(ahead));
+        audio.time(speed);
       }
+      screen.render(world.scene, camera);
+      if (!menu && !hidden) hud();
+      if (state.winner !== null) {
+        ended += dt;
+        if (ended > 1.55) {
+          if (menu) preview();
+          else {
+            sound(state.winner === state.team ? "victory" : "defeat");
+            dialog("end");
+          }
+        }
+      } else if (briefing) dialog("start");
+      briefing = false;
+    } catch (e) {
+      failure(e);
     }
   }
   requestAnimationFrame(loop);
 }
 function failure(e) {
-  console.error(e);
-  show("loading", true);
-  text(
-    "loading",
-    "Could not load Crusader. Check WebGL 2 and reload. " + (e.message || e),
-  );
+  ready = false;
+  shell.fail("crash", e);
 }
-async function start() {
+/** Counts the files as they land. SIZES, address and bytes, comes from build.mjs. */
+function follow() {
+  if (typeof SIZES === "undefined") return () => {};
+  const sizes = new Map(
+    Object.entries(SIZES).map(([name, n]) => [
+      new URL(name, document.baseURI).href,
+      n,
+    ]),
+  );
+  const total = [...sizes.values()].reduce((sum, n) => sum + n, 0);
+  let done = 0;
+  const count = (name) => {
+    const url = new URL(name, document.baseURI).href;
+    done += sizes.get(url) ?? 0;
+    sizes.delete(url);
+    shell.progress(done, total);
+  };
+  T.DefaultLoadingManager.onProgress = count;
+  shell.progress(0, total);
+  return count;
+}
+/** Loads everything a battle needs. `page` is start.js's side of it. */
+export async function launch(page) {
+  shell = page;
+  const landed = follow();
+  // Listened to at once: the scenery is loading since the import.
+  const models = Promise.all([arsenal(), sceneryReady]);
+  models.catch(() => {});
   await init();
-  choices = JSON.parse(options());
-  choices.maps.forEach((name, i) => $("map").add(new Option(name, i)));
-  choices.fighters.forEach((f, i) => $("fighter").add(new Option(f.name, i)));
-  restoreSetup();
+  landed("wasm/crusader_web_bg.wasm");
   renderer = new T.WebGLRenderer({
     canvas,
     antialias: false,
@@ -966,15 +1061,15 @@ async function start() {
   renderer.toneMappingExposure = 1.12;
   resize();
   window.addEventListener("resize", resize);
+  settle();
   audio.load();
   addEventListener("pointerdown", () => audio.unlock());
   addEventListener("keydown", () => audio.unlock());
-  [assets] = await Promise.all([arsenal(), sceneryReady]);
+  [assets] = await models;
+  T.DefaultLoadingManager.onProgress = undefined;
   bind();
+  shell.onchange(preview);
   ready = true;
-  preview();
-  show("loading", false);
-  $("play").disabled = $("watch").disabled = false;
   requestAnimationFrame(loop);
+  return { enter, preview, settle };
 }
-start().catch(failure);
