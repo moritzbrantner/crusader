@@ -50,9 +50,38 @@ fn cut() -> &'static Cut {
     })
 }
 
-/// A coat may be slit before and behind; cloth on either side goes its own way.
-fn slit(fall: usize) -> bool {
-    fall == 3 || fall == SKIRTS - 1
+/// Edges cut through the skirt, in the same order as the falls in the rig.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Seams {
+    Closed,
+    Front,
+    #[default]
+    Riding,
+    Sides,
+    Four,
+}
+
+impl Seams {
+    fn neighbour(self, i: usize) -> Option<usize> {
+        let open = match self {
+            Self::Closed => false,
+            Self::Front => i == 7,
+            Self::Riding => matches!(i, 3 | 7),
+            Self::Sides => matches!(i, 1 | 5),
+            Self::Four => matches!(i, 1 | 3 | 5 | 7),
+        };
+        beside(i).filter(|_| !open)
+    }
+}
+
+/// How much of the silhouette to solve. Skin follows the body without stored momentum.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Detail {
+    #[default]
+    Full,
+    /// Live share, fading into the skinned silhouette.
+    Silhouette(f32),
+    Skin,
 }
 
 /// The fall beside this one, going round.
@@ -68,7 +97,11 @@ fn beside(fall: usize) -> Option<usize> {
 pub struct Cloth {
     at: [[Vec3; NODES]; FALLS],
     was: [[Vec3; NODES]; FALLS],
-    hung: bool,
+    seams: Seams,
+    detail: Detail,
+    last: Option<Contacts>,
+    /// Last integrated anchors, independent of the display rate.
+    anchors: [Vec3; FALLS],
     /// Time not yet stepped, and all of it, for the breeze.
     left: f32,
     clock: f32,
@@ -76,6 +109,15 @@ pub struct Cloth {
     still: f32,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Contacts {
+    legs: [Limb; 4],
+    trunk: Limb,
+    barrel: Option<Limb>,
+    ground: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
 struct Limb {
     a: Vec3,
     ab: Vec3,
@@ -97,6 +139,12 @@ impl Limb {
         }
     }
 
+    fn between(self, to: Self, t: f32) -> Self {
+        let a = self.a.lerp(to.a, t);
+        let b = (self.a + self.ab).lerp(to.a + to.ab, t);
+        Self::new(a, b, self.ra - OFF, self.ra + self.more - OFF)
+    }
+
     /// How far a point has to go to be outside, and which way.
     fn push(&self, p: Vec3, out: Vec3) -> Vec3 {
         let from = p - self.a;
@@ -114,6 +162,23 @@ impl Limb {
 }
 
 impl Cloth {
+    /// Changing the garment or returning from skinning starts at the current pose.
+    pub fn configure(&mut self, seams: Seams, detail: Detail) {
+        if self.seams != seams || (self.detail == Detail::Skin) != (detail == Detail::Skin) {
+            self.last = None;
+        }
+        self.seams = seams;
+        self.detail = detail;
+    }
+
+    pub(crate) fn live_share(&self) -> f32 {
+        match self.detail {
+            Detail::Full => 1.0,
+            Detail::Silhouette(share) => share.clamp(0.0, 1.0),
+            Detail::Skin => 0.0,
+        }
+    }
+
     /// The points of a fall, from where it is sewn on to its hem.
     pub fn fall(&self, i: usize) -> &[Vec3; NODES] {
         &self.at[i]
@@ -144,27 +209,23 @@ impl Cloth {
                 *h = sewn[i] + plumb * (c.rest[i][k] - c.rest[i][0]);
             }
         }
-        let gone = (0..FALLS)
-            .map(|i| sewn[i].distance_squared(self.at[i][0]))
-            .fold(0.0, f32::max);
-        if !self.hung || gone > 0.7 * 0.7 || !gone.is_finite() {
-            self.hung = true;
+        if self.detail == Detail::Skin {
             self.at = hang;
-            self.was = hang;
-            self.still = 0.0;
-        }
-        if gone > 1e-8 {
-            self.still = 0.0;
-        } else if self.still > 0.6 {
+            self.last = None;
             return;
         }
-
         // Legs, trunk, and the horse's barrel under the saddle.
+        // A split panel can pass inside the proxy at the knee between chains.
+        let padding = if self.seams == Seams::Closed {
+            -0.016
+        } else {
+            0.006
+        };
         let leg = |k: usize| {
             let (h, n, a) = (j.hip[k], j.knee[k], j.foot[k]);
             [
-                Limb::new(h.lerp(n, 0.22), n, 0.108, 0.074),
-                Limb::new(n, a, 0.066, 0.046),
+                Limb::new(h.lerp(n, 0.22), n, 0.108, 0.074 + padding),
+                Limb::new(n, a, 0.066 + padding, 0.046),
             ]
         };
         let ([a, b], [c0, d]) = (leg(0), leg(1));
@@ -175,25 +236,65 @@ impl Cloth {
             let middle = j.pelvis - Vec3::Y * 0.36;
             Limb::new(middle - along * 0.7, middle + along * 0.6, 0.3, 0.29)
         });
-        // The trunk last: a coat goes round what is in it, only the cloak lies on the back.
-        let limbs = match barrel {
-            Some(barrel) => vec![a, b, c0, d, barrel, trunk],
-            None => vec![a, b, c0, d, trunk],
+        let contacts = Contacts {
+            legs: [a, b, c0, d],
+            barrel,
+            trunk,
+            ground,
         };
+        let gone = (0..FALLS)
+            .map(|i| sewn[i].distance_squared(self.anchors[i]))
+            .fold(0.0, f32::max);
+        let reset = self
+            .last
+            .is_none_or(|old| old.barrel.is_some() != barrel.is_some())
+            || gone > 0.7 * 0.7
+            || !gone.is_finite()
+            || !(0.0..=0.25).contains(&dt);
+        if reset {
+            self.at = hang;
+            self.was = hang;
+            self.anchors = sewn;
+            self.clock = 0.0;
+            self.left = 0.0;
+            self.last = Some(contacts);
+            self.still = 0.0;
+        }
+        if gone > 1e-8 || self.last != Some(contacts) {
+            self.still = 0.0;
+        } else if self.still > 0.6 {
+            return;
+        }
 
+        let dt = if reset && !(0.0..=0.25).contains(&dt) {
+            STEP
+        } else {
+            dt
+        };
         self.left = (self.left + dt).min(STEP * 4.0);
         let steps = (self.left / STEP) as usize;
         self.left -= steps as f32 * STEP;
-        let from: [Vec3; FALLS] = std::array::from_fn(|i| self.at[i][0]);
+        let from = self.anchors;
+        let old = self.last.unwrap_or(contacts);
         for n in 1..=steps {
             let share = n as f32 / steps as f32;
-            self.step(c, &sewn, &from, share, &hang, &limbs, ground);
-        }
-        if steps == 0 {
-            for (fall, sewn) in self.at.iter_mut().zip(&sewn) {
-                let by = *sewn - fall[0];
-                fall[0] += by;
+            let mut swept = contacts;
+            if n < steps {
+                for (limb, before) in swept.legs.iter_mut().zip(old.legs) {
+                    *limb = before.between(*limb, share);
+                }
+                swept.trunk = old.trunk.between(trunk, share);
+                swept.barrel = old.barrel.zip(barrel).map(|(a, b)| a.between(b, share));
+                swept.ground = old.ground + (ground - old.ground) * share;
             }
+            let target = std::array::from_fn(|i| from[i].lerp(sewn[i], share));
+            self.step(c, target, &hang, swept);
+        }
+        if steps > 0 {
+            self.last = Some(contacts);
+        }
+        for (fall, anchor) in self.at.iter_mut().zip(sewn) {
+            fall[0] = anchor;
         }
     }
 
@@ -203,40 +304,53 @@ impl Cloth {
         self.was[i][k] += by * 0.85;
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn step(
         &mut self,
         c: &Cut,
-        sewn: &[Vec3; FALLS],
-        from: &[Vec3; FALLS],
-        share: f32,
+        target: [Vec3; FALLS],
         hang: &[[Vec3; NODES]; FALLS],
-        limbs: &[Limb],
-        ground: f32,
+        contacts: Contacts,
     ) {
+        let ground = contacts.ground;
+        // Fitted with the stop trajectory in examples/fabric. Leave cloak motion alone.
+        let (stiffness, drag) = match self.seams {
+            Seams::Closed => (55.0, 6.0),
+            _ => (55.0, 12.0),
+        };
         self.clock += STEP;
         let mut stirred = 0.0f32;
         let before = self.at;
         for i in 0..FALLS {
-            self.at[i][0] = from[i].lerp(sewn[i], share);
+            self.at[i][0] = target[i];
             // Heavy cloth goes along with him and loses its own swing soon; the wind of his
             // going presses it back.
-            let along = (self.at[i][0] - before[i][0]).clamp_length_max(0.2);
+            let along = (self.at[i][0] - self.anchors[i]).clamp_length_max(0.2);
+            let (spring, damping) = if i < SKIRTS {
+                (stiffness, drag)
+            } else {
+                (13.0, 6.0)
+            };
             let wind = (along / STEP).with_y(0.0).clamp_length_max(5.5) * -1.25;
             for k in 1..NODES {
                 let p = self.at[i][k];
                 let own = p - self.was[i][k] - along;
-                let v = along + own.clamp_length_max(0.05) * (-6.0 * STEP).exp();
+                let v = along + own.clamp_length_max(0.05) * (-damping * STEP).exp();
                 // A breeze stirs the hem.
                 let wave = (self.clock * 2.1 + i as f32 * 1.7 - k as f32 * 0.9).sin();
                 let breeze = c.out[i] * wave * 0.25 * k as f32;
-                let pull = (hang[i][k] - p) * 13.0;
+                let pull = (hang[i][k] - p) * spring;
                 let a = Vec3::NEG_Y * 9.81 + breeze + pull + wind;
                 self.was[i][k] = p;
                 self.at[i][k] = p + v + a * STEP * STEP;
             }
         }
-        for _ in 0..ROUNDS {
+        self.anchors = target;
+        let rounds = if matches!(self.detail, Detail::Silhouette(_)) {
+            2
+        } else {
+            ROUNDS
+        };
+        for _ in 0..rounds {
             for i in 0..FALLS {
                 for k in 1..NODES {
                     let long = c.rest[i][k].distance(c.rest[i][k - 1]);
@@ -253,17 +367,25 @@ impl Cloth {
                 // Heavy cloth bends in curves, it does not fold up like paper.
                 for k in 2..NODES {
                     let straight = self.at[i][k - 1] * 2.0 - self.at[i][k - 2];
-                    let by = (straight - self.at[i][k]) * 0.06;
+                    let by = (straight - self.at[i][k]) * if i < SKIRTS { 0.03 } else { 0.06 };
                     self.at[i][k] += by;
                 }
-                if let Some(o) = beside(i) {
+                // The slits start below a continuous yoke, about 30% down the garment.
+                // Keep the panels together at the seam end only.
+                if let Some(o) = beside(i).filter(|_| self.seams.neighbour(i).is_none()) {
+                    let end = |fall: &[Vec3; NODES]| fall[0].lerp(fall[1], 0.75);
+                    let width = end(&c.rest[i]).distance(end(&c.rest[o]));
+                    let d = end(&self.at[o]) - end(&self.at[i]);
+                    let stretch = d.length() - width * 1.05;
+                    if stretch > 0.0 {
+                        let by = d.normalize() * stretch * 0.5;
+                        self.at[i][1] += by;
+                        self.at[o][1] -= by;
+                    }
+                }
+                if let Some(o) = self.seams.neighbour(i) {
                     for k in 1..NODES {
-                        // A slit opens more the further down, and gives way to the wind.
-                        let (least, most, firm) = if slit(i) {
-                            (0.15, 1.0 + 0.5 * k as f32, 0.1)
-                        } else {
-                            (0.6, 1.45, 0.5)
-                        };
+                        let (least, most, firm) = (0.6, 1.45, 0.5);
                         let wide = c.rest[i][k].distance(c.rest[o][k]);
                         let d = self.at[o][k] - self.at[i][k];
                         let now = d.length().max(1e-5);
@@ -278,12 +400,8 @@ impl Cloth {
             for i in 0..FALLS {
                 let out = hang[i][3] - hang[i][0];
                 let out = out.with_y(0.0).normalize_or(Vec3::Z);
-                let under = if i < SKIRTS {
-                    &limbs[..limbs.len() - 1]
-                } else {
-                    limbs
-                };
-                for limb in under {
+                let trunk = (i >= SKIRTS).then_some(&contacts.trunk);
+                for limb in contacts.legs.iter().chain(&contacts.barrel).chain(trunk) {
                     for k in 1..NODES {
                         self.nudge(i, k, limb.push(self.at[i][k], out));
                         let mid = (self.at[i][k] + self.at[i][k - 1]) * 0.5;
@@ -292,7 +410,7 @@ impl Cloth {
                         if k > 1 {
                             self.nudge(i, k - 1, by);
                         }
-                        let Some(o) = beside(i).filter(|_| !slit(i)) else {
+                        let Some(o) = self.seams.neighbour(i) else {
                             continue;
                         };
                         let mid = (self.at[i][k] + self.at[o][k]) * 0.5;
@@ -432,5 +550,85 @@ mod tests {
         let (_, cloth) = wears(Vec3::ZERO, None, 3.0);
         let gape = cloth.fall(0)[3].distance(cloth.fall(SKIRTS - 1)[3]);
         assert!(gape < 0.4, "standing the coat gapes {gape:.2} m");
+    }
+
+    #[test]
+    fn only_sewn_panels_share_a_lower_edge() {
+        for (seams, gaps) in [
+            (Seams::Closed, vec![]),
+            (Seams::Front, vec![7]),
+            (Seams::Riding, vec![3, 7]),
+            (Seams::Sides, vec![1, 5]),
+            (Seams::Four, vec![1, 3, 5, 7]),
+        ] {
+            for i in 0..SKIRTS {
+                assert_eq!(seams.neighbour(i).is_none(), gaps.contains(&i));
+            }
+            assert_eq!(seams.neighbour(SKIRTS), Some(SKIRTS + 1));
+            assert_eq!(seams.neighbour(FALLS - 1), None);
+        }
+    }
+
+    #[test]
+    fn a_sleeping_coat_wakes_for_the_ground_or_a_knee_without_a_waist_change() {
+        let (mut body, mut cloth) = wears(Vec3::ZERO, None, 2.0);
+        cloth.still = 1.0;
+        body.joints.knee[0] += Vec3::NEG_Z * 0.12;
+        cloth.update(&body, None, 0.0, STEP);
+        assert!(cloth.still <= STEP);
+        cloth.still = 1.0;
+        cloth.update(&body, None, 0.46, STEP);
+        assert!(cloth.at.iter().all(|points| points[3].y >= 0.48));
+    }
+
+    #[test]
+    fn changes_of_mount_clothes_and_visibility_keep_no_old_velocity() {
+        let (mut body, mut cloth) = wears(Vec3::NEG_Z * 3.0, None, 1.0);
+        let riding = Some(crate::rig::seat(1.6, 0.1, 4.0, 0.3));
+        for (seat, detail, seams, dt) in [
+            (riding, Detail::Full, Seams::Riding, STEP),
+            (None, Detail::Full, Seams::Riding, STEP),
+            (None, Detail::Full, Seams::Front, STEP),
+            (None, Detail::Skin, Seams::Front, STEP),
+            (None, Detail::Silhouette(1.0), Seams::Front, STEP),
+            (None, Detail::Full, Seams::Front, 0.8),
+            (None, Detail::Full, Seams::Front, STEP),
+        ] {
+            let pos = if dt == 0.8 {
+                Vec3::X * 100.0
+            } else {
+                Vec3::ZERO
+            };
+            body.update(
+                &Intent {
+                    pos,
+                    seat,
+                    ..Intent::default()
+                },
+                STEP,
+            );
+            cloth.configure(seams, detail);
+            cloth.update(&body, seat, 0.0, dt);
+            let mut fresh = Cloth::default();
+            fresh.configure(seams, detail);
+            fresh.update(&body, seat, 0.0, STEP);
+            assert_eq!(cloth.at, fresh.at);
+            assert!(cloth.at.iter().flatten().all(|v| v.is_finite()));
+        }
+    }
+
+    #[test]
+    fn intermediate_displays_do_not_consume_half_the_anchor_motion() {
+        let (mut body, mut normal) = wears(Vec3::ZERO, None, 1.0);
+        let mut fast = normal.clone();
+        for _ in 0..60 {
+            for _ in 0..2 {
+                body.joints.pelvis.x += 0.005;
+                body.joints.chest.x += 0.005;
+                fast.update(&body, None, 0.0, STEP * 0.5);
+            }
+            normal.update(&body, None, 0.0, STEP);
+            assert_eq!(normal.at, fast.at);
+        }
     }
 }

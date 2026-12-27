@@ -406,8 +406,20 @@ pub fn palette(body: &Body, held: &Held, cloth: &Cloth, origin: Vec3) -> Vec<Mat
             }
             let out = (rest(q) - rest(root)).with_y(0.0).normalize_or(Vec3::Z);
             let to = points[k + 1] - points[k];
-            rot[q] = frame(line, out, to, turn * out);
-            pos[q] = points[k];
+            let share = cloth.live_share();
+            let fixed = pos[root] + turn * (rest(q) - rest(root));
+            if share == 0.0 {
+                rot[q] = turn;
+                pos[q] = fixed;
+            } else {
+                let live = frame(line, out, to, turn * out);
+                rot[q] = if share == 1.0 {
+                    live
+                } else {
+                    turn.slerp(live, share)
+                };
+                pos[q] = fixed.lerp(points[k], share);
+            }
         }
     }
 

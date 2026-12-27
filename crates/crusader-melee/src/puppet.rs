@@ -2,7 +2,7 @@
 //! follows the blade the battle strikes with, so what is seen is what hits.
 
 use crate::body::{Body, Intent, Play};
-use crate::cloth::Cloth;
+use crate::cloth::{Cloth, Detail, Seams};
 use crate::drill::{Drill, Part, RAISING, Stance, mix};
 use crate::rig::{Held, HeldBow, palette, seat, string_rest};
 use crate::solid::{Across, Board};
@@ -219,6 +219,11 @@ fn near(a: Vec3, b: Vec3, rate: f32, dt: f32) -> Vec3 {
 }
 
 impl Puppet {
+    /// Choose a garment and simulation cost without changing the combat pose.
+    pub fn dress(&mut self, seams: Seams, detail: Detail) {
+        self.cloth.configure(seams, detail);
+    }
+
     pub fn jolt(&mut self, push: Vec3) {
         self.body.jolt(push);
     }
@@ -369,6 +374,13 @@ impl Puppet {
         self.aims += (pitch - self.aims) * (1.0 - (-18.0 * dt).exp());
         Some(Planned {
             pose,
+            aim_point: match c.show {
+                // Mounted reach is bounded by the horse's neck, especially on recoil.
+                Show::Strike(b) if c.mount.is_none() => {
+                    smooth(b.over / 0.18) * smooth((1.0 - b.over) / 0.1)
+                }
+                _ => 0.0,
+            },
             movement: self.movement,
             haste,
             pitch: self.aims,

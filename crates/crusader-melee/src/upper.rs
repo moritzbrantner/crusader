@@ -1065,6 +1065,8 @@ impl Upper {
 #[derive(Clone, Copy, Debug)]
 pub struct Planned {
     pub pose: Upper,
+    /// How firmly to aim the actual point during this part of a blow.
+    pub aim_point: f32,
     /// Another number for every movement that does not begin where the last one is.
     pub movement: u32,
     /// How quickly he comes over from the last one, a second.
@@ -1086,6 +1088,8 @@ pub struct Moving {
     /// How far he still is from the movement, and how fast that goes.
     off: ([f32; FREE], [f32; FREE]),
     was: Upper,
+    /// Residual point adjustment and its velocity, including interrupted attacks.
+    aiming: Option<([f32; FREE], [f32; FREE])>,
     /// What keeps him out of himself where nothing is planned for it, between one movement and
     /// the next, and how fast that goes.
     clear: ([f32; FREE], [f32; FREE]),
@@ -1138,6 +1142,7 @@ impl Moving {
             self.placed = true;
         }
         self.movement = None;
+        self.aiming = None;
         let was = self.at;
         let mut off = self.seeking.at.to(&was);
         let mut v = self.speed;
@@ -1203,6 +1208,23 @@ impl Moving {
         }
         let was = self.at;
         let mut goes = pose.moved(&self.off.0).held();
+        if p.aim_point > 0.0 || self.aiming.is_some() {
+            let mut aligned = goes;
+            if p.aim_point > 0.0 {
+                aligned.aim_point(t, p.aim_point);
+            }
+            let desired = goes.to(&aligned);
+            let (offset, speed) = self.aiming.get_or_insert_with(Default::default);
+            for (n, want) in desired.iter().enumerate() {
+                let mut off = offset[n] - want;
+                settled(&mut off, &mut speed[n], 42.0, dt);
+                offset[n] = off + want;
+            }
+            goes = goes.moved(offset).held();
+            if p.aim_point == 0.0 && offset.iter().chain(speed.iter()).all(|x| x.abs() < 1e-5) {
+                self.aiming = None;
+            }
+        }
         if let Some((gap, down, up)) = t.haft {
             goes.grasp(gap, down, up);
         }
@@ -1214,6 +1236,39 @@ impl Moving {
 }
 
 impl Upper {
+    /// Correct the tip through the arm, so the fingers and the weapon stay together.
+    /// The existing clearance and two-hand constraints still get the final say.
+    fn aim_point(&mut self, task: &Task, weight: f32) {
+        let Errand {
+            hand: Some((hand, _)),
+            blade: Some((blade, _)),
+            ..
+        } = task.errands[0]
+        else {
+            return;
+        };
+        let limb = self.shape().arms[0];
+        let tip = limb.hand + limb.blade * task.length;
+        let error = hand + blade * task.length - tip;
+        if error.length_squared() < 0.02 * 0.02 {
+            return;
+        }
+        let mut sum = Sum::new();
+        for n in 0..FREE {
+            sum.one(n, 0.0, 0.18);
+        }
+        for (point, by, importance) in [(tip, error, 1.0), (limb.hand, hand - limb.hand, 1.5)] {
+            let moves = limb.moves(Part::Hand, point);
+            let d: [_; ARM] = std::array::from_fn(|i| (TRUNK + i, moves[i]));
+            sum.all(&d, by, importance);
+        }
+        let (low, high) = self.room(task);
+        let change = sum
+            .solve_apart(&low, &high, &self.apart(task, &self.shape(), 0.02))
+            .map(|x| x.clamp(-0.06, 0.06) * weight);
+        *self = self.moved(&change).held();
+    }
+
     /// The left hand to its place on the haft, by shoulder and elbow: between two poses that both
     /// hold it, it would let go a little.
     fn grasp(&mut self, gap: f32, down: f32, up: f32) {
