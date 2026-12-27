@@ -7,13 +7,21 @@ use glam::{Vec2, Vec3};
 use crate::army::{MarchItem, Motion, Role};
 use crate::battle::{Battle, Event, Grid};
 use crate::maths::Exact;
-use crate::physics::MoveOutcome;
+use crate::physics::{MoveOutcome, RIDER_RADIUS, SOLDIER_RADIUS};
 use crate::soldier::{Action, CANTER, Class, GALLOP, class_info};
 use crate::stride::{self, Paces, STRIDE};
 
 const GRAVITY: f32 = 18.0;
 /// How fast a man on his feet changes his velocity, m/s².
 const ACCELERATION: f32 = 22.0;
+/// A fall of less than this in a tick is none, metres.
+const STILL: f32 = 5e-4;
+/// Ticks in a row that something has to keep a man from falling before he stands on it. To the
+/// physics only walkable ground under him is ground: not the edges of two crates he came down
+/// between, nor another man's shoulders. What carries him he can push off from all the same.
+const HELD: u8 = 12;
+/// This far beyond the battlefield's edge, or under its ground, nobody got on his feet, metres.
+const LOST: f32 = 2.0;
 
 /// The room a man afoot keeps to a foe and to a friend, metres, and how fast he gives way at most
 /// to keep it, m/s: nearer than that nobody can swing a weapon without having it in the other.
@@ -84,6 +92,8 @@ impl Battle {
                 Vec3::ZERO
             };
             let (mut step, target) = intend(&mut s, away, dt, &mut self.events);
+            // A ledge is stepped onto from the ground, not from whatever else carries him.
+            step.grounded &= s.stride.held == 0;
             if s.stride.left > 0 {
                 batch.paces.striding += 1;
                 continue;
@@ -99,6 +109,7 @@ impl Battle {
                 batch.paces.near += 1;
             } else if (self.ticks + u64::from(step.id)).is_multiple_of(u64::from(STRIDE))
                 && m.grounded
+                && s.stride.held == 0
                 && m.vel.y <= 0.0
                 // Somebody flung faster than any horse is out of his own control.
                 && Vec2::new(m.vel.x, m.vel.z).length() < GALLOP * 1.01
@@ -114,12 +125,14 @@ impl Battle {
             } else {
                 batch.paces.far_full += 1;
             }
+            step.desired = within(self.spec.play_half, s.motion.pos, step.desired);
             batch.steps.push(step);
         }
         self.physics
             .move_soldiers(&batch.steps, &mut batch.outcomes);
 
-        let half = self.spec.play_half;
+        let half = self.spec.play_half + LOST;
+        let mut lost = Vec::new();
         // The batch is by ascending id, and so is this walk over the living.
         let mut moved = batch.steps.iter().zip(&batch.outcomes).peekable();
         for mut s in self.soldiers.marchers() {
@@ -132,15 +145,14 @@ impl Battle {
                 if outcome.feet == Vec3::ZERO && outcome.moved == Vec3::ZERO {
                     continue;
                 }
-                settle(&mut s, outcome, dt * step.ticks as f32);
-                // Keep everyone on the battlefield.
+                settle(&mut s, step, outcome, dt * step.ticks as f32);
                 let pos = s.motion.pos;
-                let clamped = Vec3::new(pos.x.clamp(-half, half), pos.y, pos.z.clamp(-half, half));
-                if clamped != pos || pos.y < self.terrain.height(pos.x, pos.z) - 2.0 {
-                    let ground = self.terrain.height(clamped.x, clamped.z);
-                    let p = Vec3::new(clamped.x, pos.y.max(ground), clamped.z);
-                    s.motion.pos = p;
-                    self.physics.place_soldier(id, p);
+                if pos.x.abs().max(pos.z.abs()) > half
+                    || pos.y < self.terrain.height(pos.x, pos.z) - LOST
+                {
+                    s.stride.held = 0;
+                    lost.push(id as usize);
+                    continue;
                 }
                 if step.ticks == 1 {
                     s.motion.gait += cycles(outcome.feet - from);
@@ -164,7 +176,36 @@ impl Battle {
             s.motion.gait += cycles(p - from);
             s.stride.left = s.stride.left.saturating_sub(1);
         }
+        for i in lost {
+            self.recover(i);
+        }
     }
+
+    /// Stands a soldier who fell out of the world on the nearest free ground of the battlefield.
+    fn recover(&mut self, i: usize) {
+        let s = self.soldiers.at(i);
+        let (id, pos) = (s.role.id, s.motion.pos);
+        let radius = if s.saddle.mount.is_some() {
+            RIDER_RADIUS
+        } else {
+            SOLDIER_RADIUS
+        };
+        let half = self.spec.play_half - radius;
+        let inside = Vec2::new(pos.x, pos.z).clamp(Vec2::splat(-half), Vec2::splat(half));
+        let feet = self.free_ground(inside, radius);
+        let mut s = self.soldiers.at_mut(i);
+        s.motion.pos = feet;
+        s.motion.vel = Vec3::ZERO;
+        s.motion.grounded = false;
+        self.physics.place_soldier(id, feet);
+    }
+}
+
+/// The part of a move from `pos` that stays on a battlefield `half` wide to each side. Whoever was
+/// pushed over its edge walks back in.
+fn within(half: f32, pos: Vec3, desired: Vec3) -> Vec3 {
+    let keep = |at: f32, by: f32| by.clamp(-half - at, half - at);
+    Vec3::new(keep(pos.x, desired.x), desired.y, keep(pos.z, desired.z))
 }
 
 /// How far a way goes in gait cycles.
@@ -286,16 +327,26 @@ fn fall(m: &mut Motion, dt: f32) -> Vec3 {
     }
 }
 
-/// Takes over where the physics put one soldier.
-fn settle(s: &mut MarchItem, o: &MoveOutcome, dt: f32) {
+/// Takes over where the physics put one soldier, and the speed he really went at.
+fn settle(s: &mut MarchItem, step: &Step, o: &MoveOutcome, dt: f32) {
     let m = &mut *s.motion;
-    let old = m.pos;
     m.pos = o.feet;
-    m.grounded = o.grounded;
-    if m.grounded && m.vel.y < 0.0 {
-        m.vel.y = 0.0;
-    }
-    let actual = (m.pos - old) / dt;
+    let held = !o.grounded && step.desired.y < -STILL && o.walked.y > -STILL;
+    s.stride.held = if held {
+        s.stride.held.saturating_add(1)
+    } else {
+        0
+    };
+    m.grounded = o.grounded || s.stride.held >= HELD;
+    let actual = o.walked / dt;
+    // What stops a fall or a leap takes its speed: he goes on from the speed he had left.
+    m.vel.y = if m.grounded && m.vel.y < 0.0 {
+        0.0
+    } else if m.vel.y < 0.0 {
+        m.vel.y.max(actual.y.min(0.0))
+    } else {
+        m.vel.y.min(actual.y.max(0.0))
+    };
     m.vel.x = actual.x;
     m.vel.z = actual.z;
     if let Some(horse) = &mut s.saddle.mount {

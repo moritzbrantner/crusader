@@ -60,6 +60,16 @@ radii, the stride and what ends it are the constants at the top of
 `crates/crusader-sim/src/stride.rs`. After changing them, compare how battles go with
 `cargo run --release -p crusader-sim --example outcomes -- 24 31 12`: every map, twelve seeds.
 
+## Looking for soldiers who hang in the air
+
+`cargo run --release -p crusader-sim --example airborne -- seeds=3 minutes=5 threads=2` fights every
+map with a few soldiers a side driven by a script that runs at walls, props, slopes, other soldiers
+and the field's edge, and jumps there. It lists everybody who was off the ground for more than
+1.5 s without falling, with what stands at the spot, and the seconds anybody afoot was faster than
+any horse. Both lists should be empty. `people=0` leaves the bots alone, `script=seek tough=1
+people=8` presses harder, `trace=ID from=TICK to=TICK` prints one soldier tick by tick; the file's
+head has the rest.
+
 For pacing, `cargo run --release -p crusader-sim --example full_battle -- acre 48` fights a whole
 battle, minute by minute. With seed 21, `acre 24`, `hattin 48`, `arsuf 80` and `jerusalem 24` lasted
 26.2, 28.3, 28.4 and 28.9 minutes. These are bot matches: check how often human teams can end a

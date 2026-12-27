@@ -23,6 +23,11 @@
   and blades that meet stop each other. The wire version is 6.
 - Soldiers keep room about them, more to a foe than to a friend, and their arms and weapons make
   way for each other.
+- Nobody hangs in the air any more. At the edge of the battlefield, where the ground falls away
+  outward, a man was put back into the slope on every step and never stood again whatever he
+  pressed; he now stops at the edge like at a wall. A man caught between two crates or on another
+  man's shoulders stands there and can jump off. A fall or a leap that something stops loses its
+  speed, so nobody is flung away afterwards.
 - The browser draws soldiers between the battle's steps, so they move evenly on any screen. Knees
   no longer snap as a leg stretches.
 - Riders whose horse falls lie on the ground and get up in the battles as well.
