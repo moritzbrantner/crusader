@@ -152,3 +152,63 @@ fn the_same_feint_guard_and_swing_land_at_every_detail_and_cadence() {
         }
     }
 }
+
+#[test]
+fn the_same_knockdown_along_a_rotated_wall() {
+    use crusader_cues::figures::surroundings;
+    use crusader_melee::puppet::{Puppet, Show};
+    use crusader_sim::layout::{Block, BlockKind, Stone};
+    use glam::Quat;
+
+    let battle = Round {
+        ours: vec![Class::Sergeant],
+        theirs: vec![Class::Archer],
+        distance: 3.0,
+        passive: true,
+        half: HALF,
+        again: true,
+    }
+    .start(BattleConfig::default())
+    .unwrap();
+    let before = encode_snapshot(&battle, 0, &[], &[]);
+    for yaw in [0.0, 0.8] {
+        let turn = Quat::from_rotation_y(yaw);
+        let normal = turn * Vec3::Z;
+        let mut puppet = Puppet::default();
+        let mut cue = crusader_cues::cue(
+            battle.player(),
+            crusader_cues::Stand {
+                pos: Vec3::ZERO,
+                yaw,
+                pitch: 0.0,
+            },
+            0.0,
+        );
+        cue.show = Show::Idle;
+        for _ in 0..28 {
+            puppet.update(&cue, 1.0 / 60.0);
+        }
+        puppet.jolt(normal * 4.8);
+        let block = Block {
+            center: normal * 0.92 + Vec3::Y,
+            half: Vec3::new(4.0, 1.0, 0.1),
+            stone: Stone::Ashlar,
+            kind: BlockKind::Wall,
+            solid: true,
+            yaw,
+        };
+        let mut deepest = 0.0f32;
+        for tick in 0..=132 {
+            cue.show = Show::Down {
+                t: tick as f32 / 60.0,
+            };
+            surroundings(&[block], &cue, &mut puppet.body);
+            puppet.update(&cue, 1.0 / 60.0);
+            let joints = &puppet.body.joints;
+            deepest = deepest.max(joints.head.dot(normal) + 0.115 - 0.82);
+        }
+        assert!(deepest < 0.001, "{yaw} {deepest}");
+        assert!(puppet.body.joints.pelvis.y > 0.75);
+    }
+    assert_eq!(before, encode_snapshot(&battle, 0, &[], &[]));
+}

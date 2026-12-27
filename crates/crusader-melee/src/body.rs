@@ -5,7 +5,7 @@
 //! and [`crate::rig`] dresses them.
 
 use crate::motion::{Pose, moves};
-use crate::ragdoll::{Blow, Ragdoll};
+use crate::ragdoll::{Blow, Ragdoll, Wall, clearance};
 use crate::rig::Held;
 use crate::solid::{Across, Board, Solid};
 use crate::strokes::{BLOWS, STAB};
@@ -267,6 +267,8 @@ pub struct Body {
     thrown: Option<(Vec3, Vec3)>,
     /// How he lay when he began to get up.
     lay: Option<Limbs>,
+    /// Last viable recovery phase when blocked by scenery.
+    held_rise: Option<f32>,
     placed: bool,
     twist: f32,
     lean: (f32, f32),
@@ -298,6 +300,7 @@ pub struct Body {
     blow_age: f32,
     before: (Joints, f32),
     fall: Option<Box<Ragdoll>>,
+    walls: Vec<Wall>,
     /// What is in his hands, for when they let go.
     pub held: Held,
     pub joints: Joints,
@@ -342,6 +345,12 @@ fn smooth(a: f32, b: f32, x: f32) -> f32 {
 }
 
 impl Body {
+    /// Static scenery for the next fall or recovery. Never moves the soldier.
+    pub fn walls(&mut self, walls: impl IntoIterator<Item = Wall>) {
+        self.walls.clear();
+        self.walls.extend(walls);
+    }
+
     /// The shield on his arm: its fist, the way it faces and its upward edge.
     pub fn board(&self) -> (Vec3, Vec3, Vec3) {
         let (finger, thumb) = (self.frames.fingers[1], self.frames.grip[1]);
@@ -829,10 +838,12 @@ impl Body {
             } else {
                 self.fall = None;
                 self.lay = None;
+                self.held_rise = None;
             }
             return;
         }
         self.lay = None;
+        self.held_rise = None;
         let (before, blow, held) = (self.before, self.blow, self.held);
         let thrown = self.thrown.take();
         let alive = i.rising.is_some();
@@ -840,7 +851,7 @@ impl Body {
             Box::new(Ragdoll::new(&before.0, &last, before.1, blow, held, thrown))
         });
         fall.alive = alive;
-        fall.update(&self.joints, i.ground, dt);
+        fall.against(&self.joints, i.ground, dt, &self.walls);
         let ease = (fall.age() / 0.16).min(1.0);
         fall.show(&mut self.joints, &mut self.frames, i.ground, dt);
         if ease < 1.0 {
@@ -861,6 +872,14 @@ impl Body {
     /// From where he lies to how he stands, the way it was recorded: up on an elbow, a knee
     /// under him, and off the ground.
     fn get_up(&mut self, u: f32, i: &Intent, last: &Joints, shown: &Frames, dt: f32) {
+        // Once clear, catch up with the requested action without jumping
+        // straight from the floor into the middle of a stand.
+        let previous = self
+            .held_rise
+            .unwrap_or((u - dt / crate::puppet::RISES).max(0.0));
+        let requested = u;
+        let u = requested.min(previous + 2.0 * dt);
+        self.held_rise = (u < requested).then_some(u);
         let from = *self.lay.get_or_insert_with(|| Limbs::of(last, shown));
         let goal = Limbs::of(&self.joints, &self.frames);
         let clip = &moves().rise;
@@ -899,6 +918,22 @@ impl Body {
             limbs.knee[k] = crate::rotate_toward(now.knee[k], limbs.knee[k], 14.0 * dt);
         }
         limbs.place(&mut self.joints, &mut self.frames, ground);
+        if !self.walls.is_empty() {
+            if let Some(shift) = clearance(&self.joints, &self.walls) {
+                if shift != Vec3::ZERO {
+                    limbs.pelvis += shift;
+                    for k in 0..2 {
+                        limbs.ankle[k] += shift;
+                        limbs.wrist[k] += shift;
+                    }
+                    limbs.place(&mut self.joints, &mut self.frames, ground);
+                }
+            } else {
+                self.held_rise = Some(previous);
+                self.joints = *last;
+                self.frames = *shown;
+            }
+        }
     }
 }
 

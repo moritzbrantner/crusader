@@ -762,6 +762,7 @@ impl Figures {
                 } else {
                     a.puppet.body.beset([].into_iter());
                 }
+                cues::figures::surroundings(&b.layout.blocks, &next, &mut a.puppet.body);
                 work.push((i, s, a));
             }
         }
@@ -786,6 +787,11 @@ impl Figures {
                 show: Show::Dead { t, fall: c.fall },
                 ..a.cue.unwrap_or_else(|| lying(c))
             });
+            cues::figures::surroundings(
+                &b.layout.blocks,
+                a.cue.as_ref().unwrap(),
+                &mut a.puppet.body,
+            );
             a.posed_at = a.posed_at.max(clock - 0.3);
             a.pose(&self.horse, clock, v);
             a.upload(world);

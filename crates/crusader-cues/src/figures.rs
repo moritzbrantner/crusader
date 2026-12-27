@@ -1,15 +1,45 @@
 //! The bodies of everyone in a battle, kept from picture to picture. The browser's game and the
 //! greybox both draw from these.
 
+use crusader_melee::body::Body;
 use crusader_melee::cloth::{Detail, Seams};
-use crusader_melee::puppet::{Puppet, Show};
+use crusader_melee::puppet::{Cue, Puppet, Show};
+use crusader_melee::ragdoll::Wall;
 use crusader_sim::Battle;
 use crusader_sim::battle::{Event, TICK};
+use crusader_sim::layout::Block;
 use crusader_sim::soldier::Class;
 use glam::{Mat4, Vec3};
+use glam::{Quat, Vec3Swizzles};
 
 use crate::crowd::{BESIDE, Crowd};
 use crate::{Stand, cue, jolts};
+
+/// Use the face of each nearby solid box towards the fallen soldier.
+/// This is a conservative plane at corners, and ignores low steps and roofs.
+pub fn surroundings(blocks: &[Block], cue: &Cue, body: &mut Body) {
+    if !matches!(cue.show, Show::Down { .. } | Show::Dead { .. }) {
+        body.walls([]);
+        return;
+    }
+    body.walls(blocks.iter().filter_map(|b| {
+        if !b.solid
+            || b.top() < cue.pos.y + 0.65
+            || b.center.y - b.half.y > cue.pos.y + 0.5
+            || !b.contains_xz(cue.pos.xz(), 2.0)
+        {
+            return None;
+        }
+        let turn = Quat::from_rotation_y(b.yaw);
+        let local = turn.inverse() * (cue.pos - b.center);
+        let nearest = b.center + turn * local.clamp(-b.half, b.half);
+        let delta = (cue.pos - nearest).with_y(0.0);
+        if delta.length_squared() < 1e-8 {
+            return None;
+        }
+        Wall::beside(nearest, delta)
+    }));
+}
 
 /// Use the cuts in art/figures/outfits.py. Shared layers leave their combined slits free.
 /// Keep the saddle supported when reducing detail.
@@ -130,6 +160,7 @@ impl Figures {
             }
             let (seams, detail) = garment(class, mounted, motion.pos.distance(eye));
             f.puppet.dress(seams, detail);
+            surroundings(&b.layout.blocks, &cue, &mut f.puppet.body);
             let joints = f.puppet.update(&cue, dt);
             if seen {
                 self.crowd.stands(i, team, &cue, &f.puppet.body);
