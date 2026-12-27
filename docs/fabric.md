@@ -110,3 +110,10 @@ pass. Losing the cushion resets the panel history. This does not model a seat
 back, a full saddle mesh or guarantee clearance between the weighted columns.
 The offline moving suit has no furniture or horse. Inspect the final vertices
 against those proxies separately before adopting a seated outfit.
+
+Use Puppet::dress_for_view for visible camera changes. It limits a full
+change of the live share to 150 ms, so a cut does not drop the entire
+swing at once. The rider keeps full support even at crowd distance.
+Puppet::dress is still immediate for a hidden actor or an explicit reset.
+At the next visible sample start from the current body. A new pattern
+never inherits the old coat's blend or velocity.

@@ -159,7 +159,7 @@ impl Figures {
                 f.puppet.body.beset([].into_iter());
             }
             let (seams, detail) = garment(class, mounted, motion.pos.distance(eye));
-            f.puppet.dress(seams, detail);
+            f.puppet.dress_for_view(seams, detail, mounted, dt);
             surroundings(&b.layout.blocks, &cue, &mut f.puppet.body);
             let joints = f.puppet.update(&cue, dt);
             if seen {

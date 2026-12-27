@@ -224,6 +224,11 @@ impl Puppet {
         self.cloth.configure(seams, detail);
     }
 
+    /// A visible actor stays continuous across changes of camera distance.
+    pub fn dress_for_view(&mut self, seams: Seams, detail: Detail, mounted: bool, dt: f32) {
+        self.cloth.transition(seams, detail, mounted, dt);
+    }
+
     pub fn jolt(&mut self, push: Vec3) {
         self.body.jolt(push);
     }

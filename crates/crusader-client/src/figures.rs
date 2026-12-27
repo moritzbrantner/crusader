@@ -526,7 +526,8 @@ impl Actor {
         if let Some(class) = self.class {
             let distance = cue.pos.distance(view.eye) / view.zoom;
             let (seams, detail) = cues::figures::garment(class, cue.mount.is_some(), distance);
-            self.puppet.dress(seams, detail);
+            self.puppet
+                .dress_for_view(seams, detail, cue.mount.is_some(), dt);
         }
         self.puppet.raised = if self.own { 1.0 } else { 0.0 };
         self.palette = self.puppet.update(&cue, dt);

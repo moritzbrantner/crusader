@@ -84,6 +84,16 @@ pub enum Detail {
     Skin,
 }
 
+impl Detail {
+    fn share(self) -> f32 {
+        match self {
+            Self::Full => 1.0,
+            Self::Silhouette(share) => share.clamp(0.0, 1.0),
+            Self::Skin => 0.0,
+        }
+    }
+}
+
 /// The fall beside this one, going round.
 fn beside(fall: usize) -> Option<usize> {
     if fall < SKIRTS {
@@ -99,6 +109,7 @@ pub struct Cloth {
     was: [[Vec3; NODES]; FALLS],
     seams: Seams,
     detail: Detail,
+    displayed: Option<f32>,
     last: Option<Contacts>,
     /// Last integrated anchors, independent of the display rate.
     anchors: [Vec3; FALLS],
@@ -179,14 +190,30 @@ impl Cloth {
         }
         self.seams = seams;
         self.detail = detail;
+        self.displayed = None;
+    }
+
+    /// Blend camera-driven changes over 150 ms. A deliberate reset or outfit
+    /// change starts at the requested detail. Riders always need saddle contact.
+    pub fn transition(&mut self, seams: Seams, detail: Detail, mounted: bool, dt: f32) {
+        let wanted = detail.share();
+        let mut next = detail;
+        if let Some(old) = self.displayed
+            && seams == self.seams
+            && !mounted
+            && (0.0..=0.25).contains(&dt)
+        {
+            let change = dt / 0.15;
+            if (wanted - old).abs() > change {
+                next = Detail::Silhouette(old + (wanted - old).clamp(-change, change));
+            }
+        }
+        self.configure(seams, next);
+        self.displayed = Some(next.share());
     }
 
     pub(crate) fn live_share(&self) -> f32 {
-        match self.detail {
-            Detail::Full => 1.0,
-            Detail::Silhouette(share) => share.clamp(0.0, 1.0),
-            Detail::Skin => 0.0,
-        }
+        self.detail.share()
     }
 
     /// The points of a fall, from where it is sewn on to its hem.
@@ -709,6 +736,31 @@ mod tests {
         let mut clean = Cloth::default();
         clean.update(&body, None, 0.0, STEP);
         assert_eq!(cloth.at, clean.at);
+    }
+
+    #[test]
+    fn camera_cuts_fade_only_the_cloth_and_never_delay_a_mount() {
+        for rate in [30, 60, 120] {
+            let mut cloth = Cloth::default();
+            let dt = 1.0 / rate as f32;
+            cloth.transition(Seams::Riding, Detail::Full, false, dt);
+            for (target, end) in [(Detail::Skin, 0.0), (Detail::Full, 1.0)] {
+                for _ in 0..rate / 5 {
+                    let before = cloth.live_share();
+                    cloth.transition(Seams::Riding, target, false, dt);
+                    assert!((cloth.live_share() - before).abs() <= dt / 0.15 + 1e-6);
+                }
+                assert_eq!(cloth.live_share(), end);
+                assert_eq!(cloth.detail, target);
+            }
+            cloth.transition(Seams::Front, Detail::Skin, false, dt);
+            assert_eq!(cloth.live_share(), 0.0);
+            cloth.transition(Seams::Front, Detail::Silhouette(1.0), true, dt);
+            assert_eq!(cloth.live_share(), 1.0);
+            cloth.configure(Seams::Front, Detail::Skin);
+            cloth.transition(Seams::Front, Detail::Full, false, dt);
+            assert_eq!(cloth.live_share(), 1.0);
+        }
     }
 
     #[test]
