@@ -30,6 +30,8 @@ def inside(tree, point):
 for case in sys.argv[sys.argv.index("--") + 1:]:
     with np.load(OUT / f"{case}.comparison.npz") as data:
         methods = {name: data[name] for name in ("skin", "baked", "base", "live", "reference")}
+        if "substeps" in data:
+            methods["substeps"] = data["substeps"]
     body = np.load(OUT / f"{case}.actual.npy")[FIRST:]
     faces = np.load(OUT / f"{case}.input.npz")["body_triangles"].tolist()
     report = {key: [] for key in methods}

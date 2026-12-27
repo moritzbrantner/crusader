@@ -146,6 +146,13 @@ class Tailor:
 
         b = self.b
         w = np.zeros((len(p.v), len(b.names)))
+        controls = [f"skirt{k}.{side}" for side in SKIRTS for k in (1, 2, 3)]
+        if any(name not in b.index for name in controls):
+            # Keep the draped shape on the fitted body if any column is missing.
+            import warnings
+            warnings.warn("Incomplete skirt rig, using fitted skin", stacklevel=2)
+            p.w = self.dressed.weights(p.v)
+            return p
         az = np.degrees(np.arctan2(p.v[:, 0], -p.v[:, 2])) % 360
         y = p.v[:, 1]
         down = ease((top - y) / 0.13) * loose

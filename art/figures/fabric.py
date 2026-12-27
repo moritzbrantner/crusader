@@ -9,6 +9,31 @@ OUT = Path("target/fabric")
 FIRST = 30
 
 
+def validate_cut(names, rest, weights, pins, split):
+    """Check the complete waist binding before recording a live comparison."""
+    columns = [f"skirt{k}.{s}" for s in ("fr", "rf", "rb", "br", "bl", "lb", "lf", "fl")
+               for k in (1, 2, 3)]
+    names = list(names)
+    if any(names.count(joint) != 1 for joint in columns):
+        raise ValueError("incomplete skirt controls, use the fitted skin only")
+    if (weights.shape != (len(rest), len(names)) or not np.isfinite(weights).all()
+            or np.any(weights < 0) or not np.allclose(weights.sum(axis=1), 1, atol=1e-5)):
+        raise ValueError("invalid garment weights")
+    chain = weights[:, [names.index(joint) for joint in columns]]
+    if not pins.any() or chain[pins].any() or not chain.any(axis=0).all():
+        raise ValueError("check belt pins and unweighted controls")
+    low = rest[:, 1] < .75
+    if not low.any() or not np.allclose(chain[low].sum(axis=1), 1):
+        raise ValueError("hem must follow the chains")
+    panel = chain[low].reshape(-1, 8, 3).sum(axis=2)
+    for angle in split:
+        if angle not in (0, 90, 180, 270):
+            raise ValueError("unsupported slit angle")
+        side = angle // 45
+        if np.any((panel[:, side - 1] > 0) & (panel[:, side] > 0)):
+            raise ValueError("weights bridge an open slit")
+
+
 def read_trace(path):
     frames = [json.loads(row) for row in path.read_text().splitlines()]
     assert [f["frame"] for f in frames] == list(range(len(frames)))
@@ -33,6 +58,7 @@ def blender(points):
 def stage(name, motion):
     data = np.load(OUT / f"{name}.npz")
     garment = np.load(OUT / f"{name}.skin.npz")
+    validate_cut(garment["names"], data["rest"], garment["weights"], data["pins"], garment["split"])
     matrices, _ = read_trace(OUT / f"{motion}.base")
     body = skin(data["body"], garment["body"], matrices)
     waist = skin(data["rest"], garment["weights"], matrices)

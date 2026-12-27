@@ -114,7 +114,17 @@ struct Contacts {
     legs: [Limb; 4],
     trunk: Limb,
     barrel: Option<Limb>,
+    cushion: Option<Limb>,
     ground: f32,
+}
+
+/// Rounded bench cushion in world metres. The endpoints describe the centre
+/// line across the seat, below the top by its radius.
+#[derive(Clone, Copy, Debug)]
+pub struct Cushion {
+    pub left: Vec3,
+    pub right: Vec3,
+    pub radius: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -186,6 +196,23 @@ impl Cloth {
 
     /// Moves the cloth along with the body, which has already been posed.
     pub fn update(&mut self, body: &Body, seat: Option<Seat>, ground: f32, dt: f32) {
+        self.update_seated(body, seat, None, ground, dt);
+    }
+
+    /// A bench or stool can support the panels independently of a mount.
+    pub fn update_seated(
+        &mut self,
+        body: &Body,
+        seat: Option<Seat>,
+        cushion: Option<Cushion>,
+        ground: f32,
+        dt: f32,
+    ) {
+        let cushion = cushion
+            .filter(|c| {
+                c.radius.is_finite() && c.radius > 0.0 && c.left.is_finite() && c.right.is_finite()
+            })
+            .map(|c| Limb::new(c.left, c.right, c.radius, c.radius));
         let c = cut();
         let (j, f) = (&body.joints, &body.frames);
         // Cloth hangs plumb from hips and shoulders, whichever way they lean.
@@ -239,16 +266,16 @@ impl Cloth {
         let contacts = Contacts {
             legs: [a, b, c0, d],
             barrel,
+            cushion,
             trunk,
             ground,
         };
         let gone = (0..FALLS)
             .map(|i| sewn[i].distance_squared(self.anchors[i]))
             .fold(0.0, f32::max);
-        let reset = self
-            .last
-            .is_none_or(|old| old.barrel.is_some() != barrel.is_some())
-            || gone > 0.7 * 0.7
+        let reset = self.last.is_none_or(|old| {
+            old.barrel.is_some() != barrel.is_some() || old.cushion.is_some() != cushion.is_some()
+        }) || gone > 0.7 * 0.7
             || !gone.is_finite()
             || !(0.0..=0.25).contains(&dt);
         if reset {
@@ -276,6 +303,7 @@ impl Cloth {
         self.left -= steps as f32 * STEP;
         let from = self.anchors;
         let old = self.last.unwrap_or(contacts);
+        let mut previous = old;
         for n in 1..=steps {
             let share = n as f32 / steps as f32;
             let mut swept = contacts;
@@ -285,9 +313,27 @@ impl Cloth {
                 }
                 swept.trunk = old.trunk.between(trunk, share);
                 swept.barrel = old.barrel.zip(barrel).map(|(a, b)| a.between(b, share));
+                swept.cushion = old.cushion.zip(cushion).map(|(a, b)| a.between(b, share));
                 swept.ground = old.ground + (ground - old.ground) * share;
             }
             let target = std::array::from_fn(|i| from[i].lerp(sewn[i], share));
+            // An endpoint test can miss a fast kick or a sliding cushion entirely.
+            // Project through the intervening poses before the final constraint pass.
+            for (a, b) in previous
+                .legs
+                .into_iter()
+                .zip(swept.legs)
+                .chain(previous.cushion.zip(swept.cushion))
+                .chain(previous.barrel.zip(swept.barrel))
+                .chain([(previous.trunk, swept.trunk)])
+            {
+                let travel = a.a.distance(b.a).max((a.a + a.ab).distance(b.a + b.ab));
+                let count = (travel / (a.ra + a.more.min(0.0))).ceil().min(12.0) as usize;
+                if count > 1 {
+                    self.sweep(a, b, count);
+                }
+            }
+            previous = swept;
             self.step(c, target, &hang, swept);
         }
         if steps > 0 {
@@ -295,6 +341,19 @@ impl Cloth {
         }
         for (fall, anchor) in self.at.iter_mut().zip(sewn) {
             fall[0] = anchor;
+        }
+    }
+
+    fn sweep(&mut self, from: Limb, to: Limb, count: usize) {
+        for t in 1..count {
+            let limb = from.between(to, t as f32 / count as f32);
+            let dir = (to.a - from.a).normalize_or(Vec3::Y);
+            for i in 0..FALLS {
+                for k in 1..NODES {
+                    let by = limb.push(self.at[i][k], dir);
+                    self.nudge(i, k, by);
+                }
+            }
         }
     }
 
@@ -401,7 +460,13 @@ impl Cloth {
                 let out = hang[i][3] - hang[i][0];
                 let out = out.with_y(0.0).normalize_or(Vec3::Z);
                 let trunk = (i >= SKIRTS).then_some(&contacts.trunk);
-                for limb in contacts.legs.iter().chain(&contacts.barrel).chain(trunk) {
+                for limb in contacts
+                    .legs
+                    .iter()
+                    .chain(&contacts.barrel)
+                    .chain(&contacts.cushion)
+                    .chain(trunk)
+                {
                     for k in 1..NODES {
                         self.nudge(i, k, limb.push(self.at[i][k], out));
                         let mid = (self.at[i][k] + self.at[i][k - 1]) * 0.5;
@@ -615,6 +680,35 @@ mod tests {
             assert_eq!(cloth.at, fresh.at);
             assert!(cloth.at.iter().flatten().all(|v| v.is_finite()));
         }
+    }
+
+    #[test]
+    fn sliding_cushion_and_kick_do_not_skip_the_hem() {
+        let start = Vec3::NEG_X * 0.25;
+        let end = -start;
+        let mut cloth = Cloth::default();
+        let collider = |at| Limb::new(at, at + Vec3::Y * 0.1, 0.07, 0.07);
+        assert_eq!(collider(end).push(Vec3::ZERO, Vec3::X), Vec3::ZERO);
+        cloth.sweep(collider(start), collider(end), 5);
+        assert!(cloth.at[0][3].x > 0.2);
+        assert_eq!(cloth.at[0][0], Vec3::ZERO);
+
+        let (body, mut cloth) = wears(Vec3::ZERO, None, 1.0);
+        let centre = cloth.fall(3)[3] - Vec3::Y * 0.04;
+        let cushion = Cushion {
+            left: centre - Vec3::X * 0.22,
+            right: centre + Vec3::X * 0.22,
+            radius: 0.105,
+        };
+        for _ in 0..60 {
+            cloth.update_seated(&body, None, Some(cushion), 0.0, STEP);
+        }
+        let p = cloth.fall(3)[3] - centre;
+        assert!(p.with_x(0.0).length() >= cushion.radius);
+        cloth.update(&body, None, 0.0, STEP);
+        let mut clean = Cloth::default();
+        clean.update(&body, None, 0.0, STEP);
+        assert_eq!(cloth.at, clean.at);
     }
 
     #[test]

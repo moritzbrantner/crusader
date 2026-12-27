@@ -32,3 +32,27 @@ for name, split in (("riding", (0, 180)), ("closed", ())):
     assert len(data["body"]) == len(tailor.suit.w)
     np.savez(out / f"{name}.skin.npz", cloth=piece.v, weights=piece.w, body=tailor.suit.w,
              names=body.names, joints=body.rest, split=split)
+
+# Exercise the exporter on missing controls and bad bindings using the actual cut.
+import warnings
+from fabric import validate_cut
+
+validate_cut(body.names, data["rest"], piece.w, data["pins"], split)
+invalid = piece.w.copy()
+hem = np.argmin(data["rest"][:, 1])
+invalid[hem] = 0
+invalid[hem, [body.index["skirt3.fl"], body.index["skirt3.fr"]]] = .5
+try:
+    validate_cut(body.names, data["rest"], invalid, data["pins"], (0,))
+except ValueError as error:
+    assert "slit" in str(error)
+else:
+    raise AssertionError("an open slit followed both panels")
+
+del body.index["skirt3.fr"]
+with warnings.catch_warnings(record=True) as messages:
+    warnings.simplefilter("always")
+    tailor.skirt_weights(piece)
+    assert any("fitted skin" in str(message.message) for message in messages)
+assert np.allclose(piece.w.sum(axis=1), 1)
+assert not piece.w[:, np.char.startswith(body.names, "skirt")].any()

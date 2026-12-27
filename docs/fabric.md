@@ -81,3 +81,32 @@ worst sampled tick. Each replay compares encoded snapshots including events at
 joint limits and leaves room for the second grip. Applying it on horseback led
 to a lance hitting the horse's neck during recoil. Keep the mounted drill intact
 until the whole return stroke passes `cargo run --release -p crusader-cues --example clear`.
+
+## Motion and binding checks
+
+For each baseline motion, capture both cuts before changing the solver. Save
+the traces as target/fabric/closed-MOTION.baseline and riding-MOTION.baseline.
+Keep the common MOTION.base for staging. The example also accepts swerve,
+mirror, sit, step and saddle. Stage these in the same way as stop. Use the
+same cut and motion names for the candidate. A matching .substeps file adds
+a separate trial to both reports. Remove unused trials before recomputing.
+
+The Blender reference export exercises missing controls and a weight shared
+across a slit. An incomplete rig uses the fitted surface instead of live
+columns. The comparison rejects incomplete chains, loose pins and crossed
+panels before recording. Verify the low section and split angles for a new
+pattern. The .75 m check is specific to these two cuts.
+
+In the report, peak lag is the difference in frames between maximum
+horizontal hem travel and the reference peak. Settling requires the 95th
+percentile of pelvis-relative hem steps to stay within two millimetres
+through the last twelve or more samples. Null means the recording ended
+too soon. Side and rear measurements compare horizontal hem extents.
+
+For a separate contact check, compare bench against sit. Both use the same
+body. Only bench supplies a rounded 45 cm cushion through Cloth::update_seated.
+A moving capsule samples up to twelve intervals before the normal constraint
+pass. Losing the cushion resets the panel history. This does not model a seat
+back, a full saddle mesh or guarantee clearance between the weighted columns.
+The offline moving suit has no furniture or horse. Inspect the final vertices
+against those proxies separately before adopting a seated outfit.
