@@ -26,11 +26,39 @@ pub struct Game {
     /// How far the picture is behind the battle's last tick, seconds.
     late: f32,
     dial: Dial,
+    partner: Option<(usize, Dial)>,
 }
 
 /// Whether the mouse leads a weapon rather than the view.
 fn steers(b: &Battle, flags: u32) -> bool {
     b.player().fighter().steers(flags & 3 != 0)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn controls(
+    dial: &mut Dial,
+    busy: bool,
+    yaw: f32,
+    pitch: f32,
+    x: f32,
+    y: f32,
+    flags: u32,
+    mouse: Vec2,
+) -> Controls {
+    dial.lead(mouse, busy, TICK);
+    Controls {
+        yaw,
+        pitch,
+        movement: Vec2::new(x, y).clamp_length_max(1.),
+        attack_dir: Some(AttackDir::Slash(dial.side)),
+        block_dir: Some(dial.side),
+        attack: flags & 1 != 0,
+        block: flags & 2 != 0,
+        kick: flags & 4 != 0,
+        switch_weapon: flags & 8 != 0,
+        sprint: flags & 16 != 0,
+        jump: flags & 32 != 0,
+    }
 }
 
 fn playable(class: Class) -> bool {
@@ -142,6 +170,7 @@ impl Game {
             figures: Figures::default(),
             late: 0.0,
             dial: Dial::default(),
+            partner: None,
         })
     }
 
@@ -212,6 +241,9 @@ impl Game {
     }
 
     pub fn take_over(&mut self, id: usize) -> bool {
+        if self.partner.is_some() {
+            return false;
+        }
         if self
             .battle
             .soldiers
@@ -251,6 +283,68 @@ impl Game {
         }
     }
 
+    /// Reserve a second fighter already deployed in this single-life round.
+    /// No replacement spawn, ticket or AI tick occurs when the second player joins.
+    pub fn second_player(&mut self, together: bool) -> Option<usize> {
+        let b = &mut self.battle;
+        if !self.arena || self.partner.is_some() || b.time > 0. {
+            return None;
+        }
+        let team = b.player().role.team;
+        let id = b.soldiers.iter().enumerate().position(|(index, s)| {
+            index != b.player
+                && s.vitals.alive
+                && !s.role.dummy
+                && !s.seat.human
+                && playable(s.role.class)
+                && (s.role.team == team) == together
+        })?;
+        let mut s = b.soldiers.at_mut(id);
+        s.seat.human = true;
+        s.role.is_player = true;
+        s.seat.controls.yaw = s.motion.yaw;
+        self.partner = Some((id, Dial::default()));
+        Some(id)
+    }
+
+    /// Stage the partner's input before the shared tick advances both fighters.
+    #[allow(clippy::too_many_arguments)]
+    pub fn second_input(
+        &mut self,
+        yaw: f32,
+        pitch: f32,
+        x: f32,
+        y: f32,
+        flags: u32,
+        dx: f32,
+        dy: f32,
+    ) {
+        if let Some((id, dial)) = &mut self.partner {
+            let busy = self
+                .battle
+                .soldiers
+                .at(*id)
+                .fighter()
+                .steers(flags & 3 != 0);
+            self.battle.soldiers.at_mut(*id).seat.controls =
+                controls(dial, busy, yaw, pitch, x, y, flags, Vec2::new(dx, dy));
+        }
+    }
+
+    pub fn second_view_share(&self, flags: u32) -> f32 {
+        if self.partner.as_ref().is_some_and(|(id, _)| {
+            self.battle
+                .soldiers
+                .at(*id)
+                .fighter()
+                .steers(flags & 3 != 0)
+        }) {
+            Dial::VIEW
+        } else {
+            1.
+        }
+    }
+
     /// One tick with the player's will: `mouse` is its movement since the last one in pixels.
     #[allow(clippy::too_many_arguments)]
     pub fn tick(
@@ -265,21 +359,17 @@ impl Game {
     ) {
         let b = &mut self.battle;
         let busy = steers(b, flags);
-        self.dial.lead(Vec2::new(mouse_x, mouse_y), busy, TICK);
         b.autopilot = flags & 64 != 0;
-        b.player_controls = Controls {
+        b.player_controls = controls(
+            &mut self.dial,
+            busy,
             yaw,
             pitch,
-            movement: Vec2::new(x, y).clamp_length_max(1.),
-            attack_dir: Some(AttackDir::Slash(self.dial.side)),
-            block_dir: Some(self.dial.side),
-            attack: flags & 1 != 0,
-            block: flags & 2 != 0,
-            kick: flags & 4 != 0,
-            switch_weapon: flags & 8 != 0,
-            sprint: flags & 16 != 0,
-            jump: flags & 32 != 0,
-        };
+            x,
+            y,
+            flags,
+            Vec2::new(mouse_x, mouse_y),
+        );
         let you = b.player().vitals;
         if !self.arena && !you.alive && b.time >= you.respawn_at && b.winner.is_none() {
             b.spawn_player(b.player_class, b.points.len());

@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Crusader · Split screen</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="./split-screen.css" />
+    <link rel="stylesheet" href="./couch.css" />
+  </head>
+  <body>
+    <header>
+      <a href="./">‹ Setup</a>
+      <h1>Crusader</h1>
+      <output id="result">Preparing the battlefield…</output>
+      <button id="play" disabled>Start</button>
+      <button id="again" disabled>Rematch</button>
+      <button id="help">Controls</button>
+    </header>
+    <main>
+      <canvas id="battle" aria-label="Split-screen battle"></canvas>
+      <template id="seat">
+        <section>
+          <div><strong></strong><span></span><button></button></div>
+          <aside>
+            <progress max="1" aria-label="Health"></progress><small></small>
+          </aside>
+        </section>
+      </template>
+    </main>
+    <dialog id="invite">
+      <h2></h2>
+      <p>Scan with your phone to take control.</p>
+      <div></div>
+      <form method="dialog"><button>Cancel</button></form>
+    </dialog>
+    <dialog id="keys">
+      <h2>Battle controls</h2>
+      <p>Pair a phone for either player or share the keyboard.</p>
+      <table>
+        <thead>
+          <tr>
+            <th>Action</th>
+            <th>Player 1</th>
+            <th>Player 2</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Move</td>
+            <td>W A S D</td>
+            <td>Arrows</td>
+          </tr>
+          <tr>
+            <td>Look</td>
+            <td>T F G H</td>
+            <td>I J K L</td>
+          </tr>
+          <tr>
+            <td>Strike / Guard</td>
+            <td>Q / E</td>
+            <td>U / O</td>
+          </tr>
+          <tr>
+            <td>Kick / Swap</td>
+            <td>Z / X</td>
+            <td>N / M</td>
+          </tr>
+          <tr>
+            <td>Sprint / Jump</td>
+            <td>C / V</td>
+            <td>, / .</td>
+          </tr>
+        </tbody>
+      </table>
+      <p>Hold Strike to wind up, aim with Look and release to attack.</p>
+      <form method="dialog"><button>Back</button></form>
+    </dialog>
+    <script type="module" src="./couch.js"></script>
+  </body>
+</html>

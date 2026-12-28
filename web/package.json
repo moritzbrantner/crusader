@@ -7,10 +7,12 @@
     "test": "node --test texture-layers.test.mjs && node smoke.mjs"
   },
   "dependencies": {
+    "@moritzbrantner/phone-controller": "https://codeload.github.com/moritzbrantner/phone-controller/tar.gz/e94a89a01844620a20b7527dab57f438d3d62880",
     "three": "0.188.0"
   },
   "devDependencies": {
     "esbuild": "0.28.2",
+    "playwright": "1.66.1",
     "prettier": "3.10.3"
   }
 }

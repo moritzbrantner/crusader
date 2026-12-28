@@ -1,0 +1,106 @@
+@font-face {
+  font-family: Outremer;
+  src: url(./fonts/NotoSerifDisplay-Bold.ttf);
+}
+:root {
+  --ink: #f7ecd8;
+  --base: #191817;
+  --button: #39332c;
+  --accent: #f2ca89;
+}
+[data-player="1"] {
+  --accent: #97deed;
+}
+[data-player="2"] {
+  --accent: #ffbe80;
+}
+h1,
+h2,
+strong {
+  font-family: Outremer, Georgia, serif;
+}
+header h1 {
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+header a {
+  text-decoration: none;
+}
+header {
+  border-bottom: 1px solid #806342;
+}
+main {
+  position: relative;
+  gap: 0;
+}
+#battle {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+}
+section {
+  position: relative;
+  display: block;
+  background: transparent;
+  min-width: 0;
+}
+section + section {
+  border-left: 2px solid #201b14;
+}
+section > div {
+  background: linear-gradient(#12110fe6, transparent);
+  padding-bottom: 2rem;
+}
+section span {
+  flex: 1;
+  text-shadow: 0 1px 3px black;
+}
+section button {
+  background: #151514db;
+  border: 1px solid var(--accent);
+}
+section::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 6px;
+  height: 6px;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  border: 1px solid #21180b;
+  background: white;
+}
+aside {
+  position: absolute;
+  bottom: 0;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  padding: 2rem 1rem 1rem;
+  background: linear-gradient(transparent, #0b0b09dc);
+}
+progress {
+  accent-color: var(--accent);
+  width: 40%;
+  height: 0.9rem;
+}
+small {
+  text-shadow: 0 1px 3px black;
+}
+@media (max-aspect-ratio: 6/5) {
+  section + section {
+    border-left: 0;
+  }
+}
+@media (max-width: 760px) {
+  header h1 {
+    display: none;
+  }
+  header output {
+    order: 1;
+    flex-basis: 100%;
+  }
+}
