@@ -87,3 +87,74 @@ for (let i = 0; i < 10; i++) {
   assert.ok(paused.pose(0.1, ...eye, 120).every(Number.isFinite));
 }
 paused.free();
+
+for (const together of [false, true]) {
+  const g = new Game(
+    0,
+    knight,
+    mamluk,
+    together ? 1 : 0,
+    together ? 2 : 1,
+    15,
+    false,
+    0.55,
+    true,
+    21,
+  );
+  const partner = g.second_player(together);
+  assert.notEqual(partner, undefined);
+  assert.equal(g.second_player(together), undefined);
+  const start = JSON.parse(g.frame(0));
+  const me = start.me;
+  assert.notEqual(me, partner);
+  assert.equal(start.actors[partner].team === start.actors[me].team, together);
+  for (let i = 0; i < 24; i++) {
+    g.second_input(start.actors[partner].yaw, 0, 1, 0, 2, 0, 0);
+    g.tick(start.actors[me].yaw, 0, 0, 0, 0, 0, 0);
+  }
+  const end = JSON.parse(g.frame(0));
+  assert.ok(Math.abs(end.time - 0.4) < 0.001);
+  assert.equal(end.actors[partner].action, "guard");
+  assert.equal(end.actors[me].action, "idle");
+  assert.notDeepEqual(end.actors[partner].p, start.actors[partner].p);
+  assert.equal(end.actors[me].speed, 0);
+  g.free();
+}
+const conquest = new Game(0, knight, mamluk, 1, 2, 7, false, 0.55, false, 21);
+assert.equal(conquest.second_player(true), undefined);
+conquest.free();
+console.log("Split-screen duel and co-op verified in the shipping WASM.");
+
+// Either seat can finish the same duel with a series of held and released strikes.
+for (const secondAttacks of [false, true]) {
+  const g = new Game(0, knight, mamluk, 0, 1, 2, false, 0.55, true, 21);
+  const partner = g.second_player(false);
+  let frame = JSON.parse(g.frame(0));
+  const firstYaw = frame.actors[frame.me].yaw;
+  const secondYaw = frame.actors[partner].yaw;
+  const winningTeam = frame.actors[secondAttacks ? partner : frame.me].team;
+  for (let tick = 0; tick < 720 && frame.winner === null; tick++) {
+    const strike = tick % 65 < 24 ? 1 : 0;
+    g.second_input(
+      secondYaw,
+      0,
+      0,
+      secondAttacks ? 1 : 0,
+      secondAttacks ? strike : 0,
+      0,
+      0,
+    );
+    g.tick(
+      firstYaw,
+      0,
+      0,
+      secondAttacks ? 0 : 1,
+      secondAttacks ? 0 : strike,
+      0,
+      0,
+    );
+    frame = JSON.parse(g.frame(0));
+  }
+  assert.equal(frame.winner, winningTeam);
+  g.free();
+}

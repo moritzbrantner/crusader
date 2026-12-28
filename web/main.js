@@ -1,3 +1,4 @@
+import { hear, MAILED } from "./combat-sounds.js";
 import * as T from "three";
 import init, { Game, options } from "./wasm/crusader_web.js";
 import { Soundscape } from "./audio.js";
@@ -35,75 +36,9 @@ let ready = false,
   cameraMode = 0,
   lastLife = true;
 const audio = new Soundscape("sounds/");
-const HEAVY = ["GreatSword", "BeardedAxe", "Lance"],
-  MAILED = ["Knight", "Templar", "Hospitaller", "Sergeant", "Mamluk", "Ghulam"];
 const sound = (cue, how) => {
   if (!menu) audio.play(cue, how);
 };
-/** What a simulation event sounds like: a few layers, louder when it is the player's own. */
-function hear([kind, at, by, on, a, b, c]) {
-  const mine = by === state.me || on === state.me,
-    gain = mine ? 1 : 0.7;
-  const say = (cue, more = 1, delay = 0) =>
-    sound(cue, { at: at ?? undefined, gain: gain * more, delay });
-  switch (kind) {
-    case "swing":
-      say(a ? "swing-heavy" : "swing");
-      if (Math.random() < (mine ? 0.55 : 0.3)) say("effort", 0.8);
-      break;
-    case "hit": {
-      if (c) say("arrow-flesh");
-      else {
-        const from = state.actors[by],
-          mailed = MAILED.includes(classes[on]);
-        if (from && HEAVY.includes(from.weapon)) say("hit-heavy");
-        say(
-          b === "Head"
-            ? "hit-head"
-            : b === "Horse" || !mailed
-              ? "hit-flesh"
-              : "hit-mail",
-        );
-      }
-      if (b === "Horse") say("horse", 0.8);
-      else if (a > 12) say("pain", 0.85, 0.05);
-      break;
-    }
-    case "block":
-      say(a ? "block-shield" : "block-steel");
-      break;
-    case "broken":
-      say(a ? "block-shield" : "block-steel");
-      say("shield-break", 0.7);
-      break;
-    case "stuck":
-      say(a ? "arrow-shield" : "arrow-ground");
-      break;
-    case "shot":
-      say(a ? "crossbow-loose" : "bow-loose");
-      break;
-    case "death":
-      say("death");
-      break;
-    case "captured":
-      if (by !== null) sound(by === state.team ? "captured" : "lost");
-      break;
-    case "wave":
-      if (by === state.team) sound("horn", { gain: 0.5 });
-      break;
-    default: {
-      const cue = {
-        parry: "parry",
-        kick: "kick",
-        clang: "clang",
-        shieldbreak: "shield-break",
-        impact: "stone-impact",
-        thrown: "horse",
-      }[kind];
-      if (cue) say(cue);
-    }
-  }
-}
 /** Boots and hooves near the listener. */
 let hoofs = 0;
 function footfalls(dt) {
@@ -199,7 +134,8 @@ function setMode(isArena) {
   arena = isArena;
   $("arena").classList.toggle("selected", arena);
   $("battle").classList.toggle("selected", !arena);
-  for (const id of ["presets", "rules", "rival", "behaviour"]) show(id, arena);
+  for (const id of ["presets", "rules", "rival", "behaviour", "split"])
+    show(id, arena);
   for (const id of ["objective", "bannerInfo"]) show(id, !arena);
   text("play", arena ? "Enter the ring" : "To battle");
 }
@@ -463,6 +399,16 @@ function look(dx, dy) {
   mouse.y += dy;
 }
 function bind() {
+  for (const button of document.querySelectorAll("[data-match]")) {
+    button.onclick = () => {
+      const match = new URL("./couch.html", location.href);
+      match.searchParams.set("mode", button.dataset.match);
+      for (const key of ["map", "fighter", "enemy", "skill", "distance"])
+        match.searchParams.set(key, $(key).value);
+      match.searchParams.set("light", $("light").selectedIndex);
+      location.assign(match);
+    };
+  }
   $("arena").onclick = () => {
     setMode(true);
     preview();
@@ -649,7 +595,7 @@ function step(dt) {
   for (const event of state.events) {
     const [kind, , attacker, victim, damage, part] = event;
     const involved = attacker === state.me || victim === state.me;
-    hear(event);
+    hear(event, state, classes, sound);
     if (involved && ["hit", "parry", "block", "broken"].includes(kind)) {
       const taken = victim === state.me;
       message(
