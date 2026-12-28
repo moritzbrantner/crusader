@@ -139,6 +139,7 @@ impl Battle {
             yaw,
             prev_yaw: yaw,
             pitch: 0.0,
+            held: 0,
             ..*s.motion
         };
         *s.vitals = Vitals {

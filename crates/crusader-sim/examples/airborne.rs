@@ -16,7 +16,9 @@
 //!
 //! An episode is reported when a soldier has been off the ground for more than 1.5 s and his feet
 //! kept within 0.5 m of height during the last second (he hangs), or for more than 4 s whatever
-//! he does. A jump lasts about 0.53 s and is none.
+//! he does. A jump lasts about 0.53 s and is none. Ground is what the physics calls ground: a man
+//! whom something else holds, and who stands on it by the battle's rule (`Motion::held`), is off
+//! the ground here, and his seconds are counted apart as "standing held".
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -378,6 +380,8 @@ struct Sums {
     lived: [u64; 2],
     air: [u64; 2],
     hung: [u64; 2],
+    /// Ticks of those off the ground who stand on what holds them, bots then people.
+    held: [u64; 2],
     /// Airborne spells by how long they lasted, bots then people.
     spells: [[u32; 7]; 2],
     jumps: u32,
@@ -405,6 +409,7 @@ impl Sums {
             self.lived[k] += o.lived[k];
             self.air[k] += o.air[k];
             self.hung[k] += o.hung[k];
+            self.held[k] += o.held[k];
             for (a, b) in self.spells[k].iter_mut().zip(o.spells[k]) {
                 *a += b;
             }
@@ -727,7 +732,9 @@ fn fight(map: MapId, seed: u64, setup: &Setup) -> Report {
         for (i, t) in tracks.iter_mut().enumerate() {
             let s = b.soldiers.at(i);
             let (alive, pos) = (s.vitals.alive, s.motion.pos);
-            let (grounded, person) = (s.motion.grounded, s.seat.human);
+            // He stands on what holds him: that is no ground.
+            let stands = s.motion.grounded && s.motion.held > 0;
+            let (grounded, person) = (s.motion.grounded && !stands, s.seat.human);
             let who = usize::from(person);
             if let Some((ids, from, to)) = &setup.trace
                 && ids.contains(&i)
@@ -740,7 +747,13 @@ fn fight(map: MapId, seed: u64, setup: &Setup) -> Report {
                 println!(
                     "{tick} #{i} {} {} pos {:.3} {:.3} {:.3} vel {:.2} {:.2} {:.2} over {:.3} yaw {:.2} wish {:.1} {:.1}{}{} {}{}",
                     if alive { "alive" } else { "dead" },
-                    if grounded { "ground" } else { "air" },
+                    if grounded {
+                        "ground"
+                    } else if stands {
+                        "held"
+                    } else {
+                        "air"
+                    },
                     pos.x,
                     pos.y,
                     pos.z,
@@ -812,6 +825,7 @@ fn fight(map: MapId, seed: u64, setup: &Setup) -> Report {
             }
             t.air += 1;
             sums.air[who] += 1;
+            sums.held[who] += u64::from(stands);
             t.low = t.low.min(pos.y);
             t.high = t.high.max(pos.y);
             t.level += Vec2::new(pos.x - t.last.x, pos.z - t.last.z).length();
@@ -980,13 +994,15 @@ fn totals(name: &str, s: &Sums, episodes: &[&Episode]) {
     let seconds = |ticks: u64| ticks as f64 * f64::from(TICK);
     let hanging = episodes.iter().filter(|e| e.hung > 0).count();
     println!(
-        "{name:<10} {:>2} battles {:>5.1} min | soldier-s bots {:>8.0} people {:>7.0} | in the air {:>7.1} {:>7.1} | hanging {:>7.1} {:>7.1} | episodes {:>3} hanging, {:>3} only long | longest {:>6.2} s | jumps {:>5} | under terrain {:>5.1} s | no capsule {} | over {FLUNG} m/s {:>6.1} {:>6.1}, {:>6.1} of it on the edge, fastest {:>6.0} m/s | spells of over 5 s at that speed: {} slowed down, {} died, {} lasted to the end, longest {:.0} s | {:.0} s to run",
+        "{name:<10} {:>2} battles {:>5.1} min | soldier-s bots {:>8.0} people {:>7.0} | in the air {:>7.1} {:>7.1} | standing held {:>6.1} {:>6.1} | hanging {:>7.1} {:>7.1} | episodes {:>3} hanging, {:>3} only long | longest {:>6.2} s | jumps {:>5} | under terrain {:>5.1} s | no capsule {} | over {FLUNG} m/s {:>6.1} {:>6.1}, {:>6.1} of it on the edge, fastest {:>6.0} m/s | spells of over 5 s at that speed: {} slowed down, {} died, {} lasted to the end, longest {:.0} s | {:.0} s to run",
         s.battles,
         seconds(s.ticks) / 60.0,
         seconds(s.lived[0]),
         seconds(s.lived[1]),
         seconds(s.air[0]),
         seconds(s.air[1]),
+        seconds(s.held[0]),
+        seconds(s.held[1]),
         seconds(s.hung[0]),
         seconds(s.hung[1]),
         hanging,

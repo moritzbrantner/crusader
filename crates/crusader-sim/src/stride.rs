@@ -54,8 +54,6 @@ pub(crate) struct Stride {
     pub far: bool,
     /// Ticks until it stands where its capsule does.
     pub left: u32,
-    /// Ticks in a row that something it does not stand on has kept it from falling.
-    pub held: u8,
 }
 
 /// How the last tick moved the living.

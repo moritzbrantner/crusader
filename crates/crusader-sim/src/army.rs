@@ -47,6 +47,8 @@ pub struct Motion {
     pub prev_yaw: f32,
     pub pitch: f32,
     pub grounded: bool,
+    /// Ticks in a row that something the physics calls no ground has kept him from falling.
+    pub held: u8,
     /// Gait phase in cycles, advanced by distance walked.
     pub gait: f32,
 }
@@ -303,6 +305,7 @@ impl Army {
                         prev_yaw: 0.0,
                         pitch: 0.0,
                         grounded: true,
+                        held: 0,
                         gait: 0.0,
                     },
                     Vitals {

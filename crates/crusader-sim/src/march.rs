@@ -22,6 +22,9 @@ const STILL: f32 = 5e-4;
 const HELD: u8 = 12;
 /// This far beyond the battlefield's edge, or under its ground, nobody got on his feet, metres.
 const LOST: f32 = 2.0;
+/// How fast whoever was pushed over the battlefield's edge is brought back, m/s: a walk, and more
+/// than one man or horse pushes him by.
+const BACK: f32 = 3.0;
 
 /// The room a man afoot keeps to a foe and to a friend, metres, and how fast he gives way at most
 /// to keep it, m/s: nearer than that nobody can swing a weapon without having it in the other.
@@ -93,7 +96,7 @@ impl Battle {
             };
             let (mut step, target) = intend(&mut s, away, dt, &mut self.events);
             // A ledge is stepped onto from the ground, not from whatever else carries him.
-            step.grounded &= s.stride.held == 0;
+            step.grounded &= s.motion.held == 0;
             if s.stride.left > 0 {
                 batch.paces.striding += 1;
                 continue;
@@ -109,7 +112,7 @@ impl Battle {
                 batch.paces.near += 1;
             } else if (self.ticks + u64::from(step.id)).is_multiple_of(u64::from(STRIDE))
                 && m.grounded
-                && s.stride.held == 0
+                && m.held == 0
                 && m.vel.y <= 0.0
                 // Somebody flung faster than any horse is out of his own control.
                 && Vec2::new(m.vel.x, m.vel.z).length() < GALLOP * 1.01
@@ -125,7 +128,8 @@ impl Battle {
             } else {
                 batch.paces.far_full += 1;
             }
-            step.desired = within(self.spec.play_half, s.motion.pos, step.desired);
+            let back = BACK * dt * step.ticks as f32;
+            step.desired = within(self.spec.play_half, back, s.motion.pos, step.desired);
             batch.steps.push(step);
         }
         self.physics
@@ -150,7 +154,6 @@ impl Battle {
                 if pos.x.abs().max(pos.z.abs()) > half
                     || pos.y < self.terrain.height(pos.x, pos.z) - LOST
                 {
-                    s.stride.held = 0;
                     lost.push(id as usize);
                     continue;
                 }
@@ -195,16 +198,18 @@ impl Battle {
         let feet = self.free_ground(inside, radius);
         let mut s = self.soldiers.at_mut(i);
         s.motion.pos = feet;
+        s.motion.prev_pos = feet;
         s.motion.vel = Vec3::ZERO;
         s.motion.grounded = false;
+        s.motion.held = 0;
         self.physics.place_soldier(id, feet);
     }
 }
 
 /// The part of a move from `pos` that stays on a battlefield `half` wide to each side. Whoever was
-/// pushed over its edge walks back in.
-fn within(half: f32, pos: Vec3, desired: Vec3) -> Vec3 {
-    let keep = |at: f32, by: f32| by.clamp(-half - at, half - at);
+/// pushed over its edge comes back in by `back` a move at least.
+fn within(half: f32, back: f32, pos: Vec3, desired: Vec3) -> Vec3 {
+    let keep = |at: f32, by: f32| by.max((-half - at).min(back)).min((half - at).max(-back));
     Vec3::new(keep(pos.x, desired.x), desired.y, keep(pos.z, desired.z))
 }
 
@@ -332,12 +337,8 @@ fn settle(s: &mut MarchItem, step: &Step, o: &MoveOutcome, dt: f32) {
     let m = &mut *s.motion;
     m.pos = o.feet;
     let held = !o.grounded && step.desired.y < -STILL && o.walked.y > -STILL;
-    s.stride.held = if held {
-        s.stride.held.saturating_add(1)
-    } else {
-        0
-    };
-    m.grounded = o.grounded || s.stride.held >= HELD;
+    m.held = if held { m.held.saturating_add(1) } else { 0 };
+    m.grounded = o.grounded || m.held >= HELD;
     let actual = o.walked / dt;
     // What stops a fall or a leap takes its speed: he goes on from the speed he had left.
     m.vel.y = if m.grounded && m.vel.y < 0.0 {
