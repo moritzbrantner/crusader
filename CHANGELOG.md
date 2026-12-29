@@ -8,6 +8,10 @@
   built like the real ones and work: the arm throws, the sling lets go, the weight swings and the
   windlass winds it down again, in the browser as well. The far hills are worn into spurs and
   gullies instead of straight pleats.
+- City walls, towers and keeps on the desktop are laid in courses of varying height that never
+  repeat, on a battered foot of large blocks, with dressed corners, ledges, loops, windows, breast
+  walls on corbels and merlons. Gates have a pointed arch, a raised portcullis and a box
+  machicolation, besieged walls carry timber hoardings, and a breach shows the rubble core.
 - One combat: the greybox had rules, weapons, bots, archers and horses of its own beside the
   battles'. It now is a small battle, with a slider for every rule, and the battles have what was
   only tried there: a slash held longer lands harder, one let go can still be led round a little,

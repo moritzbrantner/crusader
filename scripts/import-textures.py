@@ -27,9 +27,6 @@ SETS = {
     "grass": ("forrest-ground-01", 1024),
     "drygrass": ("forest-leaves-02", 1024),
     "mud": ("brown-mud-02", 1024),
-    "boulder": ("rock-boulder-dry", 1024),
-    "ashlar": ("japanese-stone-wall", 1024),
-    "rubble": ("broken-wall", 1024),
     "planks": ("old-planks-02", 512),
     "tiles": ("stone-tiles-02", 512),
 }

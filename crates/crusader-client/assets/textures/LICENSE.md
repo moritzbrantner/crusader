@@ -8,8 +8,5 @@ canonical sets by scripts/import-textures.py:
 - grass: forrest-ground-01
 - drygrass: forest-leaves-02
 - mud: brown-mud-02
-- boulder: rock-boulder-dry
-- ashlar: japanese-stone-wall
-- rubble: broken-wall
 - planks: old-planks-02
 - tiles: stone-tiles-02

@@ -1133,6 +1133,158 @@ def merlon_basalt(p, lod):
     p.box((1.06, 0.14, 0.66), (0, 1.03, 0), layer="basalt", tint=(1.5, 1.44, 1.34), bevel=0.03 if lod == 0 else 0)
 
 
+# ---- fortification -------------------------------------------------------------------------
+def hewn(p, size, at, layer="plaster", tint=STONE, bevel=0.03, wear=0.011):
+    """A dressed block whose edges have been knocked about."""
+    first = len(p.v)
+    p.box(size, at, layer=layer, tint=tuple(t * p.u(0.92, 1.07) for t in tint), bevel=bevel)
+    for k in range(first, len(p.v)):
+        p.v[k] += Vector((p.u(-wear, wear), p.u(-wear, wear), p.u(-wear, wear)))
+
+
+def moulding(p, profile, x0, x1, layer="plaster", tint=STONE, chamfer=0.0, caps=False):
+    """A profile of (out, up) points drawn along x, facing +z, its ends eased."""
+    n = len(profile)
+    verts, faces, run = [], [], [0.0]
+    for (z0, y0), (z1, y1) in zip(profile, profile[1:]):
+        run.append(run[-1] + math.hypot(z1 - z0, y1 - y0))
+    xs = [x0, x0 + chamfer, x1 - chamfer, x1] if chamfer else [x0, x1]
+    for x in xs:
+        ease = 0.75 if chamfer and x in (x0, x1) else 1.0
+        verts += [(x, y, z * ease) for z, y in profile]
+    ou = p.u(0, 5)
+    for i in range(len(xs) - 1):
+        for k in range(n - 1):
+            a, b = i * n + k, (i + 1) * n + k
+            faces.append(([a, b, b + 1, a + 1], [(xs[i] + ou, run[k]), (xs[i + 1] + ou, run[k]), (xs[i + 1] + ou, run[k + 1]), (xs[i] + ou, run[k + 1])]))
+    if caps:
+        for i, order in ((0, 1), (len(xs) - 1, -1)):
+            idx = [i * n + k for k in range(n)][::-order]
+            faces.append((idx, [(verts[j][2] + ou, verts[j][1]) for j in idx]))
+    p.add(verts, faces, layer, tint)
+
+
+def quoin(p, lod):
+    """A corner stone, the wall's corner at the origin: it shows to +x and +z, long along x."""
+    hewn(p, (0.68, 0.44, 0.36), (-0.32, 0.225, -0.16))
+
+
+for i in range(3):
+    def make(p, lod):
+        quoin(p, lod)
+    make.__name__ = f"quoin{i}"
+    piece(1, ground=False, reach=0.3)(make)
+
+
+@piece(1, ground=False, reach=0.4)
+def string_slab(p, lod):
+    """A length of string course, 1.2 m, its back on z = 0 and its top at y = 0."""
+    t = tuple(c * p.u(0.95, 1.05) for c in STONE)
+    moulding(p, [(0, -0.25), (0.04, -0.24), (0.075, -0.17), (0.14, -0.13), (0.155, -0.03), (0.13, 0.0), (0, 0.004)], -0.596, 0.596, tint=t, chamfer=0.02)
+
+
+@piece(2, ground=False, reach=0.6)
+def corbel(p, lod):
+    """A two-stepped bracket under a parapet, 0.45 m out, its top at y = 0."""
+    profile = [(0, -0.74), (0.1, -0.71), (0.2, -0.6), (0.225, -0.42), (0.3, -0.4), (0.4, -0.3), (0.45, -0.14), (0.45, 0.0)] if lod == 0 else [(0, -0.72), (0.24, -0.42), (0.45, -0.1), (0.45, 0.0)]
+    moulding(p, profile, -0.14, 0.14, chamfer=0.015 if lod == 0 else 0.0, caps=True)
+
+
+@piece(1, ground=False, reach=0.5)
+def voussoir(p, lod):
+    """A stone of an arch: 0.42 m along its curve, 0.5 m deep above it, 0.12 m before the wall."""
+    first = len(p.v)
+    hewn(p, (0.41, 0.5, 0.42), (0, 0.25, -0.09), bevel=0.028)
+    for k in range(first, len(p.v)):
+        p.v[k].x *= 0.94 + 0.12 * p.v[k].y / 0.5
+
+
+@piece(2, ground=False, reach=0.8)
+def brattice(p, lod):
+    """A box machicolation over a gate, 2.6 m wide: three pairs of brackets, a wall to the breast
+    and higher, open below. Its back lies on z = 0, its floor at y = 0."""
+    fine = lod == 0
+    for x in (-1.16, -0.4, 0.4, 1.16):
+        for z, y, d in ((0.0, -0.62, 0.42), (0.0, -0.3, 0.78)):
+            moulding(p, [(z, y - 0.3), (d * 0.55, y - 0.26), (d * 0.92, y - 0.1), (d, y), (d, y + 0.31), (0, y + 0.31)], x - 0.14, x + 0.14, chamfer=0.015 if fine else 0.0, caps=True)
+    p.box((2.6, 1.7, 0.26), (0, 0.85, 0.74), layer="smallstone", bevel=0.02)
+    for s in (-1, 1):
+        p.box((0.26, 1.7, 0.62), (s * 1.17, 0.85, 0.31), layer="smallstone", bevel=0.02)
+    # Splayed loops, the middle one longer.
+    for x, h in ((-0.68, 0.7), (0.0, 0.95), (0.68, 0.7)):
+        for s in (-1, 1):
+            hewn(p, (0.15, h, 0.06), (x + s * 0.12, 0.88, 0.875), bevel=0.012 if fine else 0, wear=0.004)
+        p.box((0.1, h, 0.02), (x, 0.88, 0.868), layer="roof", tint=(0.04, 0.035, 0.03), bevel=0)
+    for x0 in (-1.33, -0.44, 0.45):
+        moulding(p, [(0.86, 1.64), (0.94, 1.7), (0.94, 1.8), (0.74, 1.93), (0.52, 1.8), (0.52, 1.7)], x0, x0 + 0.87, chamfer=0.015 if fine else 0.0, caps=True)
+    # A roof of slabs back to the wall.
+    p.box((2.5, 0.12, 0.78), (0, 1.78, 0.32), Euler((0.16, 0, 0)), layer="roof", tint=STONE)
+
+
+@piece(3, ground=False, reach=1.0)
+def hoarding(p, lod):
+    """A timber gallery hung outside a wall's top, 3 m long: beams through the wall, struts from
+    below, a floor with gaps to drop stones through, a boarded breast with loops, wet hides against
+    fire and a shingled lean-to roof. Its back lies on z = 0, its floor at y = 0."""
+    q = min(lod, 1)
+    A, B = (0.86, 0.77, 0.64), (0.7, 0.6, 0.49)
+    for x in (-1.44, -0.48, 0.48, 1.44) if lod < 2 else (-1.4, 1.4):
+        p.beam((x, -0.1, -0.35), (x, -0.1, 1.42), 0.15, tint=A)
+        p.beam((x, -1.35, 0.0), (x, -0.16, 1.12), 0.12, tint=B)
+        p.beam((x, -0.05, 1.27), (x, 2.05, 1.27), 0.13, tint=A)
+        p.beam((x, 2.78, -0.42), (x, 1.93, 1.62), 0.1, tint=B)
+    p.beam((-1.5, -1.35, 0.05), (1.5, -1.35, 0.05), 0.13, tint=B)
+    p.beam((-1.5, 2.08, 1.27), (1.5, 2.08, 1.27), 0.13, tint=A)
+    # Boards, the breast of them in two heights round the loops.
+    for k in range(5 if q == 0 else 1):
+        w = 0.2 if q == 0 else 1.2
+        p.box((3.0, 0.045, w), (0, 0.0, 0.18 + k * 0.235 if q == 0 else 0.68), layer="planks", tint=(p.u(0.8, 1.0), p.u(0.75, 0.92), 0.78), bevel=0.006 if q == 0 else 0)
+    n = 15 if q == 0 else 3
+    for k in range(n):
+        w = 3.0 / n
+        x = -1.5 + (k + 0.5) * w
+        t = p.u(0.82, 1.08)
+        tint = (t, t * 0.94, t * 0.86)
+        if q == 0 and k % 5 == 2:
+            p.box((w - 0.012, 0.95, 0.04), (x, 0.47, 1.355), layer="planks", tint=tint, bevel=0.006)
+            p.box((w - 0.012, 0.42, 0.04), (x, 1.81, 1.355), layer="planks", tint=tint, bevel=0.006)
+        else:
+            y = p.u(-0.05, 0.03) if q == 0 else 0
+            p.box((w - 0.012, 2.05, 0.04), (x, 1.0 + y, 1.355), layer="planks", tint=tint, bevel=0.006 if q == 0 else 0)
+    for x, w in ((-0.95, 0.7), (0.55, 0.85)) if lod < 2 else ():
+        f = lambda u, v, x=x, w=w: (x + (u - 0.5) * w * (1 - 0.12 * math.sin(v * 5)), 1.0 - (0.9 + 0.12 * math.sin(u * 7)) * v, 1.40 + 0.02 * math.sin(u * 9 + v * 4))
+        p.sheet(f, 6 if q == 0 else 2, 5 if q == 0 else 2, "bark", (0.62, 0.44, 0.32), flip=True)
+    rows = 6 if q == 0 else 1
+    for k in range(rows):
+        a, b = k / rows, (k + 1.25) / rows if q == 0 else 1
+        z0, z1 = -0.5 + 2.2 * a, -0.5 + 2.2 * b
+        y0, y1 = 2.9 - 0.93 * a + 0.03, 2.9 - 0.93 * b + 0.05
+        m = 10 if q == 0 else 1
+        for i in range(m):
+            w = 3.06 / m
+            x = -1.53 + (i + 0.5) * w
+            j = p.u(-0.02, 0.02) if q == 0 else 0
+            t = p.u(0.7, 1.0)
+            d = Vector((0, y1 - y0 + j * 0.3, z1 - z0))
+            c = Vector((x, (y0 + y1) / 2, (z0 + z1) / 2 + j))
+            p.beam(c - d / 2, c + d / 2, w - 0.012, 0.03, layer="planks", tint=(t, t * 0.95, t * 0.9), bevel=0.005 if q == 0 else 0)
+
+
+@piece(2, ground=False, reach=0.8)
+def portcullis(p, lod):
+    """The foot of a raised portcullis, 7 × 2.4 m, its iron points at y = 0."""
+    for k in range(18):
+        x = -3.4 + k * 0.4
+        p.beam((x, 0.12, 0), (x, 2.4, 0), 0.13, 0.1, tint=(0.62, 0.54, 0.45), bevel=0.012 if lod == 0 else 0)
+        if lod == 0:
+            p.tube([(x, 0.3, 0), (x, 0.14, 0), (x, 0.0, 0)], [0.085, 0.075, 0.004], 4, "iron", (0.9, 0.85, 0.8), caps=False)
+    for y in (0.55, 1.15, 1.75, 2.3):
+        for z in (-0.08, 0.08):
+            p.beam((-3.5, y, z), (3.5, y, z), 0.11, 0.06, tint=(0.7, 0.6, 0.5), bevel=0.01 if lod == 0 else 0)
+        for k in range(18 if lod == 0 else 0):
+            lathe_ball(p, (-3.4 + k * 0.4, y, 0.115), 0.028, tint=(1, 0.95, 0.9), sides=5)
+
+
 @piece(2, ground=False, reach=0.4)
 def finial(p, lod):
     """The gilt spindle on a dome."""

@@ -15,7 +15,8 @@ battlefields of the Levant.
 | ![Sergeants and spearmen meet shield to shield, in the browser](docs/screenshots/melee.jpg) | ![Templars charge horse archers, in the browser](docs/screenshots/browser-cavalry.jpg) |
 | ![A horse archer and a Templar before the line](docs/screenshots/cav.jpg) | ![Every class in line](docs/screenshots/lineup.jpg) |
 | ![The walled harbour city of Acre at sunset](docs/screenshots/city.jpg) | ![The main menu over a live battle](docs/screenshots/menu.jpg) |
-| ![Jaffa loading briefing](docs/screenshots/loading.jpg) | ![A mangonel before the walls of Beirut](docs/screenshots/siege.jpg) |
+| ![A gate of Beirut](docs/screenshots/gate.jpg) | ![A mangonel before the walls of Beirut](docs/screenshots/siege.jpg) |
+| ![Jaffa loading briefing](docs/screenshots/loading.jpg) | |
 
 Built on the owner's stack:
 

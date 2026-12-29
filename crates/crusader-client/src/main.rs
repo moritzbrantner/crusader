@@ -32,6 +32,7 @@ mod hud;
 mod input;
 mod kit;
 mod lobby;
+mod masonry;
 mod menu;
 mod mesh;
 mod net;

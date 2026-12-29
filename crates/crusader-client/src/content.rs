@@ -14,11 +14,6 @@ use crate::textures::Library;
 
 pub struct Materials {
     pub terrain: MaterialId,
-    pub ashlar: MaterialId,
-    pub basalt: MaterialId,
-    pub plaster: MaterialId,
-    pub mudbrick: MaterialId,
-    pub rubble: MaterialId,
     /// Lead sheeting over a great dome.
     pub lead: MaterialId,
     pub wood: MaterialId,
@@ -35,7 +30,7 @@ pub struct Materials {
     pub arms: crate::heraldry::Arms,
 }
 
-fn triplanar(tile: f32) -> Option<Sampling> {
+pub fn triplanar(tile: f32) -> Option<Sampling> {
     Some(Sampling {
         mapping: Mapping::Triplanar {
             metres_per_tile: tile,
@@ -118,26 +113,6 @@ impl Materials {
         Self {
             arms,
             terrain,
-            ashlar: m(
-                world,
-                textured(lib, "ashlar", Vec3::new(1.05, 0.88, 0.66), 3.2, 0.85),
-            ),
-            basalt: m(
-                world,
-                textured(lib, "ashlar", Vec3::new(0.33, 0.31, 0.30), 3.0, 0.8),
-            ),
-            plaster: m(
-                world,
-                textured(lib, "boulder", Vec3::new(1.15, 1.08, 0.95), 4.0, 0.9),
-            ),
-            mudbrick: m(
-                world,
-                textured(lib, "rubble", Vec3::new(0.95, 0.72, 0.52), 3.0, 0.95),
-            ),
-            rubble: m(
-                world,
-                textured(lib, "rubble", Vec3::new(1.0, 0.9, 0.75), 2.5, 0.9),
-            ),
             lead: m(
                 world,
                 StandardMaterial {
