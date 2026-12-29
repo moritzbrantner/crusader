@@ -55,7 +55,7 @@ window.shot = (o) => {
       !!o.arena,
       21,
     );
-    state = JSON.parse(game.frame());
+    state = JSON.parse(game.frame(0));
     field = window.field = new Field(game, state, assets);
     key = want;
   }
@@ -70,7 +70,7 @@ window.shot = (o) => {
   camera.lookAt(at(o.look));
   if (o.play)
     for (let i = 0; i < o.play * 60; i++) game.tick(0, 0, 0, 0, 64, 0);
-  state = JSON.parse(game.frame());
+  state = JSON.parse(game.frame(0));
   if (o.time !== undefined) state.time = o.time;
   if (o.empty) state.actors = state.actors.map(() => null);
   for (const [kind, p, d, s] of o.emit ?? []) {

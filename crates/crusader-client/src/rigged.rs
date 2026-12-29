@@ -33,7 +33,7 @@ pub struct Trs {
 }
 
 impl Trs {
-    fn read(node: &Value) -> Self {
+    pub fn read(node: &Value) -> Self {
         Self {
             t: floats(&node["translation"]).map_or(Vec3::ZERO, Vec3::from_array),
             r: floats(&node["rotation"]).map_or(Quat::IDENTITY, Quat::from_array),
@@ -41,7 +41,7 @@ impl Trs {
         }
     }
 
-    fn matrix(&self) -> Mat4 {
+    pub fn matrix(&self) -> Mat4 {
         Mat4::from_scale_rotation_translation(self.s, self.r, self.t)
     }
 
@@ -147,15 +147,7 @@ pub struct Model {
 impl Model {
     /// Reads a binary glTF whose skinned meshes share one skeleton.
     pub fn read(glb: &[u8]) -> Result<Self, String> {
-        let chunk = |at: usize| -> Option<&[u8]> {
-            let length = u32::from_le_bytes(glb.get(at..at + 4)?.try_into().ok()?) as usize;
-            glb.get(at + 8..at + 8 + length)
-        };
-        let text = chunk(12).ok_or("not a binary glTF")?;
-        let mut json: Value = serde_json::from_slice(text).map_err(|e| e.to_string())?;
-        let mut buffers = vec![chunk(20 + text.len()).unwrap_or_default().to_vec()];
-        buffers.resize_with(list(&json["buffers"]).len().max(1), Vec::new);
-        packed::decode_views(&mut json, &mut buffers)?;
+        let (json, buffers) = packed::open(glb)?;
         let numbers = |accessor: &Value| {
             let accessor = index(accessor).ok_or("a missing accessor")?;
             packed::numbers(&json, &buffers, accessor)

@@ -19,42 +19,86 @@ fn noise(field: &Lattice, p: Vec2) -> f32 {
     simplex2(field, p.x as f64, p.y as f64) as f32
 }
 
+const ROCK: Lattice = Lattice::new(0x5ca1_d17e);
+
+/// How far a range stands up at `p`, and its relief: 1 on a crest, 0 in a gully. Crests wander
+/// and break up into spurs, finer ones only where the coarser stand high, as rain cuts them.
+fn ranges(p: Vec2) -> (f32, f32) {
+    let bend = Vec2::new(noise(&ROCK, p / 230.), noise(&ROCK, p.perp() / 230. + 7.3)) * 34.;
+    let p = p + bend;
+    let massif = (0.52 + 0.48 * noise(&ROCK, p / 390.)).clamp(0., 1.);
+    let (mut sum, mut whole, mut above) = (0., 0., 1.0f32);
+    for (size, share) in [(210., 1.0), (92., 0.52), (43., 0.27), (19., 0.12)] {
+        // Rounded, not knife-edged: these are limestone hills, not alps.
+        let crest = 1.12 - (noise(&ROCK, p / size).powi(2) + 0.0144).sqrt();
+        sum += share * crest * above;
+        whole += share;
+        above = crest.clamp(0., 1.);
+    }
+    (massif * massif, sum / whole)
+}
+
 // Each nested square follows the last row of the heightfield. Extend submerged
 // shores below sea level so the Mediterranean stays open in every direction.
 pub fn foothills(t: &Terrain) -> MeshData {
-    const ROCK: Lattice = Lattice::new(0x5ca1_d17e);
-    const ROWS: usize = 36;
+    const ROWS: usize = 64;
     let half = t.half_size();
     let mut mesh = Builder::new();
     let width = t.n;
-    let rock = match t.biome {
-        Biome::Green => Vec3::new(0.35, 0.38, 0.29),
-        Biome::Coastal => Vec3::new(0.50, 0.44, 0.33),
-        _ => Vec3::new(0.66, 0.50, 0.36),
+    // Bare rock, and the dry growth or scree that lies on gentler slopes.
+    let (rock, slope) = match t.biome {
+        Biome::Green => (Vec3::new(0.43, 0.42, 0.36), Vec3::new(0.27, 0.33, 0.17)),
+        Biome::Coastal => (Vec3::new(0.52, 0.47, 0.38), Vec3::new(0.42, 0.39, 0.23)),
+        _ => (Vec3::new(0.55, 0.51, 0.44), Vec3::new(0.66, 0.60, 0.46)),
     };
-    for side in [Vec2::X, Vec2::Y, Vec2::NEG_X, Vec2::NEG_Y] {
+    let sides = [Vec2::X, Vec2::Y, Vec2::NEG_X, Vec2::NEG_Y];
+    let edge = |side: usize, i: usize| {
+        sides[side] * half + sides[side].perp() * (i as f32 * t.cell - half)
+    };
+    // The heights round the field's edge, one side after the other, and their running sum.
+    let ring: Vec<f32> = (0..4 * (width - 1))
+        .map(|k| edge(k / (width - 1), k % (width - 1)))
+        .map(|p| t.height(p.x, p.y))
+        .collect();
+    let mut sums = vec![0.0f64];
+    for h in ring.iter().cycle().take(ring.len() * 3) {
+        sums.push(sums[sums.len() - 1] + f64::from(*h));
+    }
+    // A bump on the edge must not run on outward as a pleat: the further out, the wider the
+    // stretch of the edge whose mean goes on there.
+    let mean = |k: usize, reach: f32| {
+        let wide = ((reach / t.cell) as usize).min(ring.len() / 2);
+        let k = k + ring.len();
+        ((sums[k + wide + 1] - sums[k - wide]) / (2 * wide + 1) as f64) as f32
+    };
+    for side in 0..4 {
         let start = mesh.positions.len();
         for j in 0..=ROWS {
             let u = j as f32 / ROWS as f32;
-            let distance = 640. * u.powf(1.35);
+            let distance = 640. * u.powf(1.7);
             for i in 0..width {
-                let edge = side * half + side.perp() * (i as f32 * t.cell - half);
-                let h = t.height(edge.x, edge.y);
-                let p = edge * (1. + distance / half);
+                let k = side * (width - 1) + i;
+                let h = ring[k % ring.len()];
+                let p = edge(side, i) * (1. + distance / half);
                 let land = if t.has_sea {
                     ((h - WATER_LEVEL + 0.3) / 4.).clamp(0., 1.)
                 } else {
                     1.
                 };
-                let fold = noise(&ROCK, p / 144.)
-                    + 0.43 * noise(&ROCK, p / 63.)
-                    + 0.12 * noise(&ROCK, p / 30.);
-                let relief = (1. - fold.abs()).max(0.);
-                let massif = (0.54 + 0.46 * noise(&ROCK, p / 350.)).max(0.);
-                let rise = (12. + 144. * massif * massif + 37. * relief) * u.powf(0.78);
-                let y = h * (1. - u) + land * rise - (1. - land) * distance * 0.22;
-                let tint = rock * (0.66 + 0.38 * relief + 0.18 * noise(&ROCK, p / 36.));
-                mesh.vertex(Vec3::new(p.x, y, p.y), Vec3::Y, p / 30., tint.extend(1.));
+                let smooth = mean(k, distance * 0.7);
+                let h = if land > 0. { smooth } else { smooth.min(h) };
+                let out = distance / 640.;
+                let (massif, relief) = ranges(p);
+                let rise = 6. + 30. * relief + 125. * massif * (0.3 + 0.7 * relief);
+                let rise = rise * out.powf(0.62);
+                let y = h * (1. - out) + land * rise - (1. - land) * distance * 0.22;
+                // How deep in a gully it lies; the slopes are coloured once they are known.
+                mesh.vertex(
+                    Vec3::new(p.x, y, p.y),
+                    Vec3::Y,
+                    p / 30.,
+                    Vec4::splat(relief),
+                );
                 if i > 0 && j > 0 {
                     let k = (mesh.positions.len() - 1) as u32;
                     let w = width as u32;
@@ -67,7 +111,18 @@ pub fn foothills(t: &Terrain) -> MeshData {
                 let at = |x: usize, y: usize| mesh.positions[start + y * width + x];
                 let across = at((i + 1).min(width - 1), j) - at(i.saturating_sub(1), j);
                 let out = at(i, (j + 1).min(ROWS)) - at(i, j.saturating_sub(1));
-                mesh.normals[start + j * width + i] = across.cross(out).normalize_or(Vec3::Y);
+                let n = across.cross(out).normalize_or(Vec3::Y);
+                let k = start + j * width + i;
+                mesh.normals[k] = n;
+                let (at, relief) = (mesh.positions[k], mesh.colors[k].x);
+                let ground = Vec2::new(at.x, at.z);
+                // Beds of rock crop out level along the steep faces.
+                let bed = (at.y * 0.42 + 2.5 * noise(&ROCK, ground / 90.)).sin();
+                let gentle = ((n.y - 0.80) / 0.13).clamp(0., 1.);
+                let bare = rock * (0.94 + 0.10 * bed);
+                let tint = bare.lerp(slope, gentle * (0.75 + 0.25 * noise(&ROCK, ground / 41.)));
+                let shade = 0.62 + 0.42 * relief + 0.08 * noise(&ROCK, ground / 23.);
+                mesh.colors[k] = (tint * shade).extend(1.);
             }
         }
     }

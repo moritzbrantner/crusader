@@ -12,20 +12,24 @@ use render_engine::mesh::MeshData;
 use render_engine::world::MaterialId;
 use render_engine::world::{Appearance, Instance, InstanceId, MeshId, ShadowCasting, World};
 
-use crusader_sim::Team;
+use crusader_cues::engines::Engines;
 use crusader_sim::layout::{Block, BlockKind, Layout, PropKind, Stone};
+use crusader_sim::rng::Rng;
 use crusader_sim::terrain::{Ground, Terrain, WATER_LEVEL};
 
 use crate::content::Materials;
-use crate::mesh::{Builder, cuboid, lathe, srgb};
-use crate::props::{self, Model};
+use crate::furnish::Furnisher;
+use crate::kit::{Kit, Stands};
+use crate::mesh::{Builder, cuboid, lathe};
+use crate::props;
 
 pub struct Scenery {
     pub instances: Vec<InstanceId>,
     meshes: Vec<MeshId>,
     grass: Vec<render_engine::world::GrassTileId>,
-    /// Prop models by kind, for dynamic banners and debug.
-    pub models: HashMap<PropKind, Model>,
+    pub engines: Engines,
+    /// The kit's pieces standing on the field.
+    pub stands: Stands,
 }
 
 fn instance(mesh: MeshId, material: MaterialId, m: Mat4, shadow: bool) -> Instance {
@@ -209,155 +213,6 @@ fn dome(b: &Block, drum: &mut Builder, cupola: &mut Builder) {
     }
 }
 
-/// The dye of a market stall's awning, by where it stands.
-fn awning_dye(p: Vec3) -> Vec3 {
-    const DYES: [Vec3; 5] = [
-        Vec3::new(0.62, 0.1, 0.06),
-        Vec3::new(0.12, 0.22, 0.55),
-        Vec3::new(0.14, 0.42, 0.2),
-        Vec3::new(0.85, 0.55, 0.12),
-        Vec3::new(0.42, 0.14, 0.34),
-    ];
-    let h = ((p.x * 12.9898 + p.z * 78.233).sin() * 43758.545)
-        .fract()
-        .abs();
-    DYES[(h * DYES.len() as f32) as usize % DYES.len()]
-}
-
-/// A ridge tent over a block's footprint, striped in its team's colours.
-fn tent(b: &Block, team: Team) -> Builder {
-    let mut out = Builder::new();
-    let h = b.half;
-    let (stripe, base) = match team {
-        Team::Crusaders => (srgb(150, 22, 20), srgb(232, 226, 210)),
-        Team::Saracens => (srgb(30, 90, 50), srgb(214, 196, 140)),
-    };
-    let wall = 0.55;
-    let ground = -h.y;
-    let top = h.y;
-    // Low walls.
-    for side in [-1.0f32, 1.0] {
-        let n = Vec3::new(side, 0.0, 0.0);
-        let a = out.vertex(Vec3::new(side * h.x, ground, -h.z), n, Vec2::ZERO, stripe);
-        let bb = out.vertex(Vec3::new(side * h.x, ground, h.z), n, Vec2::X, stripe);
-        let c = out.vertex(
-            Vec3::new(side * h.x, ground + wall, h.z),
-            n,
-            Vec2::ONE,
-            stripe,
-        );
-        let d = out.vertex(
-            Vec3::new(side * h.x, ground + wall, -h.z),
-            n,
-            Vec2::Y,
-            stripe,
-        );
-        if side > 0.0 {
-            out.quad(a, d, c, bb)
-        } else {
-            out.quad(a, bb, c, d)
-        }
-        // Sag between sewn panels, with a tighter seam over each rope.
-        let panels = 6;
-        let height = top - ground - wall;
-        let slope = Vec3::new(side * height, h.x, 0.).normalize();
-        for panel in 0..panels {
-            let first = out.positions.len() as u32;
-            for row in 0..=6 {
-                let t = row as f32 / 6.;
-                for col in 0..=6 {
-                    let u = col as f32 / 6.;
-                    let z = h.z * (2. * (panel as f32 + u) / panels as f32 - 1.);
-                    let bow = (std::f32::consts::PI * t).sin();
-                    let sag = bow
-                        * (0.095 + 0.065 * (std::f32::consts::PI * u).sin())
-                        * (1. - (z / h.z).powi(8));
-                    let pos = Vec3::new(side * h.x * (1. - t), ground + wall + height * t, z)
-                        - slope * sag;
-                    let n = (slope + Vec3::Z * (0.18 * bow * (std::f32::consts::PI * u).cos()))
-                        .normalize();
-                    let dye = if row == 0 || row == 6 {
-                        stripe
-                    } else if col == 0 || col == 6 {
-                        base * 0.68
-                    } else {
-                        base
-                    };
-                    let idx = out.vertex(pos, n, Vec2::new(z, t * height), dye.with_w(1.));
-                    if row > 0 && col > 0 {
-                        if side > 0. {
-                            out.quad(idx - 8, idx - 1, idx, idx - 7)
-                        } else {
-                            out.quad(idx - 8, idx - 7, idx, idx - 1)
-                        }
-                    }
-                }
-            }
-            debug_assert_eq!(out.positions.len() as u32 - first, 49);
-        }
-        let cord = srgb(148, 116, 75);
-        for z in [-h.z, 0., h.z] {
-            let peg = Vec3::new(side * (h.x + 0.65), ground, z);
-            let edge = Vec3::new(side * h.x, ground + wall, z);
-            out.append(
-                &crate::mesh::limb(0.018, 0.018, peg.distance(edge), 5, cord),
-                crate::mesh::along(edge, peg),
-            );
-            out.append(
-                &cuboid(Vec3::new(0.033, 0.13, 0.033), srgb(87, 57, 38), 1.),
-                Mat4::from_translation(peg),
-            );
-        }
-    }
-    // Gable ends (one with a dark doorway).
-    for end in [-1.0f32, 1.0] {
-        let n = Vec3::new(0.0, 0.0, end);
-        let z = end * h.z;
-        let pts = [
-            Vec3::new(-h.x, ground, z),
-            Vec3::new(h.x, ground, z),
-            Vec3::new(h.x, ground + wall, z),
-            Vec3::new(0.0, top, z),
-            Vec3::new(-h.x, ground + wall, z),
-        ];
-        let center = out.vertex(Vec3::new(0.0, (ground + top) * 0.5, z), n, Vec2::ZERO, base);
-        let ids: Vec<u32> = pts
-            .iter()
-            .map(|p| out.vertex(*p, n, p.truncate(), base))
-            .collect();
-        for k in 0..5 {
-            let (i, j) = (ids[k], ids[(k + 1) % 5]);
-            if end > 0.0 {
-                out.tri(center, i, j)
-            } else {
-                out.tri(center, j, i)
-            }
-        }
-        // Doorway flap.
-        let dark = Vec4::new(0.08, 0.06, 0.05, 1.0);
-        let dz = z + end * 0.02;
-        let a = out.vertex(Vec3::new(-0.45, ground, dz), n, Vec2::ZERO, dark);
-        let bb = out.vertex(Vec3::new(0.45, ground, dz), n, Vec2::ZERO, dark);
-        let c = out.vertex(
-            Vec3::new(0.0, ground + (top - ground) * 0.7, dz),
-            n,
-            Vec2::ZERO,
-            dark,
-        );
-        if end > 0.0 {
-            out.tri(a, bb, c)
-        } else {
-            out.tri(a, c, bb)
-        }
-    }
-    let oak = srgb(104, 71, 41);
-    out.append(
-        &cuboid(Vec3::new(0.043, 0.049, h.z + 0.18), oak, 1.),
-        Mat4::from_translation(Vec3::Y * top),
-    );
-    out
-}
-
 /// Doors, windows and a parapet for a flat-roofed house.
 fn house_details(b: &Block, dark: &mut Builder, trim: &mut Builder, seed: u32) {
     let m = block_matrix(b);
@@ -410,23 +265,18 @@ fn house_details(b: &Block, dark: &mut Builder, trim: &mut Builder, seed: u32) {
     }
 }
 
-fn palisade(b: &Block, out: &mut Builder) {
-    let m = block_matrix(b);
-    let n = (b.half.x * 2.0 / 0.32).ceil() as usize;
-    for k in 0..n {
-        let x = -b.half.x + (k as f32 + 0.5) * b.half.x * 2.0 / n as f32;
-        let tall = b.half.y * 2.0 + 0.3 + ((k * 7) % 5) as f32 * 0.08;
-        let log = crate::mesh::lathe(
-            &[(0.15, 0.0), (0.15, tall - 0.35), (0.01, tall)],
-            6,
-            Vec4::ONE,
-            false,
-        );
-        out.append(
-            &log,
-            m * Mat4::from_translation(Vec3::new(x, -b.half.y - 0.3, 0.0)),
-        );
+/// The bed of embers in a brazier of the kit, under its charred sticks.
+fn embers() -> MeshData {
+    let mut bed = lathe(
+        &[(0.27, 0.755), (0.2, 0.815), (0.1, 0.845), (0.01, 0.855)],
+        14,
+        Vec4::ONE,
+        false,
+    );
+    for (uv, p) in bed.uvs.iter_mut().zip(&bed.positions) {
+        *uv = Vec2::new(p.x, p.z) * 0.6;
     }
+    bed.build()
 }
 
 impl Scenery {
@@ -437,6 +287,7 @@ impl Scenery {
         layout: &Layout,
         skip: &dyn Fn(PropKind) -> bool,
         houses: Option<&crate::houses::HouseKit>,
+        kit: &Kit,
     ) -> Self {
         let mut instances = Vec::new();
         let mut meshes = Vec::new();
@@ -447,7 +298,7 @@ impl Scenery {
         }
         let ridges = world.add_mesh(&crate::atmosphere::foothills(terrain));
         meshes.push(ridges);
-        instances.push(world.add_instance(instance(ridges, m.rock, Mat4::IDENTITY, false)));
+        instances.push(world.add_instance(instance(ridges, m.hills, Mat4::IDENTITY, false)));
         // The sea, out to the horizon.
         if terrain.has_sea {
             let mut sea = MeshData::shape(render_engine::mesh::Shape::Plane(Vec2::splat(24000.0)));
@@ -463,20 +314,26 @@ impl Scenery {
         }
         // Masonry merged per material and 64 m area.
         let mut groups: HashMap<(MaterialId, i32, i32), Builder> = HashMap::new();
-        let mut canvas: HashMap<(i32, i32), Builder> = HashMap::new();
+        let mut furnish = Furnisher::new(kit, terrain, terrain.biome);
+        let mut rng = Rng::new(0x57_0e);
         let mut dark = Builder::new();
         let area = |p: Vec3| ((p.x / 64.0).floor() as i32, (p.z / 64.0).floor() as i32);
         for (k, b) in layout.blocks.iter().enumerate() {
             let key = area(b.center);
             match (b.kind, b.stone) {
                 (BlockKind::Tent, Stone::Canvas(team)) => {
-                    canvas
-                        .entry(key)
-                        .or_default()
-                        .append(&tent(b, team), block_matrix(b));
+                    furnish.camps.push((b.center, team));
+                    furnish.tent(b, team);
                 }
-                (BlockKind::Palisade, _) => {
-                    palisade(b, groups.entry((m.wood, key.0, key.1)).or_default());
+                (BlockKind::Palisade, _) => furnish.palisade(b),
+                (BlockKind::Rubble, _) => furnish.rubble(b),
+                (BlockKind::FieldWall, stone) => {
+                    let mat = match stone {
+                        Stone::Basalt => m.basalt,
+                        _ => m.rubble,
+                    };
+                    let walls = groups.entry((mat, key.0, key.1)).or_default();
+                    crate::furnish::field_wall(b, walls, &mut rng);
                 }
                 (BlockKind::Dome, stone) => {
                     let (mut drum, mut cupola) = (Builder::new(), Builder::new());
@@ -519,58 +376,51 @@ impl Scenery {
             meshes.push(mesh);
             instances.push(world.add_instance(instance(mesh, mat, Mat4::IDENTITY, true)));
         }
-        for (_, b) in canvas {
-            let mesh = world.add_mesh(&b.build());
-            meshes.push(mesh);
-            instances.push(world.add_instance(instance(mesh, m.canvas, Mat4::IDENTITY, true)));
-        }
         if !dark.is_empty() {
             let mesh = world.add_mesh(&dark.build());
             meshes.push(mesh);
             instances.push(world.add_instance(instance(mesh, m.dark, Mat4::IDENTITY, false)));
         }
         // Props.
-        let mut models: HashMap<PropKind, Model> = HashMap::new();
+        let mut embers = None;
         for prop in layout.props.iter().filter(|p| !skip(p.kind)) {
-            let kind = match prop.kind {
-                PropKind::Banner(_) => PropKind::Banner(Team::Crusaders),
-                k => k,
-            };
-            let model = models
-                .entry(kind)
-                .or_insert_with(|| props::build(world, m, kind, terrain.biome));
-            // Standing grain follows the slope it grows on, sunk a little so no edge floats.
-            let lie = if prop.kind == PropKind::Crops {
-                Quat::from_rotation_arc(Vec3::Y, terrain.normal(prop.pos.x, prop.pos.z))
-            } else {
-                Quat::IDENTITY
-            };
-            let sink = if prop.kind == PropKind::Crops {
-                Vec3::Y * 0.12
-            } else {
-                Vec3::ZERO
-            };
-            let mat = Mat4::from_scale_rotation_translation(
-                Vec3::splat(prop.scale),
-                lie * Quat::from_rotation_y(prop.yaw),
-                prop.pos - sink,
-            );
-            for part in &model.parts {
-                let mut inst = instance(part.mesh, part.material, mat, part.shadow);
-                if part.dyed {
-                    inst.appearance.tint = awning_dye(prop.pos);
-                }
-                instances.push(world.add_instance(inst));
+            if prop.kind == PropKind::Brazier {
+                let mesh = *embers.get_or_insert_with(|| {
+                    let mesh = world.add_mesh(&self::embers());
+                    meshes.push(mesh);
+                    mesh
+                });
+                let at = Mat4::from_scale_rotation_translation(
+                    Vec3::splat(prop.scale),
+                    Quat::from_rotation_y(prop.pos.x),
+                    prop.pos,
+                );
+                instances.push(world.add_instance(instance(mesh, m.fire, at, false)));
+            }
+            if furnish.prop(prop) {
+                continue;
+            }
+            if prop.kind == PropKind::Crops {
+                let mesh = world.add_mesh(&furnish.wheat(prop));
+                meshes.push(mesh);
+                let at = Mat4::from_translation(prop.pos);
+                instances.push(world.add_instance(instance(mesh, kit.leaf, at, true)));
             }
             if let PropKind::Banner(team) = prop.kind {
-                // A camp standard hanging from its crossbar in the side's painted arms.
+                // A camp standard hanging from its yard in the side's painted arms.
+                let at = Mat4::from_scale_rotation_translation(
+                    Vec3::splat(prop.scale),
+                    Quat::from_rotation_y(prop.yaw),
+                    prop.pos,
+                );
+                furnish.stands.add(kit, "pole", at, Vec3::ONE);
                 let phase = prop.pos.x * 0.37 + prop.pos.z * 0.11;
                 let cloth = world.add_mesh(&props::standard_mesh(phase));
                 meshes.push(cloth);
                 instances.push(world.add_instance(instance(
                     cloth,
                     m.arms.standard(team),
-                    mat * Mat4::from_translation(Vec3::new(0.06, 5.28, 0.0)),
+                    at * Mat4::from_translation(Vec3::new(-0.55, 5.1, 0.085)),
                     true,
                 )));
             }
@@ -579,7 +429,8 @@ impl Scenery {
         Self {
             instances,
             meshes,
-            models,
+            engines: Engines::new(layout, terrain),
+            stands: furnish.stands,
             grass,
         }
     }
@@ -594,11 +445,7 @@ impl Scenery {
         for mesh in self.meshes {
             world.remove_mesh(mesh);
         }
-        for (_, model) in self.models {
-            for part in model.parts {
-                world.remove_mesh(part.mesh);
-            }
-        }
+        self.stands.remove(world);
     }
 }
 

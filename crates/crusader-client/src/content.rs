@@ -23,21 +23,14 @@ pub struct Materials {
     pub lead: MaterialId,
     pub wood: MaterialId,
     pub canvas: MaterialId,
-    pub rock: MaterialId,
-    pub foliage: MaterialId,
-    pub bark: MaterialId,
-    pub hay: MaterialId,
+    /// The far hills, whose stone is only seen from a distance.
+    pub hills: MaterialId,
     /// Vertex-coloured plain surfaces (props).
     pub cloth: MaterialId,
-    pub leather: MaterialId,
-    pub brass: MaterialId,
-    pub shaft: MaterialId,
     pub fire: MaterialId,
     pub water: MaterialId,
     pub dark: MaterialId,
     pub blood: MaterialId,
-    /// Palm fronds and other thin leaves seen from both sides.
-    pub frond: MaterialId,
     /// Painted banners.
     pub arms: crate::heraldry::Arms,
 }
@@ -123,13 +116,6 @@ impl Materials {
         let m = |world: &mut World, s: StandardMaterial| world.add_material(&s);
         let arms = crate::heraldry::Arms::new(world);
         Self {
-            frond: m(
-                world,
-                StandardMaterial {
-                    double_sided: true,
-                    ..plain(Vec3::ONE, 0.8, 0.0)
-                },
-            ),
             arms,
             terrain,
             ashlar: m(
@@ -172,18 +158,9 @@ impl Materials {
                     ..plain(Vec3::new(0.92, 0.9, 0.84), 0.9, 0.0)
                 },
             ),
-            rock: m(
+            hills: m(
                 world,
-                textured(lib, "rock", Vec3::new(1.0, 0.95, 0.9), 4.0, 0.85),
-            ),
-            foliage: m(world, plain(Vec3::ONE, 0.75, 0.0)),
-            bark: m(
-                world,
-                textured(lib, "trail", Vec3::new(0.55, 0.45, 0.38), 1.0, 0.9),
-            ),
-            hay: m(
-                world,
-                textured(lib, "drygrass", Vec3::new(1.3, 1.15, 0.7), 1.2, 0.95),
+                textured(lib, "rock", Vec3::new(0.94, 1.02, 1.08), 26.0, 0.95),
             ),
             cloth: m(
                 world,
@@ -192,14 +169,13 @@ impl Materials {
                     ..plain(Vec3::ONE, 0.88, 0.0)
                 },
             ),
-            leather: m(world, plain(Vec3::new(0.28, 0.18, 0.1), 0.72, 0.0)),
-            brass: m(world, plain(Vec3::new(0.85, 0.65, 0.3), 0.3, 1.0)),
-            shaft: m(world, plain(Vec3::new(0.42, 0.28, 0.16), 0.7, 0.0)),
             fire: m(
                 world,
                 StandardMaterial {
-                    emissive: Vec3::new(40.0, 14.0, 3.0),
-                    ..plain(Vec3::new(1.0, 0.5, 0.1), 0.9, 0.0)
+                    // Embers: they glow between the crusts of ash.
+                    emissive: Vec3::new(5200.0, 1150.0, 130.0),
+                    emissive_texture: lib.color.get("scree").copied(),
+                    ..plain(Vec3::splat(0.05), 0.95, 0.0)
                 },
             ),
             water: world.add_water_material(&WaterMaterial {

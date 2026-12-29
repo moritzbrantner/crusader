@@ -27,6 +27,33 @@ pub struct Args {
     pub controls: bool,
     /// A campaign in progress for captures: the next battle's index.
     pub campaign: Option<usize>,
+    /// What `--view near` looks at.
+    pub near: Vec<Near>,
+}
+
+/// A thing on the field to stand before: `trebuchet`, `tower:2` (the third tower) or
+/// `well:0:4:1.7:30` (4 m away, 1.7 m up, 30 degrees round from its front).
+pub struct Near {
+    pub name: String,
+    pub nth: usize,
+    pub distance: f32,
+    pub height: f32,
+    pub bearing: f32,
+}
+
+impl Near {
+    fn parse(text: &str) -> Self {
+        let mut parts = text.split(':');
+        let name = parts.next().unwrap_or_default().to_lowercase();
+        let mut number = |or: f32| parts.next().and_then(|v| v.parse().ok()).unwrap_or(or);
+        Self {
+            name,
+            nth: number(0.0) as usize,
+            distance: number(6.0),
+            height: number(1.7),
+            bearing: number(35.0),
+        }
+    }
 }
 
 pub fn parse() -> Args {
@@ -50,6 +77,7 @@ pub fn parse() -> Args {
         page: menu::Page::Main,
         controls: false,
         campaign: None,
+        near: Vec::new(),
     };
     let args: Vec<String> = std::env::args().collect();
     let mut i = 1;
@@ -80,6 +108,7 @@ pub fn parse() -> Args {
             }
             "--bench" => a.bench = next.parse().unwrap_or(0),
             "--pose" => a.pose = next,
+            "--of" => a.near = next.split(',').map(Near::parse).collect(),
             "--campaign" => a.campaign = next.parse().ok(),
             "--page" => {
                 a.controls = next == "controls";

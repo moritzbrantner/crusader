@@ -128,6 +128,7 @@ pub fn make_session(
         &battle.layout,
         &skip,
         assets.houses.as_ref(),
+        &assets.kit,
     );
     let map_texture = crate::hud::map_texture(world, &battle);
     let player_class = battle.player_class;

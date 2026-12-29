@@ -1,6 +1,8 @@
 # Scenery art
 
-The browser client's environment art, from source to `crates/crusader-client/assets/scenery`.
+The environment art of the browser and the desktop game, from source to
+`crates/crusader-client/assets/scenery`. The desktop draws the kit's goods, tents, palisades, siege
+engines and palms; its masonry, houses and ground are its own.
 
 ```sh
 python3 fetch.py       # CC0 sources into ~/.cache/crusader-art (91 MB; CRUSADER_ART_CACHE moves it)
@@ -18,6 +20,8 @@ nothing. Everything is seeded, so the same sources give the same assets.
   must list the surfaces in the same order.
 - `kit.py` holds one function per piece. A piece named `well` with two levels of detail
   exports the nodes `well.0` and `well.1`. Pieces are in metres, y up, front toward +z.
+- The siege engines' moving parts are pieces of their own, about their axles.
+  `crates/crusader-cues/src/engines.rs` holds the same measures and moves them.
 - `meshlib.py` builds meshes, bakes occlusion into vertex colours and writes the glTF.
 
 ## Vertex format
@@ -25,7 +29,7 @@ nothing. Everything is seeded, so the same sources give the same assets.
 Solid parts keep their uv in metres as `uv / 64 + 0.5`. Colour is tint times occlusion,
 divided by 1.25. Alpha is the surface layer, plus 64 where cloth takes the instance's dye.
 Leaf cards map to the 4 × 4 cells of `foliage.webp`, and alpha is how far the wind moves them.
-The kit is made for `web/surfaces.js`; other viewers show its shapes but not its surfaces.
+The kit is made for `web/surfaces.js` and the desktop's `kit.rs`; other viewers show its shapes but not its surfaces.
 
 ## Looking at it
 

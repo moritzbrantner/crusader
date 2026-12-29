@@ -1010,7 +1010,7 @@ export function build(scene, field, relief, state) {
         break;
       case "Trebuchet":
       case "Mangonel":
-        kit.add(kind.toLowerCase(), x, y, z, yaw, s, 0xffffff, lean(x, z));
+        // Their parts move: engines.js draws them.
         shade(x, z, kind === "Trebuchet" ? 3.6 : 2.4, 90, 255, 200);
         break;
       case "WeaponRack":

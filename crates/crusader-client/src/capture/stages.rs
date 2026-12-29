@@ -5,11 +5,54 @@ use glam::Vec2;
 use render_engine::world::World;
 
 use super::save;
-use crate::args::Args;
+use crate::args::{Args, Near};
 use crate::bindings;
 use crate::game::{Game, Screen};
 use crate::input::Input;
 use crate::session::Session;
+
+/// Where to stand, and what to look at, to see a prop or block of the field by its name.
+pub(super) fn before(s: &Session, near: &Near) -> Option<(glam::Vec3, glam::Vec3)> {
+    let named = |kind: &dyn std::fmt::Debug| {
+        let kind = format!("{kind:?}").to_lowercase();
+        kind.split('(').next() == Some(near.name.as_str())
+    };
+    let battle = &s.battle;
+    let props = battle.layout.props.iter().filter(|p| named(&p.kind));
+    let blocks = battle.layout.blocks.iter().filter(|b| named(&b.kind));
+    // An arrow that has struck something is named `arrow`.
+    let arrows = battle.stuck.iter().filter(|_| near.name == "arrow");
+    let (at, yaw) = props
+        .map(|p| (p.pos + glam::Vec3::Y, p.yaw))
+        .chain(blocks.map(|b| (b.center, b.yaw)))
+        .chain(arrows.map(|a| (a.pos - a.dir * 0.3, 0.0)))
+        .nth(near.nth)?;
+    let bearing = yaw + near.bearing.to_radians();
+    let mut eye = at + glam::Vec3::new(bearing.sin(), 0.0, bearing.cos()) * near.distance;
+    eye.y = battle.terrain.height(eye.x, eye.z) + near.height;
+    Some((eye, at))
+}
+
+/// Lets the engine `near` names throw a stone, whatever its battery is about.
+pub(super) fn throw(s: &mut Session, near: &Near) {
+    use crusader_sim::layout::PropKind;
+    let b = &mut s.battle;
+    let mut engine = b.layout.props.iter().filter(|p| match p.kind {
+        PropKind::Trebuchet => near.name == "trebuchet",
+        PropKind::Mangonel => near.name == "mangonel",
+        _ => false,
+    });
+    if let Some(p) = engine.nth(near.nth) {
+        let heavy = p.kind == PropKind::Trebuchet;
+        let ahead = glam::Vec3::new(p.yaw.sin(), 0.0, p.yaw.cos());
+        b.stone = Some(crusader_sim::siege::Stone {
+            from: p.pos + glam::Vec3::Y * if heavy { 6.0 } else { 3.0 },
+            target: p.pos + ahead * if heavy { 150.0 } else { 90.0 },
+            launched: b.time,
+            heavy,
+        });
+    }
+}
 
 /// Stands one soldier of every class in a row before a still camera, frozen in `pose`
 /// (idle, ready, swing, block, aim, ride, dead), for inspecting the figures; `close` before one of

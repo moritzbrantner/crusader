@@ -21,12 +21,11 @@ pub struct Assets {
     pub fx: Effects,
     pub flags: [crate::props::Flag; 3],
     pub vignette: render_engine::world::TextureId,
-    pub pole: MeshId,
     pub camel: crate::camel::Camel,
-    pub stone: MeshId,
     pub pool: MeshId,
     pub vegetation: Option<crate::vegetation::Vegetation>,
     pub houses: Option<crate::houses::HouseKit>,
+    pub kit: crate::kit::Kit,
 }
 
 impl Assets {
@@ -37,9 +36,9 @@ impl Assets {
         let fonts = Fonts::new(world);
         let fx = Effects::new(world, lib.puff);
         let flags = std::array::from_fn(|i| crate::props::Flag::new(world, i as f32 * 2.1));
-        let pole = world.add_mesh(&crate::mesh::limb(0.05, 0.04, 6.5, 6, Vec4::ONE).build());
         let pool = world.add_mesh(&blood_pool());
         let vegetation = crate::vegetation::Vegetation::load(world);
+        let kit = crate::kit::Kit::load(world);
         let houses = crate::houses::HouseKit::load(world);
         Self {
             sky: crate::atmosphere::CloudBank::new(world),
@@ -51,12 +50,11 @@ impl Assets {
             fx,
             flags,
             vignette: crate::hud::vignette(world),
-            pole,
             camel: crate::camel::Camel::new(world),
-            stone: world.add_mesh(&crate::mesh::rock(0.37, 91, Vec4::ONE).build()),
             pool,
             vegetation,
             houses,
+            kit,
         }
     }
 }

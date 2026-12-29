@@ -157,19 +157,9 @@ pub fn build_frame(
     s.last_cam = (eye, (target - eye).normalize_or(Vec3::NEG_Z));
     let b = &s.battle;
     let mut instances = Vec::with_capacity(4096);
-    if let Some(stone) = b.stone {
-        let scale = if stone.heavy { 1.25 } else { 0.85 };
-        instances.push(inst(
-            assets.stone,
-            assets.mats.rock,
-            Mat4::from_scale_rotation_translation(
-                Vec3::splat(scale),
-                glam::Quat::from_rotation_x(b.time * 4.),
-                stone.position(b.time),
-            ),
-            Vec3::splat(0.55),
-            true,
-        ));
+    // The siege engines work, and what they throw flies.
+    for (name, at) in s.scenery.engines.at_work(b.stone, b.time) {
+        instances.extend(assets.kit.at_distance(name, at, eye));
     }
     let view_dir = (target - eye).normalize_or(Vec3::NEG_Z);
     let frame_dt = s.frame_dt;
@@ -274,6 +264,7 @@ pub fn build_frame(
         );
         instances.push(inst(assets.pool, assets.mats.blood, m, Vec3::ONE, false));
     }
+    s.scenery.stands.update(world, &assets.kit, eye);
     if let Some(v) = &assets.vegetation {
         v.draw(&b.layout.props, b.spec.biome, eye, view_dir, &mut instances);
     }
@@ -297,7 +288,7 @@ pub fn build_frame(
     }
     for (i, p) in b.points.iter().enumerate() {
         let base = Mat4::from_translation(p.pos);
-        instances.push(inst(assets.pole, m.shaft, base, Vec3::ONE, true));
+        instances.extend(assets.kit.at_distance("pole", base, eye));
         // The flag hangs lower while it is being taken.
         let height = 5.0 + p.progress.abs() * 1.2;
         let fm = Mat4::from_translation(p.pos + Vec3::new(0.05, height, 0.0))
