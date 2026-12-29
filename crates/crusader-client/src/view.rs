@@ -189,44 +189,6 @@ pub fn build_frame(
         let mounted = sol.saddle.mount.is_some();
         ally_visibility(eye, focus, between(sol.motion), mounted)
     };
-    for (i, sol) in b.soldiers.iter().enumerate() {
-        if sol.vitals.alive
-            && sol.role.class == Class::CamelArcher
-            && let Some(m) = sol.saddle.mount
-        {
-            let pos = between(sol.motion);
-            if pos.distance_squared(eye) < 220. * 220. {
-                let root = Mat4::from_translation(pos)
-                    * Mat4::from_rotation_y(m.heading + std::f32::consts::PI);
-                let first_part = instances.len();
-                assets.camel.draw(
-                    &mut instances,
-                    assets.mats.cloth,
-                    root,
-                    m.gait,
-                    m.speed,
-                    pos.distance_squared(eye) < 1600.,
-                );
-                let fade = shown(i, sol);
-                for part in &mut instances[first_part..] {
-                    part.appearance.fade = fade;
-                }
-            }
-        }
-    }
-    for c in b
-        .corpses
-        .iter()
-        .filter(|c| c.horse && c.class == Class::CamelArcher)
-    {
-        let root = Mat4::from_translation(c.pos + Vec3::Y * 0.43)
-            * Mat4::from_rotation_y(c.yaw)
-            * Mat4::from_rotation_z(1.56)
-            * Mat4::from_translation(-Vec3::Y * 1.3);
-        assets
-            .camel
-            .draw(&mut instances, assets.mats.cloth, root, 0., 0., false);
-    }
     let view = figures::View {
         eye,
         dir: view_dir,

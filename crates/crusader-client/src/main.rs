@@ -14,7 +14,6 @@ mod args;
 mod assets;
 mod atmosphere;
 mod bindings;
-mod camel;
 mod campaign;
 mod capture;
 mod content;

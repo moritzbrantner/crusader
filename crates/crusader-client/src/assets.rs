@@ -21,7 +21,6 @@ pub struct Assets {
     pub fx: Effects,
     pub flags: [crate::props::Flag; 3],
     pub vignette: render_engine::world::TextureId,
-    pub camel: crate::camel::Camel,
     pub pool: MeshId,
     pub vegetation: Option<crate::vegetation::Vegetation>,
     pub houses: Option<crate::houses::HouseKit>,
@@ -50,12 +49,16 @@ impl Assets {
             fx,
             flags,
             vignette: crate::hud::vignette(world),
-            camel: crate::camel::Camel::new(world),
             pool,
             vegetation,
             houses,
             kit,
         }
+    }
+
+    /// Whether every kit is there and nothing is drawn with a stand-in.
+    pub fn complete(&self) -> bool {
+        self.vegetation.is_some() && self.houses.is_some() && self.figures.has_camels()
     }
 }
 

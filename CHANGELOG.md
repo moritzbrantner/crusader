@@ -12,6 +12,10 @@
   repeat, on a battered foot of large blocks, with dressed corners, ledges, loops, windows, breast
   walls on corbels and merlons. Gates have a pointed arch, a raised portcullis and a box
   machicolation, besieged walls carry timber hoardings, and a breach shows the rubble core.
+- Camel archers ride a modelled dromedary on the desktop, with a saddle before the hump, a striped
+  blanket, bags, halter and reins, in four coats. It ambles, paces, canters and gallops at the
+  speed it goes, its rider sways with it, and it goes down on its side when it is killed. Riders
+  who set off together no longer ride in step.
 - One combat: the greybox had rules, weapons, bots, archers and horses of its own beside the
   battles'. It now is a small battle, with a slider for every rule, and the battles have what was
   only tried there: a slash held longer lands harder, one let go can still be led round a little,

@@ -179,68 +179,6 @@ pub fn lathe(profile: &[(f32, f32)], segments: u32, color: Vec4, caps: bool) -> 
     b
 }
 
-/// A loft of elliptical sections (centre y, half width x, half depth z, z offset) bottom to
-/// top, for torsos and skirts.
-pub fn loft(
-    sections: &[(f32, f32, f32, f32)],
-    segments: u32,
-    color: impl Fn(Vec3) -> Vec4,
-) -> Builder {
-    let mut b = Builder::new();
-    let n = sections.len();
-    for (k, &(y, rx, rz, oz)) in sections.iter().enumerate() {
-        let (py, prx, prz, _) = sections[k.saturating_sub(1)];
-        let (ny, nrx, nrz, _) = sections[(k + 1).min(n - 1)];
-        let dy = (ny - py).max(1e-4);
-        for s in 0..=segments {
-            let a = s as f32 / segments as f32 * std::f32::consts::TAU;
-            let (sn, cs) = a.sin_cos();
-            let p = Vec3::new(cs * rx, y, sn * rz + oz);
-            let dr = Vec2::new(nrx - prx, nrz - prz) / dy;
-            let n = Vec3::new(
-                cs / rx.max(1e-3),
-                -(cs * dr.x * cs + sn * dr.y * sn) * 0.5,
-                sn / rz.max(1e-3),
-            )
-            .normalize_or(Vec3::Y);
-            b.vertex(p, n, Vec2::new(s as f32 / segments as f32, y), color(p));
-        }
-    }
-    let row = segments + 1;
-    for k in 0..n as u32 - 1 {
-        for s in 0..segments {
-            let a = k * row + s;
-            let c = (k + 1) * row + s;
-            b.quad(a, c, c + 1, a + 1);
-        }
-    }
-    b
-}
-
-/// A capsule-ish limb from `a` to `b` with radii `ra`, `rb`, as a lathe oriented along the
-/// segment (unit length along +Y before the transform).
-pub fn limb(ra: f32, rb: f32, len: f32, segments: u32, color: Vec4) -> Builder {
-    let profile = [
-        (0.0, -ra * 0.6),
-        (ra * 0.8, -ra * 0.35),
-        (ra, 0.0),
-        ((ra + rb) * 0.5 * 1.04, len * 0.5),
-        (rb, len),
-        (rb * 0.8, len + rb * 0.35),
-        (0.0, len + rb * 0.6),
-    ];
-    lathe(&profile, segments, color, false)
-}
-
-/// Transform that maps +Y unit to the segment `a`→`b` (keeping lengths of the source).
-pub fn along(a: Vec3, b: Vec3) -> Mat4 {
-    let d = b - a;
-    let len = d.length().max(1e-5);
-    let dir = d / len;
-    let rot = glam::Quat::from_rotation_arc(Vec3::Y, dir);
-    Mat4::from_rotation_translation(rot, a)
-}
-
 pub fn srgb(r: u8, g: u8, b: u8) -> Vec4 {
     let f = |c: u8| {
         let c = c as f32 / 255.0;

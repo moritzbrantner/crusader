@@ -13,7 +13,7 @@ battlefields of the Levant.
 | | |
 | --- | --- |
 | ![Sergeants and spearmen meet shield to shield, in the browser](docs/screenshots/melee.jpg) | ![Templars charge horse archers, in the browser](docs/screenshots/browser-cavalry.jpg) |
-| ![A horse archer and a Templar before the line](docs/screenshots/cav.jpg) | ![Every class in line](docs/screenshots/lineup.jpg) |
+| ![A camel archer, a horse archer and a Templar before the line](docs/screenshots/cav.jpg) | ![Every class in line](docs/screenshots/lineup.jpg) |
 | ![The walled harbour city of Acre at sunset](docs/screenshots/city.jpg) | ![The main menu over a live battle](docs/screenshots/menu.jpg) |
 | ![A gate of Beirut](docs/screenshots/gate.jpg) | ![A mangonel before the walls of Beirut](docs/screenshots/siege.jpg) |
 | ![Jaffa loading briefing](docs/screenshots/loading.jpg) | |
@@ -26,7 +26,7 @@ Built on the owner's stack:
 | Soldiers | [bevy_ecs](https://crates.io/crates/bevy_ecs), used alone | every soldier an entity with a stable id, its state split into components by what reads it together |
 | Rendering | [render-engine](https://github.com/moritzbrantner/render-engine) | PBR with cascaded sun shadows, the physical sky, distance fog, drifting cloud shadows, softly blended ground textures, GPU-generated grass with irregular patches, the sea's water material, foliage wind and translucency, GPU skinning, GPU particles (blood, sparks, dust, smoke), the HUD overlay |
 | Kits | render-engine-kits | asset-tooling kits read into the engine: KTX2 (Basis) textures, LOD chains, foliage presets |
-| Assets | [asset-tooling](https://github.com/moritzbrantner/asset-tooling) | the warhorse's rig, gaits and tack (greyhaven-mounts), greyhaven oaks, woodland bushes and limestone rocks (through render-engine-kits, with LOD chains and the foliage treatment), the sandstone kit's wall, window, door and corner modules for the houses, Poly Haven ground and masonry surfaces |
+| Assets | [asset-tooling](https://github.com/moritzbrantner/asset-tooling) | the warhorse's rig, gaits and tack (greyhaven-mounts), the camel archers' dromedary with its tack and gaits (levant-mounts), greyhaven oaks, woodland bushes and limestone rocks (through render-engine-kits, with LOD chains and the foliage treatment), the sandstone kit's wall, window, door and corner modules for the houses, Poly Haven ground and masonry surfaces |
 | Made here | `art/` | soldiers, armour, arms and horse in Blender (`art/figures`, on MakeHuman's CC0 body, their clothes draped by the NeDO cloth solver), what they move by, cut from recordings (`art/motion`), the scenery's goods, tents, engines and trees (`art/scenery`) and the sounds, mixed from CC0 recordings (`art/audio`) |
 | Figures | [art/figures](art/figures) | the game's own soldiers, arms, armour and skeleton, one model a class at three levels of detail, and the warhorse's body; posed by `crusader-melee` around the blade the simulation strikes with |
 | Procedural | [rust-kernels](https://github.com/moritzbrantner/rust-kernels) | `noise-kernels` simplex fields and `hash-kernels` keys shaping each battlefield |
@@ -44,12 +44,12 @@ Earlier clients and servers cannot join these battles. See the [changelog](CHANG
 Building needs stable Rust, and on Debian or Ubuntu the packages `libasound2-dev` and `libudev-dev`.
 
 ```sh
-scripts/fetch-kits.sh      # once: trees, bushes, rocks and houses (about 30 MB of asset-tooling releases)
+scripts/fetch-kits.sh      # once: trees, bushes, rocks, houses and camels (about 35 MB of asset-tooling releases)
 cargo run --release
 ```
 
-Without them the game still runs, with simpler procedural plants, rocks and houses; the main menu
-says so. Soldiers and horses are part of the program.
+Without them the game still runs, with simpler procedural plants, rocks and houses, and camel
+archers on horses; the main menu says so. Soldiers and horses are part of the program.
 
 The main menu offers:
 

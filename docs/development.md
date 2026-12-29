@@ -80,6 +80,11 @@ Trees, bushes and rocks come from asset-tooling's kits; the scenery kit's stand 
 not fetched. The engines' moving parts are placed by `crusader_cues::engines`, for both clients,
 from the time since the simulation launched a stone.
 
+What is ridden is in `figures/mounts.rs`: the warhorse of `art/figures`, and the dromedary of the
+`levant-mounts` kit, whose descriptor names its gaits' speeds and the joint and place of its
+saddle. A gait's clip runs as fast as the animal goes, so its feet hold the ground; the saddle's
+joint lifts, shifts and rolls the rider. Without the kit camel archers ride the horse.
+
 City walls, towers and keeps are laid in `masonry.rs` round the simulation's own boxes: one strip a
 course, cut at the joints of the scenery kit's photographed walls (`ASHLAR_BEDS` and its kin; find
 them again when `art/scenery/textures.py` changes those pictures), so no pattern repeats. Corner
