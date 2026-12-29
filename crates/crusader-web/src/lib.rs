@@ -1,4 +1,5 @@
 //! Browser boundary. The native simulation owns combat, orders, collisions and scoring.
+use crusader_cues::engines::{Engines, PIECES};
 use crusader_cues::figures::{Figures, stand};
 use crusader_sim::{
     Battle, BattleConfig, Team,
@@ -22,6 +23,7 @@ pub struct Game {
     battle: Battle,
     arena: bool,
     events: Vec<Value>,
+    engines: Engines,
     figures: Figures,
     /// How far the picture is behind the battle's last tick, seconds.
     late: f32,
@@ -164,6 +166,7 @@ impl Game {
         // The starting fighter keeps his identity even if we later switch sides.
         battle.soldiers.at_mut(battle.player).persona.name = "Captain".into();
         Ok(Self {
+            engines: Engines::new(&battle.layout, &battle.terrain),
             battle,
             arena,
             events: vec![],
@@ -179,6 +182,20 @@ impl Game {
     pub fn pose(&mut self, dt: f32, x: f32, y: f32, z: f32, far: f32) -> Vec<f32> {
         let eye = Vec3::new(x, y, z);
         figures::pose(&mut self.figures, &self.battle, dt, self.late, eye, far)
+    }
+    /// The siege engines at work and what they throw: for each part its piece, as an index into
+    /// `engine_pieces`, and the 4x4 matrix it stands at.
+    pub fn engines(&mut self) -> Vec<f32> {
+        let parts = self.engines.at_work(self.battle.stone, self.battle.time);
+        let row = |(name, at): (&str, glam::Mat4)| {
+            let piece = PIECES.iter().position(|p| *p == name).unwrap_or_default();
+            std::iter::once(piece as f32).chain(at.to_cols_array())
+        };
+        parts.into_iter().flat_map(row).collect()
+    }
+    /// The scenery kit's pieces the engines are made of.
+    pub fn engine_pieces() -> Vec<String> {
+        PIECES.map(String::from).to_vec()
     }
     /// The skeleton's joint count.
     pub fn joints(&self) -> usize {
@@ -516,6 +533,6 @@ impl Game {
         json!({"threat":threat,"covers":b.rules.covers,"parry":[GUARD_START,b.rules.parry],"time":b.time,"remaining":MATCH_SECONDS-b.time,"me":b.player,"team":team_index(b.player().role.team),
             "kills":b.player().record.kills,"rank":b.player().command().title,"command":b.following().map_or(0,|(_,n)|n),
             "tickets":b.tickets,"alive":[b.alive_count(Team::Crusaders),b.alive_count(Team::Saracens)],
-            "winner":b.winner.map(team_index),"actors":actors,"points":points,"arrows":arrows,"stone":b.stone.map(|s|s.position(b.time).to_array()),"events":events}).to_string()
+            "winner":b.winner.map(team_index),"actors":actors,"points":points,"arrows":arrows,"events":events}).to_string()
     }
 }

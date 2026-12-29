@@ -6,9 +6,24 @@ use serde_json::Value;
 
 const FLOAT: u64 = 5126;
 
+/// The JSON of a binary glTF and its buffers, every compressed view decoded.
+pub fn open(glb: &[u8]) -> Result<(Value, Vec<Vec<u8>>), String> {
+    let chunk = |at: usize| -> Option<&[u8]> {
+        let length = u32::from_le_bytes(glb.get(at..at + 4)?.try_into().ok()?) as usize;
+        glb.get(at + 8..at + 8 + length)
+    };
+    let text = chunk(12).ok_or("not a binary glTF")?;
+    let mut json: Value = serde_json::from_slice(text).map_err(|e| e.to_string())?;
+    let mut buffers = vec![chunk(20 + text.len()).unwrap_or_default().to_vec()];
+    let named = json["buffers"].as_array().map_or(1, Vec::len);
+    buffers.resize_with(named.max(1), Vec::new);
+    decode_views(&mut json, &mut buffers)?;
+    Ok((json, buffers))
+}
+
 /// Replaces every compressed view of `json` with a view of its decoded bytes, appended to
 /// `buffers` as a buffer of its own.
-pub fn decode_views(json: &mut Value, buffers: &mut Vec<Vec<u8>>) -> Result<(), String> {
+fn decode_views(json: &mut Value, buffers: &mut Vec<Vec<u8>>) -> Result<(), String> {
     for view in json
         .get_mut("bufferViews")
         .and_then(Value::as_array_mut)

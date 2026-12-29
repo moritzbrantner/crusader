@@ -4,6 +4,7 @@
 
 pub mod crowd;
 pub mod drills;
+pub mod engines;
 pub mod figures;
 
 use crusader_melee::puppet::{Cue, Hold, Show};

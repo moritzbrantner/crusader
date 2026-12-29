@@ -15,7 +15,7 @@ battlefields of the Levant.
 | ![Sergeants and spearmen meet shield to shield, in the browser](docs/screenshots/melee.jpg) | ![Templars charge horse archers, in the browser](docs/screenshots/browser-cavalry.jpg) |
 | ![A horse archer and a Templar before the line](docs/screenshots/cav.jpg) | ![Every class in line](docs/screenshots/lineup.jpg) |
 | ![The walled harbour city of Acre at sunset](docs/screenshots/city.jpg) | ![The main menu over a live battle](docs/screenshots/menu.jpg) |
-| ![Jaffa loading briefing](docs/screenshots/loading.jpg) | |
+| ![Jaffa loading briefing](docs/screenshots/loading.jpg) | ![A mangonel before the walls of Beirut](docs/screenshots/siege.jpg) |
 
 Built on the owner's stack:
 
@@ -26,7 +26,7 @@ Built on the owner's stack:
 | Rendering | [render-engine](https://github.com/moritzbrantner/render-engine) | PBR with cascaded sun shadows, the physical sky, distance fog, drifting cloud shadows, softly blended ground textures, GPU-generated grass with irregular patches, the sea's water material, foliage wind and translucency, GPU skinning, GPU particles (blood, sparks, dust, smoke), the HUD overlay |
 | Kits | render-engine-kits | asset-tooling kits read into the engine: KTX2 (Basis) textures, LOD chains, foliage presets |
 | Assets | [asset-tooling](https://github.com/moritzbrantner/asset-tooling) | the warhorse's rig, gaits and tack (greyhaven-mounts), greyhaven oaks, woodland bushes and limestone rocks (through render-engine-kits, with LOD chains and the foliage treatment), the sandstone kit's wall, window, door and corner modules for the houses, Poly Haven ground and masonry surfaces |
-| Made here | `art/` | soldiers, armour, arms and horse in Blender (`art/figures`, on MakeHuman's CC0 body, their clothes draped by the NeDO cloth solver), what they move by, cut from recordings (`art/motion`), the browser's scenery (`art/scenery`) and the sounds, mixed from CC0 recordings (`art/audio`) |
+| Made here | `art/` | soldiers, armour, arms and horse in Blender (`art/figures`, on MakeHuman's CC0 body, their clothes draped by the NeDO cloth solver), what they move by, cut from recordings (`art/motion`), the scenery's goods, tents, engines and trees (`art/scenery`) and the sounds, mixed from CC0 recordings (`art/audio`) |
 | Figures | [art/figures](art/figures) | the game's own soldiers, arms, armour and skeleton, one model a class at three levels of detail, and the warhorse's body; posed by `crusader-melee` around the blade the simulation strikes with |
 | Procedural | [rust-kernels](https://github.com/moritzbrantner/rust-kernels) | `noise-kernels` simplex fields and `hash-kernels` keys shaping each battlefield |
 | Audio | [game-audio](https://github.com/moritzbrantner/game-audio) | the spatial sound director on kira, its volume buses for the options |
@@ -253,7 +253,7 @@ and the [campaign north to Beirut](https://en.wikipedia.org/wiki/Crusade_of_1197
 | `crates/crusader-client` | the desktop game: window and input, menus and HUD, the campaign, the tutorial, the network pages and sessions, options, scenery and props, soldiers and horses, effects and sound |
 | `crates/crusader-web`, `web/` | the browser game: the simulation in WebAssembly, and its own renderer, HUD and controls on Three.js |
 | `web/greybox/` | the browser page for trying out the battles' combat, with a slider for every rule |
-| `art/` | builds the figures, their motion, the browser's scenery and the sounds from sources |
+| `art/` | builds the figures, their motion, the scenery and the sounds from sources |
 | `scripts/` | fetches the kits from asset-tooling's releases, imports ground and wall textures, runs a WASI build of an example |
 
 ## Development

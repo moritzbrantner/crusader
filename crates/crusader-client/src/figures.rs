@@ -22,7 +22,7 @@ use crusader_sim::army::Soldier;
 use crusader_sim::battle::Corpse;
 use crusader_sim::soldier::*;
 
-use crate::mesh::{Builder, cone, cuboid, limb, srgb};
+use crate::mesh::{Builder, lathe, srgb};
 use crate::rigged::{self, Clip, Model, Rig, Trs};
 use crate::textures::{Image, decode, texture_data};
 
@@ -601,20 +601,58 @@ impl Kit {
 /// An arrow or bolt, 0.8 m from its tail along +Y.
 fn missile() -> MeshData {
     let mut b = Builder::new();
-    b.append(
-        &limb(0.007, 0.007, 0.74, 6, srgb(201, 171, 124)),
-        Mat4::IDENTITY,
+    let mut turned = |profile: &[(f32, f32)], sides, color| {
+        b.append(&lathe(profile, sides, color, false), Mat4::IDENTITY);
+    };
+    // A shaft fuller in the middle, bound with sinew at the nock, over the vanes and under the
+    // head: a socketed bodkin, four-sided from its shoulder to the point.
+    let wood = srgb(186, 152, 106);
+    turned(
+        &[(0.0, 0.0), (0.0065, 0.002), (0.0075, 0.4), (0.0065, 0.7)],
+        7,
+        wood,
     );
-    b.append(
-        &cone(0.013, 0.07, 4, srgb(139, 143, 146)),
-        Mat4::from_translation(Vec3::Y * 0.74),
-    );
-    for k in 0..3 {
-        b.append(
-            &cuboid(Vec3::new(0.001, 0.055, 0.011), srgb(205, 193, 168), 1.0),
-            Mat4::from_rotation_y(k as f32 * std::f32::consts::TAU / 3.0)
-                * Mat4::from_translation(Vec3::new(0.0, 0.07, 0.012)),
+    let sinew = srgb(112, 84, 58);
+    for (from, to) in [(0.012, 0.024), (0.148, 0.162), (0.672, 0.694)] {
+        turned(
+            &[(0.007, from), (0.0084, to - 0.006), (0.007, to)],
+            7,
+            sinew,
         );
+    }
+    turned(&[(0.0075, 0.69), (0.0082, 0.725)], 7, srgb(92, 94, 97));
+    turned(
+        &[(0.0062, 0.724), (0.0125, 0.742), (0.0, 0.812)],
+        4,
+        srgb(136, 140, 144),
+    );
+    // Three vanes cut from goose quills, one of another colour.
+    for k in 0..3 {
+        let out = Quat::from_rotation_y(k as f32 * std::f32::consts::TAU / 3.0);
+        let feather = if k == 0 {
+            srgb(128, 46, 36)
+        } else {
+            srgb(214, 206, 188)
+        };
+        let edge = [(0.006, 0.03), (0.024, 0.022), (0.021, 0.095), (0.006, 0.15)];
+        for face in [-1.0f32, 1.0] {
+            let n = out * Vec3::X * face;
+            let v = edge.map(|(r, y)| {
+                // The barbs darken to the quill.
+                let shade = feather * (0.72 + 12.0 * r);
+                b.vertex(
+                    out * Vec3::new(0.0, y, r),
+                    n,
+                    glam::Vec2::ZERO,
+                    shade.with_w(1.0),
+                )
+            });
+            if face > 0.0 {
+                b.quad(v[0], v[3], v[2], v[1]);
+            } else {
+                b.quad(v[0], v[1], v[2], v[3]);
+            }
+        }
     }
     b.build()
 }

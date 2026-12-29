@@ -2,6 +2,7 @@
 import * as T from "three";
 import { Fighter, HEAD, shaftGeometry } from "./fighters.js";
 import { Effects, Motes } from "./effects.js";
+import { Engines } from "./engines.js";
 import { Ground, Relief } from "./ground.js";
 import { build } from "./scenery.js";
 import { Sky } from "./sky.js";
@@ -58,6 +59,7 @@ export class Field {
         this.scenery.marks,
       );
       this.fires = this.scenery.fires;
+      this.engines = new Engines(this.scene, this.game);
     };
     if (library) raise();
     else {
@@ -79,15 +81,7 @@ export class Field {
     this.arrow = new T.InstancedMesh(this.missile, this.missilePaint, 200);
     this.arrow.count = 0;
     this.arrow.frustumCulled = false;
-    this.stoneShape = new T.IcosahedronGeometry(0.42, 2);
-    this.stonePaint = new T.MeshStandardMaterial({
-      color: 0x8f826c,
-      roughness: 0.95,
-    });
-    this.stone = new T.Mesh(this.stoneShape, this.stonePaint);
-    this.stone.castShadow = true;
-    this.stone.visible = false;
-    this.scene.add(this.arrow, this.stone);
+    this.scene.add(this.arrow);
   }
   updateFighters(state, dt, focus) {
     const far = quality === "low" ? 70 : 120;
@@ -127,8 +121,6 @@ export class Field {
       this.arrow.setMatrixAt(i, a.matrix);
     }
     this.arrow.instanceMatrix.needsUpdate = true;
-    this.stone.visible = !!state.stone;
-    if (state.stone) this.stone.position.fromArray(state.stone);
   }
   /** The simulation's events as particles. `state.events` rows are [kind, position, by, on, …]. */
   updateEvents(state, focus) {
@@ -152,8 +144,7 @@ export class Field {
     this.arrow.dispose();
     this.missile.dispose();
     this.missilePaint.dispose();
-    this.stoneShape.dispose();
-    this.stonePaint.dispose();
+    this.engines?.dispose();
     this.game = null;
   }
 
@@ -231,6 +222,7 @@ export class Field {
     }
     this.updateFighters(state, dt, focus);
     this.updateMissiles(state);
+    this.engines?.update(camera);
     this.updateEvents(state, focus);
     this.updateFires(dt, focus);
     this.updateDrift(dt, camera);

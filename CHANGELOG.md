@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- The desktop game draws the camps, the market and the fields with modelled pieces instead of
+  shapes built in code: striped tents that open, lashed palisades, carts, racks, stalls, braziers
+  with embers, standing wheat, date palms, dry stone walls. The trebuchet and the mangonel are
+  built like the real ones and work: the arm throws, the sling lets go, the weight swings and the
+  windlass winds it down again, in the browser as well. The far hills are worn into spurs and
+  gullies instead of straight pleats.
 - One combat: the greybox had rules, weapons, bots, archers and horses of its own beside the
   battles'. It now is a small battle, with a slider for every rule, and the battles have what was
   only tried there: a slash held longer lands harder, one let go can still be led round a little,

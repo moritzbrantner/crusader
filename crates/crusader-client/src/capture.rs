@@ -14,7 +14,7 @@ use crate::game::{Game, Screen};
 use crate::input::Input;
 use crate::session::{self, CameraMode};
 use crate::{bindings, daylight, display, hud, menu, settings, wgpu};
-use stages::{duel, lineup, scripted};
+use stages::{before, duel, lineup, scripted, throw};
 
 /// Renders a battle offscreen: the player's soldier fights by its own brain.
 pub fn headless(args: &Args, path: &str) {
@@ -269,6 +269,47 @@ pub fn headless(args: &Args, path: &str) {
                 ));
                 s.hide_hud = true;
             }
+        }
+        if args.view == "near" {
+            for _ in 0..(args.seconds * 30.0) as usize {
+                game.frame(&mut world, &Input::default(), 1.0 / 30.0, size);
+                step_fx(&gpu, &mut world, 1.0 / 30.0);
+            }
+            for (k, near) in args.near.iter().enumerate() {
+                let Screen::Battle(s) = &mut game.screen else {
+                    return;
+                };
+                let Some(camera) = before(s, near) else {
+                    eprintln!("nothing called {} on this field", near.name);
+                    continue;
+                };
+                eprintln!("{}: from {:.1} to {:.1}", near.name, camera.0, camera.1);
+                s.fixed_camera = Some(camera);
+                s.hide_hud = true;
+                if args.pose == "throw" {
+                    throw(s, near);
+                }
+                // One picture of each, or a strip of them a quarter of a second apart.
+                for shot in 0..args.shots.max(1) {
+                    let mut frame = game.frame(&mut world, &Input::default(), 1.0 / 60.0, size);
+                    for _ in 0..if shot > 0 { 14 } else { 0 } {
+                        frame = game.frame(&mut world, &Input::default(), 1.0 / 60.0, size);
+                        step_fx(&gpu, &mut world, 1.0 / 60.0);
+                    }
+                    viewport.set_cloud_shadows(frame.clouds);
+                    let image = gpu
+                        .render(&mut viewport, &world, &frame.scene, &frame.instances)
+                        .expect("render");
+                    let out = if args.near.len() * args.shots.max(1) > 1 {
+                        let n = k * args.shots.max(1) + shot + 1;
+                        path.replace(".png", &format!("-{n}.png"))
+                    } else {
+                        path.to_string()
+                    };
+                    save(&out, image.width, image.height, &image.rgba);
+                }
+            }
+            return;
         }
         if args.view == "lineup" {
             lineup(s, &args.pose, args.class);

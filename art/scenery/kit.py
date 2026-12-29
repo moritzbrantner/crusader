@@ -40,6 +40,8 @@ WOOD = (1.0, 0.94, 0.86)
 DARK = (0.62, 0.52, 0.42)
 PALE = (1.16, 1.1, 1.0)
 LINEN = (1.12, 1.07, 0.98)
+# The straw surface greyed to cordage.
+HEMP = (0.62, 0.62, 0.62)
 BRASS = (2.6, 1.95, 0.95)
 
 
@@ -264,7 +266,7 @@ def lashing(p, lod):
     for k in range(3):
         t = (k - 1) * 0.027
         pts = [(math.cos(a) * 0.142, t + 0.035 * math.cos(a), math.sin(a) * 0.2 - 0.02) for a in np.linspace(0, TAU, 11)]
-        p.tube(pts, 0.014, 4, "straw", (1.0, 0.9, 0.72), caps=False)
+        p.tube(pts, 0.014, 4, "straw", HEMP, caps=False)
 
 
 @piece(2, reach=0.8)
@@ -328,7 +330,7 @@ def sheaves(p, lod):
         L = 0.52
         p.tube([(0, 0, -L), (0, 0.01, -L * 0.5), (0, -0.01, -0.05), (0, 0, 0.05), (0, 0.01, L * 0.5), (0, 0, L)], [0.25, 0.215, 0.17, 0.17, 0.215, 0.26], [11, 6][lod], "straw", (1.1, 1.03, 0.94), rough=0.1)
         if lod == 0:
-            p.tube([(math.cos(a) * 0.182, math.sin(a) * 0.182, 0) for a in np.linspace(0, TAU, 11)], 0.016, 4, "straw", (0.7, 0.58, 0.4), caps=False)
+            p.tube([(math.cos(a) * 0.182, math.sin(a) * 0.182, 0) for a in np.linspace(0, TAU, 11)], 0.016, 4, "straw", HEMP, caps=False)
             for e in (-1, 1):
                 p.card((0, -0.16, e * L * 0.9), (0, 0, e), 0.4, (0, 3), (0, 1, 0.1), rows=1, sway=0, tint=(1.05, 1, 0.9))
     p.m = Matrix.Identity(4)
@@ -424,11 +426,13 @@ def cart(p, lod):
             p.box((0.05, 0.56, 0.06), (s * 0.655, y + 0.2, z), Euler((0, 0, -s * 0.09)), tint=DARK)
     p.box((1.24, 0.38, 0.03), (0, y + 0.22, -1.04), layer="planks", tint=(1.1, 1, 0.9))
     p.tube([(-0.42, y, 2.15), (0.42, y, 2.15)], 0.035, 5, tint=DARK)
-    # The load: sacks and straw under a lashed cloth.
+    # The load: sacks, two deep, held by a rope over them.
     for x, z, yaw in ((-0.28, -0.6, 0.2), (0.3, -0.5, -0.3), (-0.2, 0.1, 0.5), (0.28, 0.25, 0.1)):
         sack(p, lod, (x, y + 0.02, z), yaw, 0.85)
+    sack(p, lod, (0.02, y + 0.3, -0.45), 1.35, 0.85)
     if lod == 0:
-        p.tube([(0.0, y + 0.5, -0.8), (0.03, y + 0.56, -0.1), (0, y + 0.5, 0.6)], [0.1, 0.26, 0.12], 9, "straw", (1.1, 1.02, 0.92), rough=0.25)
+        sack(p, lod, (-0.05, y + 0.28, 0.12), 1.75, 0.8)
+        p.tube([(-0.62, y + 0.42, -0.15), (-0.45, y + 0.5, -0.15), (0.0, y + 0.62, -0.16), (0.42, y + 0.5, -0.15), (0.62, y + 0.42, -0.15)], 0.014, 4, "straw", HEMP, caps=False)
 
 
 def sack(p, lod, at, yaw=0.0, s=1.0, lying=True):
@@ -457,13 +461,13 @@ def sack(p, lod, at, yaw=0.0, s=1.0, lying=True):
         return (x + 0.05 * math.sin(v * 5 + seed), 0.74 * v - 0.03 * gather, z * 1.15)
 
     def burlap(c):
-        g = round(0.86 + 0.5 * fbm((c.x * 5, c.y * 5, c.z * 5), 2), 2)
+        g = round(0.9 + 0.12 * fbm((c.x * 2, c.y * 2, c.z * 2), 2), 2)
         return (0.74 * g, 0.655 * g, 0.52 * g)
 
     p.sheet(skin, n, rows, "canvas", burlap)
     if lod == 0:
         c = [(0.09 * math.cos(a), (0.11 + 0.06 * math.sin(a)) if lying else 0.645, (0.335 if lying else 0) + (0 if lying else 0.08 * math.sin(a))) for a in np.linspace(0, TAU, 8)]
-        p.tube(c, 0.012, 4, "straw", (0.6, 0.5, 0.36), caps=False)
+        p.tube(c, 0.012, 4, "straw", HEMP, caps=False)
     p.m = keep
 
 
@@ -477,6 +481,7 @@ def sacks(p, lod):
 
 
 def jar(p, lod, at, s=1.0, tint=(1, 1, 1), handles=True):
+    tint = (tint[0] * 0.86, tint[1] * 0.93, tint[2])
     n = [16, 8][lod]
     prof = [(0.05, 0.0), (0.09, 0.03), (0.17, 0.2), (0.215, 0.4), (0.2, 0.55), (0.12, 0.68), (0.07, 0.74), (0.062, 0.82), (0.085, 0.86), (0.07, 0.86), (0.05, 0.8)]
     if lod:
@@ -660,7 +665,7 @@ def stall(p, lod):
         p.beam((x, 0, 0.55), (x, 0.84, -0.05), 0.06, tint=DARK)
     # Baskets of fruit and grain, folded cloth.
     for i, (x, z, r, c) in enumerate(((-0.85, 0.35, 0.21, (1.5, 0.62, 0.2)), (-0.38, 0.32, 0.2, (0.8, 0.72, 0.3)), (0.08, 0.36, 0.19, (1.35, 1.1, 0.7)), (-0.6, -0.02, 0.18, (0.62, 0.22, 0.2)))):
-        p.lathe([(r * 0.75, 0.88), (r, 1.03), (r * 1.03, 1.05), (r * 0.94, 1.03)], [14, 8][lod], "straw", (0.8, 0.7, 0.55), (x, 0, z))
+        p.lathe([(r * 0.75, 0.88), (r, 1.03), (r * 1.03, 1.05), (r * 0.94, 1.03)], [14, 8][lod], "straw", HEMP, (x, 0, z))
         p.lathe([(r * 0.95, 1.02), (r * 0.5, 1.09), (0.01, 1.12)], [10, 6][lod], "clay" if i != 2 else "straw", c, (x, 0, z), wobble=0.05)
     for i in range(4):
         p.box((0.42, 0.055, 0.34), (0.72, 0.91 + i * 0.056, 0.2), Euler((0, p.u(-0.1, 0.1), 0)), "canvas", [(0.7, 0.25, 0.18), (0.95, 0.85, 0.65), (0.2, 0.35, 0.4), (0.8, 0.6, 0.25)][i], 0.02)
@@ -698,74 +703,270 @@ def bench(p, lod):
             p.beam((x, 0.12, z + 0.0), (x, y - 0.06, z + 0.23), 0.035, tint=(0.85, 0.76, 0.64))
 
 
+# ---- siege engines ------------------------------------------------------------------------
+# The clients move them: an arm lies along z in its own frame, its axle at the origin and its
+# long end toward -z; the weight hangs from its hinge; a drum turns about x.
+OAK, OLD = (0.92, 0.82, 0.68), (0.72, 0.62, 0.5)
+TREBUCHET_AXLE, TREBUCHET_ARM, TREBUCHET_HINGE = 4.95, 6.7, 1.9
+MANGONEL_AXLE, MANGONEL_ARM = 0.62, 2.25
+
+
+def lash(p, at, along, r, turns=4, tint=None):
+    """Rope wound round a member that runs along a direction."""
+    d = Vector(along).normalized()
+    s = d.cross(Vector((0.2, 0.9, 0.4))).normalized()
+    t = d.cross(s)
+    n = 10
+    pts = [Vector(at) + d * ((k / n - turns / 2) * 0.052) + (s * math.cos(TAU * k / n) + t * math.sin(TAU * k / n)) * r for k in range(n * turns + 1)]
+    p.tube(pts, 0.024, 4, "straw", tint or HEMP, caps=False)
+
+
+def strap(p, at, along, w, h=None, roll=0.0):
+    """An iron band round a squared timber."""
+    a, d = Vector(at), Vector(along).normalized()
+    p.beam(a - d * 0.04, a + d * 0.04, w + 0.022, (h or w) + 0.022, layer="iron", tint=(0.9, 0.85, 0.8), bevel=0.006, roll=roll)
+
+
+def peg(p, at, axis, r=0.028, stand=0.05):
+    a, d = Vector(at), Vector(axis).normalized()
+    p.tube([a, a + d * stand], [r, r * 0.85], 6, "timber", (1.15, 1.02, 0.85))
+
+
+def coil(p, at, r=0.26, turns=4):
+    n = 12
+    x, y, z = at
+    pts = [(x + (r - 0.012 * k / n) * math.sin(TAU * k / n), y + 0.03 + 0.045 * k / n, z + (r - 0.012 * k / n) * math.cos(TAU * k / n)) for k in range(n * turns + 1)]
+    p.tube(pts, 0.026, 5, "straw", HEMP)
+
+
+def shot(p, lod, at, r=0.24):
+    keep = p.m
+    p.m = keep @ Matrix.Translation(at) @ Matrix.Rotation(p.u(0, 6), 4, "Y")
+    q = p.u(0.92, 1.05)
+    p.lathe([(0.02, 0.0), (0.72 * r, 0.16 * r), (r, 0.75 * r), (0.92 * r, 1.35 * r), (0.55 * r, 1.82 * r), (0.02, 1.95 * r)], [11, 7][lod], "rock", (0.95 * q, 0.92 * q, 0.88 * q), wobble=0.06)
+    p.m = keep
+
+
 @piece(2)
 def trebuchet(p, lod):
-    q = lod
-    T1, T2 = (0.92, 0.82, 0.68), (0.72, 0.62, 0.5)
+    """The frame of a counterweight trebuchet, thrown toward +z: two trestles on sleepers, the
+    trough its stone is dragged through, and what its crew leave lying about."""
+    fine = lod == 0
+    top = TREBUCHET_AXLE
     for s in (-1, 1):
-        p.beam((s * 1.15, 0.16, -3.2), (s * 1.15, 0.16, 3.0), 0.3, tint=T1)
-        p.beam((s * 1.12, 0.25, -1.7), (s * 0.82, 4.9, 0), 0.24, tint=T1)
-        p.beam((s * 1.12, 0.25, 1.7), (s * 0.82, 4.9, 0), 0.24, tint=T1)
-        p.beam((s * 1.02, 1.9, -1.1), (s * 1.02, 1.9, 1.1), 0.16, tint=T2)
-        p.beam((s * 0.93, 3.3, -0.6), (s * 0.93, 3.3, 0.6), 0.14, tint=T2)
-        p.beam((s * 2.2, 0.16, 0), (s * 1.0, 2.6, 0), 0.16, tint=T2)
-        p.box((0.36, 0.42, 0.42), (s * 0.82, 4.95, 0), layer="iron")
-    for z in (-3.0, -1.7, 1.7, 2.8):
-        p.beam((-1.5, 0.14, z), (1.5, 0.14, z), 0.24, tint=T2)
-    p.beam((-2.4, 0.1, 0), (2.4, 0.1, 0), 0.24, tint=T2)
-    p.tube([(-1.1, 4.95, 0), (1.1, 4.95, 0)], 0.11, [10, 6][q], "iron")
-    # The beam at rest: its long arm hauled down behind, the weight high before.
-    c = Vector((0, 4.95, 0))
-    d = Vector((0, -0.62, -1)).normalized()
-    tail, head = c + d * 6.7, c - d * 1.9
-    p.tube([tail, c, head], [0.1, 0.19, 0.22], [9, 6][q], tint=T1, rough=0.03)
-    for t in (0.6, 1.4, 2.6, 4.0) if lod == 0 else ():
-        o = c + d * t
-        up = d.cross(Vector((1, 0, 0)))
-        r = 0.2 - 0.012 * t
-        p.tube([o + (Vector((1, 0, 0)) * math.cos(a) + up * math.sin(a)) * r for a in np.linspace(0, TAU, 10)], 0.03, 4, "straw", (0.7, 0.6, 0.45), caps=False)
-    p.beam(head + Vector((-0.45, 0, 0)), head + Vector((0.45, 0, 0)), 0.1, layer="iron")
-    box_y = head.y - 1.35
+        p.beam((s * 1.15, 0.16, -3.3), (s * 1.15, 0.16, 3.1), 0.3, tint=OAK)
+        for e in (-1, 1):
+            a, b = Vector((s * 1.12, 0.22, e * 1.85)), Vector((s * 0.86, top - 0.08, e * 0.12))
+            p.beam(a, b, 0.25, tint=OAK)
+            if fine:
+                strap(p, a.lerp(b, 0.93), b - a, 0.25)
+                for t in (0.36, 0.66):
+                    peg(p, a.lerp(b, t) + Vector((s * 0.12, 0, 0)), (s, 0, 0), 0.03)
+        for y, w in ((1.75, 0.17), (3.2, 0.15)):
+            z = 1.85 * (1 - (y - 0.22) / (top - 0.3)) + 0.22
+            x = s * (1.12 - 0.26 * (y - 0.22) / (top - 0.3))
+            p.beam((x + s * 0.05, y, -z), (x + s * 0.05, y, z), w, tint=OLD)
+            if fine:
+                for e in (-1, 1):
+                    lash(p, (x + s * 0.03, y, e * (z - 0.22)), (0, 1, -e * 0.38), 0.19, 3)
+        # Crossed braces between sleeper and rail.
+        p.beam((s * 1.17, 0.3, -1.5), (s * 1.1, 1.75, 0.95), 0.12, tint=OLD)
+        p.beam((s * 1.2, 0.3, 1.5), (s * 1.13, 1.75, -0.95), 0.12, tint=OLD)
+        # Shores to the side, footed on the long cross sill.
+        p.beam((s * 2.35, 0.16, 0), (s * 1.02, 3.1, 0), 0.17, tint=OAK)
+        p.box((0.4, 0.44, 0.5), (s * 0.84, top, 0), layer="timber", tint=OLD, bevel=0.03)
+        if fine:
+            for e in (-0.19, 0.19):
+                p.box((0.425, 0.46, 0.06), (s * 0.84, top, e), layer="iron", tint=(0.9, 0.85, 0.8), bevel=0.006)
+            for z in (-3.0, 2.8):
+                peg(p, (s * 1.15, 0.31, z), (0, 1, 0), 0.04, 0.07)
+    for z in (-3.05, -1.85, 1.85, 2.85):
+        p.beam((-1.5, 0.13, z), (1.5, 0.13, z), 0.25, tint=OLD)
+    p.beam((-2.6, 0.1, 0), (2.6, 0.1, 0), 0.26, tint=OLD)
+    for z in (-1.12, 1.12):
+        p.beam((-1.05, 1.75, z), (1.05, 1.75, z), 0.14, tint=OLD)
+    p.tube([(-1.16, top, 0), (1.16, top, 0)], 0.1, [12, 6][lod], "iron", (1.0, 0.95, 0.9))
+    # The trough: greased boards with a kerb either side.
+    for k in range(3 if fine else 1):
+        w = 0.21 if fine else 0.64
+        p.box((w, 0.06, 5.6), ((k - 1) * 0.215 if fine else 0, 0.3, -0.35), layer="planks", tint=(p.u(0.8, 1.0), p.u(0.75, 0.92), 0.78), bevel=0.006)
     for s in (-1, 1):
-        p.beam(head + Vector((s * 0.4, 0, 0)), (s * 0.4, box_y + 0.5, head.z), 0.09, tint=T2)
-    p.box((1.45, 1.3, 1.35), (0, box_y - 0.1, head.z), layer="planks", tint=(1.05, 0.95, 0.85))
-    for e in (-0.6, 0.0, 0.6):
-        p.box((1.52, 0.07, 1.42), (0, box_y - 0.1 + e * 0.85, head.z), layer="iron")
-    p.lathe([(0.62, 0.0), (0.4, 0.16), (0.02, 0.22)], 9, "rock", (0.8, 0.76, 0.72), (0, box_y + 0.53, head.z), wobble=0.12)
-    # Sling, its stone in the trough, and the windlass.
+        p.box((0.07, 0.14, 5.6), (s * 0.35, 0.36, -0.35), tint=OAK)
+    # A deck for the men at the windlass.
+    for k in range(6 if fine else 1):
+        w, x = (0.36, -0.92 + k * 0.37) if fine else (2.2, 0)
+        p.box((w, 0.05, 0.95), (x, 0.33, -3.3), layer="planks", tint=(p.u(0.8, 1.05), p.u(0.75, 0.95), 0.78), bevel=0.006)
     for s in (-1, 1):
-        p.rope(tail, (s * 0.12, 0.34, -0.6), 0.02, 0.018, 4)
-    p.box((0.5, 0.06, 4.0), (0, 0.32, -1.0), layer="planks")
-    p.lathe([(0.02, 0.34), (0.2, 0.4), (0.27, 0.6), (0.2, 0.8), (0.02, 0.87)], [12, 7][q], "rock", (0.95, 0.92, 0.88), (0, 0, -0.5), wobble=0.06)
-    p.tube([(-1.3, 0.7, -2.7), (1.3, 0.7, -2.7)], 0.12, [10, 6][q], tint=T1)
-    p.rope((0, 0.82, -2.7), tail, 0.03, 0.024, 2)
+        p.beam((s * 1.02, 0.2, -2.7), (s * 1.02, 1.02, -2.7), 0.2, tint=OLD)
+        p.beam((s * 1.02, 0.25, -2.0), (s * 1.02, 0.85, -2.62), 0.11, tint=OLD)
+    if fine:
+        # Rungs up one trestle to grease the axle.
+        for k in range(9):
+            t = 0.12 + k * 0.088
+            a = Vector((1.2, 0.22, 1.85)).lerp(Vector((0.96, top - 0.08, 0.12)), t)
+            p.tube([a + Vector((-0.06, 0, -0.2)), a + Vector((0.16, 0, 0.2))], 0.024, 5, tint=(1.05, 0.95, 0.8))
+        coil(p, (-0.75, 0.36, -3.32), 0.25, 4)
+        coil(p, (1.75, 0.0, 0.62), 0.3, 5)
+        for k, (x, z) in enumerate(((-1.62, 1.0), (-1.5, 1.2))):
+            p.beam((x, 0.05 + k * 0.02, -0.9 - k * 0.1), (x - 0.12, 0.06, z), 0.055, tint=(1.1, 0.98, 0.82))
+        p.tube([(0.62, 0.38, -3.4), (0.98, 0.4, -3.05)], 0.02, 5, tint=(1.1, 0.98, 0.82))
+        p.box((0.13, 0.13, 0.24), (0.6, 0.43, -3.42), Euler((0, 0.8, 0)), tint=OLD)
+    for x, y, z in ((1.72, 0, -1.55), (2.12, 0, -1.3), (1.98, 0, -1.78), (1.94, 0.36, -1.53), (-1.75, 0, 1.75))[: 5 if fine else 3]:
+        shot(p, lod, (x, y, z), 0.23)
+
+
+@piece(2, ground=False)
+def trebuchet_arm(p, lod):
+    """The beam: a spliced spar bound with rope and iron, a forked short end for the weight."""
+    n = [10, 6][lod]
+    tip, butt = -TREBUCHET_ARM, TREBUCHET_HINGE
+    p.tube([(0, 0, tip), (0, 0, -3.4), (0, 0, -0.5), (0, 0, butt)], [0.09, 0.145, 0.21, 0.23], n, tint=OAK, rough=0.03)
+    # Two fishes stiffen it over the axle.
     for s in (-1, 1):
-        p.beam((s * 1.0, 0.2, -2.7), (s * 1.0, 0.95, -2.7), 0.16, tint=T2)
+        p.beam((s * 0.2, 0, -1.9), (s * 0.23, 0, butt - 0.1), 0.13, 0.26, tint=OLD)
+        p.beam((s * 0.3, 0.0, butt - 0.5), (s * 0.3, 0.0, butt + 0.22), 0.1, 0.3, tint=OLD)
+    p.box((0.86, 0.5, 0.42), (0, 0, 0), layer="timber", tint=OLD, bevel=0.03)
+    p.tube([(-0.62, 0, butt), (0.62, 0, butt)], 0.055, [8, 5][lod], "iron")
+    # The prong the sling slips from.
+    p.tube([(0, 0, tip + 0.05), (0, 0.03, tip - 0.16), (0, 0.07, tip - 0.3)], [0.05, 0.03, 0.016], 6, "iron", (1.1, 1.05, 1.0))
+    if lod == 0:
+        for z in (-0.75, -1.5, -2.3, -3.2, -4.2, -5.3, -6.2):
+            r = 0.21 + (z + 0.5) * 0.022
+            if z > -2:
+                p.beam((0, 0, z - 0.04), (0, 0, z + 0.04), 0.58 if z > -2 else 2 * r, 0.36, layer="iron", tint=(0.9, 0.85, 0.8), bevel=0.008)
+            else:
+                lash(p, (0, 0, z), (0, 0, 1), r + 0.02, 5)
+        for z in (0.75, 1.3):
+            p.beam((0, 0, z - 0.04), (0, 0, z + 0.04), 0.62, 0.38, layer="iron", tint=(0.9, 0.85, 0.8), bevel=0.008)
+
+
+@piece(2, ground=False)
+def trebuchet_weight(p, lod):
+    """The weight: an ironbound box of stones and earth, hung from the hinge at the origin."""
+    for s in (-1, 1):
+        for e in (-1, 1):
+            p.beam((s * 0.5, 0.04, 0), (s * 0.56, -0.75, e * 0.5), 0.1, 0.07, tint=OLD)
+        p.box((0.1, 0.16, 0.2), (s * 0.5, 0.0, 0), layer="iron", tint=(0.9, 0.85, 0.8), bevel=0.01)
+    boards = 6 if lod == 0 else 1
+    for s in (-1, 1):
+        for k in range(boards):
+            h = 1.32 / boards
+            y = -0.66 - (k + 0.5) * h
+            t = (p.u(0.85, 1.05), p.u(0.78, 0.95), 0.8)
+            p.box((1.42, h - 0.012, 0.07), (0, y, s * 0.64), layer="planks", tint=t, bevel=0.008)
+            p.box((0.07, h - 0.012, 1.24), (s * 0.68, y, 0), layer="planks", tint=t, bevel=0.008)
+        for e in (-1, 1):
+            p.box((0.13, 1.42, 0.13), (s * 0.68, -1.33, e * 0.64), tint=OLD, bevel=0.02)
+    p.box((1.36, 0.1, 1.28), (0, -1.98, 0), layer="planks", tint=OLD)
+    for y in (-0.8, -1.33, -1.86) if lod == 0 else (-1.33,):
+        for s in (-1, 1):
+            p.box((1.5, 0.075, 0.018), (0, y, s * 0.71), layer="iron", tint=(0.9, 0.85, 0.8), bevel=0.004)
+            p.box((0.018, 0.075, 1.42), (s * 0.755, y, 0), layer="iron", tint=(0.9, 0.85, 0.8), bevel=0.004)
+    p.lathe([(0.64, -0.82), (0.5, -0.68), (0.2, -0.58), (0.02, -0.56)], 10, "roof", (0.75, 0.68, 0.6), wobble=0.1)
+    if lod == 0:
+        for k in range(8):
+            a = k * 2.4
+            shot(p, 1, (0.4 * math.sin(a) * (0.4 + 0.08 * k), -0.76, 0.38 * math.cos(a) * (0.4 + 0.08 * k)), p.u(0.1, 0.17))
+
+
+@piece(2, ground=False)
+def sling_pouch(p, lod):
+    """The sling's leather pouch, its cords toward +y, a stone's bed at the origin."""
+    n, m = [10, 5][lod], [5, 3][lod]
+
+    def skin(u, v):
+        x, z = (u - 0.5) * 2, (v - 0.5) * 2
+        return (0.33 * x * (1 - 0.25 * z * z), -0.2 + 0.24 * x * x + 0.1 * z * z, 0.24 * z)
+
+    p.sheet(skin, n, m, "bark", (0.95, 0.62, 0.42), flip=True)
+    if lod == 0:
+        for s in (-1, 1):
+            p.tube([(s * 0.33, 0.05, -0.18), (s * 0.35, 0.09, 0), (s * 0.33, 0.05, 0.18)], 0.018, 5, "straw", HEMP)
+
+
+@piece(1, ground=False, reach=0.5)
+def cord(p, lod):
+    """A rope 1 m along +y, stretched between moving parts."""
+    p.tube([(0, 0, 0), (0, 0.5, 0), (0, 1, 0)], 0.024, 5, "straw", HEMP, caps=False)
+
+
+@piece(2, ground=False)
+def windlass(p, lod):
+    """A drum on its bearings with rope wound on it and capstan bars through its ends, turning
+    about x. 2.6 m long."""
+    p.tube([(-1.3, 0, 0), (1.3, 0, 0)], 0.115, [12, 6][lod], tint=OAK)
+    if lod == 0:
+        pts = [((k / 12 - 4) * 0.052, 0.14 * math.sin(TAU * k / 12), 0.14 * math.cos(TAU * k / 12)) for k in range(12 * 8 + 1)]
+        p.tube(pts, 0.026, 4, "straw", HEMP, caps=False)
+    else:
+        p.tube([(-0.24, 0, 0), (0.24, 0, 0)], 0.155, 7, "straw", HEMP)
+    for s in (-1, 1):
         for k in range(2):
             a = k * math.pi / 2 + 0.4
-            p.beam((s * 1.34, 0.7 + 0.5 * math.sin(a), -2.7 + 0.5 * math.cos(a)), (s * 1.34, 0.7 - 0.5 * math.sin(a), -2.7 - 0.5 * math.cos(a)), 0.05, tint=WOOD)
+            d = Vector((0, math.sin(a), math.cos(a))) * 0.62
+            x = Vector((s * (1.2 - 0.1 * k), 0, 0))
+            p.tube([x - d, x + d], 0.034, 6, tint=(1.1, 0.98, 0.82))
+        p.tube([(s * 1.07, 0, 0), (s * 0.97, 0, 0)], 0.135, [12, 6][lod], "iron", (0.9, 0.85, 0.8))
 
 
 @piece(2)
 def mangonel(p, lod):
-    T1, T2 = (0.92, 0.82, 0.68), (0.72, 0.62, 0.5)
+    """The carriage of a mangonel, thrown toward +z: an ironbound bed on four solid wheels, the
+    twisted skein its arm springs from and the padded beam that stops it."""
+    fine = lod == 0
     for s in (-1, 1):
-        p.beam((s * 0.7, 0.5, -1.7), (s * 0.7, 0.5, 1.7), 0.24, tint=T1)
-        p.beam((s * 0.7, 0.55, 0.35), (s * 0.7, 2.1, 0.35), 0.2, tint=T1)
-        p.beam((s * 0.7, 0.55, 1.5), (s * 0.7, 1.95, 0.42), 0.14, tint=T2)
-        for z in (-1.2, 1.2):
-            wheel(p, lod, (s * 0.96, 0.4, z), 0.4, 6)
-    for z in (-1.55, 0.0, 1.5):
-        p.beam((-0.8, 0.5, z), (0.8, 0.5, z), 0.2, tint=T2)
-    p.beam((-0.85, 2.05, 0.35), (0.85, 2.05, 0.35), 0.24, tint=T1)
-    p.box((1.1, 0.24, 0.1), (0, 1.95, 0.2), layer="bark", tint=(0.9, 0.6, 0.45), bevel=0.04)
-    p.tube([(-0.75, 0.62, 0.05), (0.75, 0.62, 0.05)], 0.16, [10, 6][lod], "straw", (0.75, 0.65, 0.5))
-    tip = Vector((0, 1.05, -2.15))
-    p.tube([(0, 0.62, 0.05), tip], [0.1, 0.07], [9, 5][lod], tint=T1)
-    p.lathe([(0.03, -0.1), (0.2, -0.02), (0.27, 0.1), (0.24, 0.11), (0.16, 0.02), (0.01, -0.02)], [12, 7][lod], tint=DARK, at=tip, layer="timber")
-    p.lathe([(0.02, 0.0), (0.14, 0.05), (0.17, 0.15), (0.1, 0.27), (0.01, 0.3)], [10, 6][lod], "rock", (0.95, 0.92, 0.88), tip, wobble=0.06)
-    p.tube([(-0.95, 0.72, -1.5), (0.95, 0.72, -1.5)], 0.08, [8, 5][lod], tint=T2)
-    p.rope((0, 0.78, -1.5), tip + Vector((0, -0.05, 0.15)), 0.02, 0.018, 2)
+        p.beam((s * 0.7, 0.52, -1.85), (s * 0.7, 0.52, 1.85), 0.22, 0.28, tint=OAK)
+        p.beam((s * 0.7, 0.6, 0.42), (s * 0.7, 2.12, 0.42), 0.2, 0.26, tint=OAK)
+        p.beam((s * 0.7, 0.62, 1.6), (s * 0.7, 1.9, 0.55), 0.15, tint=OLD)
+        p.beam((s * 0.7, 0.62, -0.6), (s * 0.7, 1.35, 0.32), 0.12, tint=OLD)
+        for z in (-1.25, 1.25):
+            wheel(p, lod, (s * 0.97, 0.42, z), 0.42, 6)
+        # The skein's washers, wedged against the cheeks.
+        p.tube([(s * 0.8, MANGONEL_AXLE, 0.05), (s * 0.94, MANGONEL_AXLE, 0.05)], 0.2, [14, 7][lod], "iron", (0.95, 0.9, 0.85))
+        p.beam((s * 0.93, MANGONEL_AXLE - 0.17, 0.05), (s * 0.93, MANGONEL_AXLE + 0.17, 0.05), 0.05, layer="iron", tint=(0.8, 0.75, 0.7))
+        if fine:
+            for z in (-1.7, -0.55, 0.9, 1.72):
+                strap(p, (s * 0.7, 0.52, z), (0, 0, 1), 0.22, 0.28)
+            strap(p, (s * 0.7, 1.86, 0.42), (0, 1, 0), 0.2, 0.26)
+            for z in (0.36, 0.48):
+                peg(p, (s * 0.8, 2.02, z), (s, 0, 0))
+            peg(p, (s * 0.77, 1.35, 0.72), (s, 0, 0))
+    for z in (-1.72, 0.95, 1.7):
+        p.beam((-0.8, 0.52, z), (0.8, 0.52, z), 0.2, tint=OLD)
+    for z in (-1.25, 1.25):
+        p.tube([(-1.08, 0.42, z), (1.08, 0.42, z)], 0.055, [8, 5][lod], tint=OLD)
+    p.beam((-0.88, 2.06, 0.42), (0.88, 2.06, 0.42), 0.27, tint=OAK)
+    # A hide stuffed with straw takes the blow.
+    p.box((1.05, 0.4, 0.2), (0, 1.98, 0.26), layer="bark", tint=(0.95, 0.62, 0.42), bevel=0.08)
+    if fine:
+        for x in (-0.4, 0, 0.4):
+            p.tube([(x, 1.76, 0.2), (x, 1.98, 0.14), (x, 2.2, 0.22), (x, 2.24, 0.42), (x, 1.9, 0.6), (x, 1.76, 0.4), (x, 1.76, 0.2)], 0.016, 4, "straw", HEMP, caps=False)
+    for k in range(5 if fine else 1):
+        r = 0.052 if fine else 0.15
+        a = TAU * k / 5
+        o = 0.085 if fine else 0
+        pts = [(x, MANGONEL_AXLE + o * math.sin(a + x * 3.2), 0.05 + o * math.cos(a + x * 3.2)) for x in np.linspace(-0.78, 0.78, 9 if fine else 2)]
+        p.tube(pts, r, [6, 7][lod], "straw", HEMP, caps=False)
+    for s in (-1, 1):
+        p.beam((s * 0.7, 0.6, -1.5), (s * 0.7, 0.92, -1.5), 0.16, tint=OLD)
+    if fine:
+        for k in range(3):
+            p.box((1.2, 0.045, 0.24), (0, 0.65, 1.02 + k * 0.255), layer="planks", tint=(p.u(0.8, 1.0), p.u(0.75, 0.92), 0.78), bevel=0.006)
+        coil(p, (0.3, 0.67, 1.3), 0.2, 3)
+    for x, y, z in ((1.42, 0, -0.35), (1.62, 0, -0.02), (1.7, 0, -0.42), (1.58, 0.24, -0.26))[: 4 if fine else 2]:
+        shot(p, lod, (x, y, z), 0.16)
+
+
+@piece(2, ground=False)
+def mangonel_arm(p, lod):
+    """The arm with its spoon."""
+    L = MANGONEL_ARM
+    p.tube([(0, 0, 0.18), (0, 0, -0.4), (0, 0, -L + 0.2)], [0.125, 0.11, 0.075], [9, 5][lod], tint=OAK, rough=0.02)
+    p.lathe([(0.03, -0.12), (0.2, -0.05), (0.28, 0.08), (0.25, 0.09), (0.16, 0.0), (0.01, -0.04)], [14, 7][lod], "timber", OLD, (0, 0.06, -L))
+    if lod == 0:
+        for z in (-0.32, -1.2, -1.75):
+            lash(p, (0, 0, z), (0, 0, 1), 0.115 + 0.018 * z, 4)
+        p.beam((0, -0.02, -L + 0.42), (0, -0.02, -L + 0.16), 0.17, 0.08, layer="iron", tint=(0.9, 0.85, 0.8), bevel=0.01)
 
 
 # ---- building details: their back lies on z = 0, the wall's face -------------------------
@@ -944,7 +1145,7 @@ def roof_goods(p, lod):
     jar(p, lod, (0, 0, 0), 0.7)
     jar(p, lod, (0.32, 0, 0.1), 0.55, (1.15, 1.05, 0.95))
     p.box((1.0, 0.03, 1.5), (1.1, 0.03, 0.3), layer="straw", tint=(0.9, 0.84, 0.74))
-    p.lathe([(0.24, 0), (0.28, 0.14), (0.26, 0.14), (0.22, 0.04), (0.01, 0.04)], [12, 7][lod], "straw", (0.8, 0.7, 0.55), (0.25, 0, 0.6))
+    p.lathe([(0.24, 0), (0.28, 0.14), (0.26, 0.14), (0.22, 0.04), (0.01, 0.04)], [12, 7][lod], "straw", HEMP, (0.25, 0, 0.6))
 
 
 # ---- trees ------------------------------------------------------------------------------
@@ -1077,11 +1278,11 @@ def date_palm(p, lod, height, lean):
     top = Vector(pts[-1])
     if lod == 0:
         p.lathe([(0.2, -0.25), (0.3, 0.05), (0.24, 0.3), (0.05, 0.5)], 9, "palmbark", (0.95, 0.85, 0.7), top)
-    fronds = [30, 17, 10][lod]
+    fronds = [46, 30, 18][lod]
     for k in range(fronds):
         t = k / fronds
         a = k * 2.39996
-        dead = lod < 2 and k >= fronds - [5, 3, 0][lod]
+        dead = lod < 2 and k >= fronds - [6, 4, 0][lod]
         rise = 1.15 - 1.5 * t if not dead else -1.0
         L = p.u(2.5, 3.0) * (0.82 + 0.3 * math.sin(math.pi * min(1, t + 0.25)))
         segs = [6, 4, 3][lod]
@@ -1096,6 +1297,7 @@ def date_palm(p, lod, height, lean):
         w = 0.62
         c0 = 2 if dead else 0
         g = p.u(0.88, 1.12)
+        tint = (0.95 * g, 0.86 * g, 0.7 * g) if dead else (0.66 * g, 0.84 * g, 0.62 * g)
         for s in (-1, 1):
             # Each half droops from the rib: a V in section.
             base = len(p.v)
@@ -1107,7 +1309,7 @@ def date_palm(p, lod, height, lean):
                 u0, u1 = (c0 + 2 * (0.01 + 0.98 * j / segs)) / 4, (c0 + 2 * (0.01 + 0.98 * (j + 1) / segs)) / 4
                 vm, ve = 2.5 / 4, (2.5 + s * 0.24) / 4
                 sw = [0.7 * j / segs, 0.9 * j / segs, 0.9 * (j + 1) / segs, 0.7 * (j + 1) / segs]
-                p.card_faces.append((idx, [(u0, vm), (u0, ve), (u1, ve), (u1, vm)], (0.92 * g, 0.92 * g, 0.84 * g), sw, (tuple(top - Vector((0, 1.6, 0))), 2.2)))
+                p.card_faces.append((idx, [(u0, vm), (u0, ve), (u1, ve), (u1, vm)], tint, sw, (tuple(top - Vector((0, 1.6, 0))), 2.2)))
 
 
 @piece(3, **TREE)

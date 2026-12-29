@@ -172,7 +172,7 @@ class Piece:
                 faces.append((idx, uvs))
         self.add(verts, faces, layer, tint, dye)
 
-    def rope(self, a, b, sag=0.05, r=0.011, n=5, sides=4, tint=(0.72, 0.62, 0.45)):
+    def rope(self, a, b, sag=0.05, r=0.011, n=5, sides=4, tint=(0.6, 0.6, 0.6)):
         a, b = Vector(a), Vector(b)
         self.tube([a.lerp(b, i / n) - Vector((0, sag * 4 * (i / n) * (1 - i / n), 0)) for i in range(n + 1)], r, sides, "straw", tint, caps=False)
 

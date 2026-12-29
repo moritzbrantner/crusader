@@ -13,19 +13,21 @@ $crusader --screenshot out.png --class templar --view first          # from the 
 $crusader --screenshot out.png --view lineup --pose ready            # every class, posed; one close up with --class
 $crusader --screenshot out.png --view duel --shots 12 --seconds 3    # two fighters, a strip of frames
 $crusader --screenshot out.png --view scripted --seconds 60          # play through the real input path
+$crusader --screenshot out.png --map kerak --view near --of well,tower:2:20  # stand before things on the field
 $crusader --screenshot /dev/null --map acre --size 48 --seconds 32 --bench 90
 $crusader --sound-check                                              # play every cue, report decoding problems
 ```
 
 | Option | Values |
 | --- | --- |
-| `--view` | `first`, `shoulder`, `front`, `map`, `vista`, `sea`, `fire` (a burning house in a besieged city), `lineup`, `duel`, `duel-first`, `scripted`, `training` (the tutorial, played by the soldier's own brain), `loading`, `lobby`, `lan` (hosts a game, joins it over the network and deploys), `menu` |
+| `--view` | `first`, `shoulder`, `front`, `map`, `vista`, `sea`, `fire` (a burning house in a besieged city), `lineup`, `duel`, `duel-first`, `scripted`, `training` (the tutorial, played by the soldier's own brain), `loading`, `lobby`, `lan` (hosts a game, joins it over the network and deploys), `near`, `menu` |
+| `--of` | for `--view near`: props and blocks by name (`trebuchet`, `tent`, `wall`, …, or `arrow`), a picture of each, as `name:nth:metres away:metres up:degrees round from its front`; all but the name may be left out |
 | `--page` | for `--view menu`: `main`, `battle`, `campaign`, `options`, `controls`, `lan`, `online` (its list: `CRUSADER_SERVERS=a,b`) |
 | `--campaign N` | a campaign at battle N, for `--view menu` |
 | `--map` | `hattin`, `arsuf`, `acre`, `montgisard`, `kerak`, `jerusalem`, `jaffa`, `beirut` |
 | `--team` | `crusaders`, `saracens` |
 | `--class` | `templar`, `horsearcher`, `camel`, … any class |
-| `--pose` | for `--view lineup`: `idle`, `ready`, `swing`, `block`, `aim`, `ride`, `dead` |
+| `--pose` | for `--view lineup`: `idle`, `ready`, `swing`, `block`, `aim`, `ride`, `dead`; `--view near --pose throw --shots 12` lets a siege engine throw, in a strip of frames |
 | `--hour` | `own`, `dawn`, `noon`, `dusk`, `night`, `cycle`; `--cycle-at 14` samples the cycle at that minute without advancing the battle |
 | `--size`, `--seconds` | soldiers per army, seconds of fighting before the picture |
 | `--quality` | `low`, `medium`, `high`; captures start with default options, medium |
@@ -70,6 +72,13 @@ samples and coastline without extending the collision mesh. The daylight cloud l
 cap above the camera, and the engine's physical sky lights the scene. To tune the daylight cycle,
 change the timed presets in `daylight::lighting_for` and compare the same view with
 `--cycle-at 14`, `15` and `16`.
+
+Tents, palisades, goods, palms and siege engines are pieces of `assets/scenery/kit.glb`, which
+`art/scenery` builds for the desktop and the browser. `kit.rs` reads them, `furnish.rs` stands them
+where the layout says, and `kit::Stands` keeps each at the level of detail its distance asks for.
+Trees, bushes and rocks come from asset-tooling's kits; the scenery kit's stand in when those are
+not fetched. The engines' moving parts are placed by `crusader_cues::engines`, for both clients,
+from the time since the simulation launched a stone.
 
 The camera follows a mounted soldier from farther back to keep the rider and the road visible. In
 third person, allies fade when they pass between the camera and your soldier.
