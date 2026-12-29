@@ -1,9 +1,10 @@
-//! The soldiers and their horses. Models and skeleton are made in art/figures; crusader-melee
+//! The soldiers and their mounts. Models and skeleton are made in art/figures; crusader-melee
 //! poses every joint around the blade the simulation strikes with, and this hands the matrices to
 //! the renderer: one skin a figure, the parts of its class by material, coarser with distance.
 
 use crate::wgpu;
 use std::collections::HashMap;
+use std::f32::consts::PI;
 
 use glam::{Mat4, Quat, Vec3, Vec4};
 use render_engine::material::{
@@ -16,15 +17,18 @@ use render_engine::world::{
 
 use crusader_cues::crowd::{BESIDE, Crowd};
 use crusader_cues::{self as cues, Stand};
-use crusader_melee::puppet::{self, Cue, Puppet, Show};
+use crusader_melee::puppet::{Cue, Puppet, Show};
 use crusader_sim::Battle;
 use crusader_sim::army::Soldier;
 use crusader_sim::battle::Corpse;
 use crusader_sim::soldier::*;
 
 use crate::mesh::{Builder, lathe, srgb};
-use crate::rigged::{self, Clip, Model, Rig, Trs};
+use crate::rigged::{self, Model, Trs};
 use crate::textures::{Image, decode, texture_data};
+
+mod mounts;
+use mounts::Stable;
 
 macro_rules! asset {
     ($name:expr) => {
@@ -89,15 +93,6 @@ const LIVERIES: [(&str, &[u8]); 7] = [
 
 /// Metres within which the finest models are drawn, and the middling ones.
 const LOD: [f32; 2] = [9.0, 26.0];
-/// Where a rider sits, in the frame of a joint of the horse's back.
-const SADDLE: (&str, Vec3) = ("Torso2", Vec3::new(0.0, 0.000645, 0.010167));
-/// Bay, dark bay, grey and chestnut, out of the model's own bay.
-const COATS: [Vec3; 4] = [
-    Vec3::ONE,
-    Vec3::new(0.275, 0.242, 0.231),
-    Vec3::new(3.4, 4.6, 6.6),
-    Vec3::new(1.0, 0.571, 0.332),
-];
 /// How long the fallen take to come to rest, seconds.
 const SETTLED: f32 = 3.0;
 
@@ -110,28 +105,19 @@ struct Part {
 #[derive(Clone, Copy, PartialEq)]
 enum Worn {
     Always,
-    /// A horse's coat, tinted.
+    /// A mount's coat, tinted.
     Coat,
     /// The cloth over a brother's horse.
     Caparison,
 }
 
-/// A class or the horse, ready to be drawn many times.
+/// A class or an animal, ready to be drawn many times.
 struct Kit {
     levels: [Vec<Part>; 3],
     /// The finest level without head and helmet, for the eyes inside it.
     own: Vec<Part>,
     /// What casts the shadow, near and far.
     shade: [MeshId; 2],
-}
-
-struct Horse {
-    kit: Kit,
-    rig: Rig,
-    clips: HashMap<String, Clip>,
-    saddle: usize,
-    /// Every fallen horse lies in the same pose.
-    fallen: SkinId,
 }
 
 /// One soldier (or his body) between frames.
@@ -145,9 +131,9 @@ struct Actor {
     mount: Vec<Trs>,
     mount_palette: Vec<Mat4>,
     mount_skin: Option<SkinId>,
-    /// Progress through the horse's gait, 0..1, and how far it lifts the rider now.
+    /// Progress through the mount's gait, 0..1, and how it moves the rider now, its way +Z.
     beat: f32,
-    lift: f32,
+    carried: Mat4,
     /// Seen through his own eyes.
     own: bool,
     posed_at: f64,
@@ -174,7 +160,9 @@ pub struct View {
 
 pub struct Figures {
     kits: HashMap<Class, Kit>,
-    horse: Horse,
+    stable: Stable,
+    /// The skins of animals going down, and when each was last seen.
+    falling: HashMap<Fell, (Option<SkinId>, u64)>,
     missile: (MeshId, MaterialId),
     actors: Vec<Actor>,
     crowd: Crowd,
@@ -386,96 +374,10 @@ fn hang(
         .collect()
 }
 
-impl Horse {
-    fn new(world: &mut World, model: Model, materials: &mut HashMap<String, MaterialId>) -> Self {
-        let mut levels: [Vec<(String, MeshData)>; 3] = Default::default();
-        for p in model.primitives {
-            let mut mesh = p.mesh;
-            if matches!(p.material.as_str(), "coat" | "caparison") {
-                let _ = mesh.generate_tangents();
-                shade_folds(&mut mesh);
-            }
-            materials.entry(p.material.clone()).or_insert_with(|| {
-                world.add_material(&StandardMaterial {
-                    double_sided: true,
-                    ..flat(p.base_color, p.roughness, p.metallic)
-                })
-            });
-            levels[1].push((p.material.clone(), rigged::coarser(&mesh, 0.35, 0.01)));
-            levels[2].push((p.material.clone(), rigged::coarser(&mesh, 0.1, 0.03)));
-            levels[0].push((p.material, mesh));
-        }
-        let caparison = materials["livery-horse"];
-        let of = |name: &str| match name {
-            "coat" => (materials["coat"], Worn::Coat),
-            "caparison" => (caparison, Worn::Caparison),
-            _ => (materials[name], Worn::Always),
-        };
-        // The cloth hides no more of the light than the horse under it.
-        let shade = [1, 2].map(|k: usize| {
-            let worn = levels[k].iter().filter(|(name, _)| name != "caparison");
-            world.add_mesh(&rigged::merged(worn.map(|(_, m)| m)))
-        });
-        let mut still = model.rig.rest.clone();
-        if let Some(clip) = model.clips.get("Ride_Idle_Loop") {
-            clip.sample(0.0, &mut still);
-        }
-        let still = model.rig.palette(&model.rig.frames(&still));
-        Self {
-            kit: Kit {
-                levels: levels.map(|parts| hang(world, &parts, &of)),
-                own: Vec::new(),
-                shade,
-            },
-            fallen: world.add_skin(&still),
-            saddle: model
-                .rig
-                .names
-                .iter()
-                .position(|n| n == SADDLE.0)
-                .expect("the horse has a back"),
-            rig: model.rig,
-            clips: model.clips,
-        }
-    }
-
-    /// Steps the horse under `actor` on by `dt` at `speed`.
-    fn stride(&self, actor: &mut Actor, speed: f32, dt: f32) {
-        let v = speed.abs();
-        let (clip, pace) = match v {
-            v if v < 0.35 => ("Ride_Idle_Loop", 0.0),
-            v if v < 2.6 => ("Walk_Loop", 1.5),
-            v if v < 4.4 => ("Trot_Loop", 3.4),
-            v if v < 6.8 => ("Canter_Loop", 5.0),
-            _ => ("Gallop_Loop", 8.0),
-        };
-        let mut pose = self.rig.rest.clone();
-        if let Some(clip) = self.clips.get(clip) {
-            // Hooves keep to the ground: the clip runs at the horse's own pace.
-            let rate = if pace > 0.0 { v / pace } else { 1.0 } / clip.duration;
-            actor.beat =
-                (actor.beat + dt * rate * if speed < 0.0 { -1.0 } else { 1.0 }).rem_euclid(1.0);
-            clip.sample(actor.beat * clip.duration, &mut pose);
-        }
-        if actor.mount.len() == pose.len() {
-            let k = 1.0 - (-dt / 0.08).exp();
-            for (now, next) in actor.mount.iter_mut().zip(&pose) {
-                *now = now.lerp(next, k);
-            }
-        } else {
-            actor.mount = pose;
-        }
-        let frames = self.rig.frames(&actor.mount);
-        actor.lift = frames[self.saddle].transform_point3(SADDLE.1).y - puppet::SADDLE;
-        actor.mount_palette = self.rig.palette(&frames);
-    }
-}
-
 /// The cue for a living soldier, between the last two ticks.
 fn cue(s: Soldier<'_>, v: &View, own: bool) -> Cue {
     let m = s.motion;
-    let turned = (m.yaw - m.prev_yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU)
-        - std::f32::consts::PI;
+    let turned = (m.yaw - m.prev_yaw + PI).rem_euclid(std::f32::consts::TAU) - PI;
     let (yaw, pitch) = if own {
         v.look
     } else {
@@ -514,7 +416,7 @@ fn lying(c: &Corpse) -> Cue {
 
 impl Actor {
     /// Poses the figure for `self.cue` as of `clock`.
-    fn pose(&mut self, horse: &Horse, clock: f64) {
+    fn pose(&mut self, stable: &Stable, clock: f64) {
         let Some(cue) = self.cue else { return };
         let mut dt = (clock - self.posed_at) as f32;
         if self.palette.is_empty() || dt > 0.35 {
@@ -525,14 +427,9 @@ impl Actor {
         }
         self.puppet.raised = if self.own { 1.0 } else { 0.0 };
         self.palette = self.puppet.update(&cue, dt);
-        self.lift = 0.0;
-        if let Some((_, speed, gone)) = cue.mount {
-            if self.class == Some(Class::CamelArcher) {
-                // A camel has a mesh and a gait of its own.
-                self.lift = crate::camel::bob(gone, speed);
-            } else {
-                horse.stride(self, speed, dt);
-            }
+        self.carried = Mat4::IDENTITY;
+        if let (Some((_, speed, _)), Some(class)) = (cue.mount, self.class) {
+            stable.of(class).stride(self, speed, dt);
         }
         self.posed_at = clock;
     }
@@ -672,7 +569,7 @@ impl Figures {
                 .collect();
             (cuts, horse.join().expect("the horse's thread"))
         });
-        let horse = Horse::new(
+        let stable = Stable::load(
             world,
             horse.expect("the horse's file reads"),
             &mut materials,
@@ -698,7 +595,7 @@ impl Figures {
             .collect();
         Self {
             kits,
-            horse,
+            stable,
             missile: (
                 world.add_mesh(&missile()),
                 world.add_material(&flat(Vec4::ONE, 0.7, 0.0)),
@@ -706,9 +603,14 @@ impl Figures {
             actors: Vec::new(),
             crowd: Crowd::default(),
             fallen: HashMap::new(),
+            falling: HashMap::new(),
             frame: 0,
             clock: 0.0,
         }
+    }
+
+    pub fn has_camels(&self) -> bool {
+        self.stable.camel.is_some()
     }
 
     /// A blow lands on soldier `i`, pushing him along `way`.
@@ -783,7 +685,13 @@ impl Figures {
                 });
             if changed {
                 a.palette.clear();
+                // Another animal has other joints.
+                if let Some(skin) = a.mount_skin.take() {
+                    world.remove_skin(skin);
+                }
                 a.class = Some(s.role.class);
+                // Those who set off together do not ride in step.
+                a.beat = (i as f32 * 0.618).fract();
             }
             a.cue = Some(next);
             a.own = own && v.first_person;
@@ -820,21 +728,21 @@ impl Figures {
                 ..a.cue.unwrap_or_else(|| lying(c))
             });
             a.posed_at = a.posed_at.max(clock - 0.3);
-            a.pose(&self.horse, clock);
+            a.pose(&self.stable, clock);
             a.upload(world);
         }
 
-        let horse = &self.horse;
+        let stable = &self.stable;
         let hands = std::thread::available_parallelism().map_or(1, |n| n.get().min(6));
         let share = work.len().div_ceil(hands).max(12);
         std::thread::scope(|scope| {
             let mut shares = work.chunks_mut(share);
             let mine = shares.next();
             for part in shares {
-                scope.spawn(move || part.iter_mut().for_each(|(_, _, a)| a.pose(horse, clock)));
+                scope.spawn(move || part.iter_mut().for_each(|(_, _, a)| a.pose(stable, clock)));
             }
             for (_, _, a) in mine.into_iter().flatten() {
-                a.pose(horse, clock);
+                a.pose(stable, clock);
             }
         });
         for (i, s, a) in work {
@@ -849,11 +757,12 @@ impl Figures {
                 continue;
             };
             let dist = far(cue.pos);
+            let mount = stable.of(s.role.class);
             let draw = Draw {
                 level: level(dist),
                 shadow: (dist < 100.0).then_some(dist),
                 fade: fade(i, s),
-                tint: COATS[s.persona.look as usize % COATS.len()],
+                tint: mount.coats[s.persona.look as usize % mount.coats.len()],
                 caparison: s.role.class == Class::Templar,
             };
             let kit = &self.kits[&s.role.class];
@@ -862,43 +771,36 @@ impl Figures {
             } else {
                 &kit.levels[draw.level]
             };
-            let at = Mat4::from_translation(cue.pos + Vec3::Y * a.lift);
-            kit.draw(out, parts, skin, at, &draw);
-            if let (Some((heading, ..)), Some(skin)) = (cue.mount, a.mount_skin)
-                && s.role.class != Class::CamelArcher
-            {
-                let kit = &horse.kit;
-                let at = Mat4::from_translation(cue.pos)
-                    * Mat4::from_rotation_y(heading + std::f32::consts::PI);
-                kit.draw(out, &kit.levels[draw.level], skin, at, &draw);
+            let mut at = Mat4::from_translation(cue.pos);
+            if let (Some((heading, ..)), Some(skin)) = (cue.mount, a.mount_skin) {
+                let turned = Mat4::from_rotation_y(heading + PI);
+                let kit = &mount.kit;
+                let stands = mount.stands(cue.pos, turned);
+                kit.draw(out, &kit.levels[draw.level], skin, stands, &draw);
+                at = at * turned * a.carried * turned.transpose();
             }
+            kit.draw(out, parts, skin, at, &draw);
         }
         for c in &b.corpses {
             let dist = far(c.pos);
             if dist > 90.0 {
                 continue;
             }
+            let mount = stable.of(c.class);
             let draw = Draw {
                 level: level(dist),
                 shadow: (dist < 40.0).then_some(dist),
                 fade: 1.0,
-                tint: COATS[c.look as usize % COATS.len()],
+                tint: mount.coats[c.look as usize % mount.coats.len()],
                 caparison: c.class == Class::Templar,
             };
             if c.horse {
-                if c.class == Class::CamelArcher {
-                    continue;
-                }
-                // Down on its side: rolled about its length at the barrel's height.
-                let k = ((b.time - c.died_at) / 0.7).clamp(0.0, 1.0);
-                let k = k * k * (3.0 - 2.0 * k);
-                let at = Mat4::from_translation(c.pos)
-                    * Mat4::from_rotation_y(c.yaw + std::f32::consts::PI)
-                    * Mat4::from_translation(Vec3::Y * (1.0 - 0.62 * k))
-                    * Mat4::from_rotation_z(-1.45 * k)
-                    * Mat4::from_translation(Vec3::NEG_Y);
-                let kit = &horse.kit;
-                kit.draw(out, &kit.levels[draw.level], horse.fallen, at, &draw);
+                let at = mount.stands(c.pos, Mat4::from_rotation_y(c.yaw + PI));
+                let (falling, seen) = self.falling.entry(fell(c)).or_default();
+                *seen = frame;
+                let (skin, at) = mount.falls(world, falling, b.time - c.died_at, at);
+                let kit = &mount.kit;
+                kit.draw(out, &kit.levels[draw.level], skin, at, &draw);
             } else if let Some(Actor {
                 skin: Some(skin), ..
             }) = self.fallen.get(&fell(c))
@@ -908,6 +810,13 @@ impl Figures {
                 kit.draw(out, &kit.levels[draw.level], *skin, at, &draw);
             }
         }
+        self.falling.retain(|_, (skin, seen)| {
+            let down = *seen == frame;
+            if let (false, Some(skin)) = (down, *skin) {
+                world.remove_skin(skin);
+            }
+            down
+        });
         // Bodies cleared away, or from another battle.
         let gone: Vec<Fell> = (self.fallen.iter())
             .filter(|(_, a)| a.seen + 120 < frame)
@@ -964,27 +873,6 @@ mod tests {
             }
             let own = tailor(glb).own;
             assert!(!own.is_empty(), "{file} has a body to look down at");
-        }
-    }
-
-    #[test]
-    fn the_saddle_carries_its_rider() {
-        let model = Model::read(asset!("horse.glb")).unwrap();
-        let back = model.rig.names.iter().position(|n| n == SADDLE.0).unwrap();
-        for clip in [
-            "Ride_Idle_Loop",
-            "Walk_Loop",
-            "Trot_Loop",
-            "Canter_Loop",
-            "Gallop_Loop",
-        ] {
-            let clip = &model.clips[clip];
-            for k in 0..8 {
-                let mut pose = model.rig.rest.clone();
-                clip.sample(clip.duration * k as f32 / 8.0, &mut pose);
-                let seat = model.rig.frames(&pose)[back].transform_point3(SADDLE.1);
-                assert!((seat.y - puppet::SADDLE).abs() < 0.3, "{seat}");
-            }
         }
     }
 }

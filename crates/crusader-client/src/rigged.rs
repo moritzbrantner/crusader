@@ -64,6 +64,10 @@ pub struct Rig {
 }
 
 impl Rig {
+    pub fn joint(&self, name: &str) -> Option<usize> {
+        self.names.iter().position(|n| n == name)
+    }
+
     /// Each joint's frame in the model, for `pose`.
     pub fn frames(&self, pose: &[Trs]) -> Vec<Mat4> {
         let mut out: Vec<Mat4> = Vec::with_capacity(pose.len());
@@ -147,7 +151,23 @@ pub struct Model {
 impl Model {
     /// Reads a binary glTF whose skinned meshes share one skeleton.
     pub fn read(glb: &[u8]) -> Result<Self, String> {
-        let (json, buffers) = packed::open(glb)?;
+        Self::of(packed::open(glb)?)
+    }
+
+    /// Reads a glTF of JSON whose buffers `beside` finds by the names it gives them.
+    pub fn read_with(
+        gltf: &[u8],
+        beside: impl Fn(&str) -> Result<Vec<u8>, String>,
+    ) -> Result<Self, String> {
+        let json: Value = serde_json::from_slice(gltf).map_err(|e| e.to_string())?;
+        let buffers = list(&json["buffers"])
+            .iter()
+            .map(|b| beside(b["uri"].as_str().unwrap_or_default()))
+            .collect::<Result<_, _>>()?;
+        Self::of((json, buffers))
+    }
+
+    fn of((json, buffers): (Value, Vec<Vec<u8>>)) -> Result<Self, String> {
         let numbers = |accessor: &Value| {
             let accessor = index(accessor).ok_or("a missing accessor")?;
             packed::numbers(&json, &buffers, accessor)

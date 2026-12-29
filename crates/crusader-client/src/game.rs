@@ -402,7 +402,7 @@ impl Game {
                 let ctx = crate::menu::Context {
                     campaign: self.settings.campaign(),
                     trained: self.settings.trained(),
-                    full_assets: self.assets.vegetation.is_some() && self.assets.houses.is_some(),
+                    full_assets: self.assets.complete(),
                     name: self.settings.name(),
                     servers,
                     lan: self.lan.found.clone(),

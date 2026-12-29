@@ -20,8 +20,6 @@ pub struct Materials {
     pub canvas: MaterialId,
     /// The far hills, whose stone is only seen from a distance.
     pub hills: MaterialId,
-    /// Vertex-coloured plain surfaces (props).
-    pub cloth: MaterialId,
     pub fire: MaterialId,
     pub water: MaterialId,
     pub dark: MaterialId,
@@ -136,13 +134,6 @@ impl Materials {
             hills: m(
                 world,
                 textured(lib, "rock", Vec3::new(0.94, 1.02, 1.08), 26.0, 0.95),
-            ),
-            cloth: m(
-                world,
-                StandardMaterial {
-                    base_color_texture: Some(lib.weave),
-                    ..plain(Vec3::ONE, 0.88, 0.0)
-                },
             ),
             fire: m(
                 world,
