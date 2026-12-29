@@ -1,14 +1,66 @@
 //! The bodies of everyone in a battle, kept from picture to picture. The browser's game and the
 //! greybox both draw from these.
 
-use crusader_melee::puppet::{Puppet, Show};
+use crusader_melee::body::Body;
+use crusader_melee::cloth::{Detail, Seams};
+use crusader_melee::puppet::{Cue, Puppet, Show};
+use crusader_melee::ragdoll::Wall;
 use crusader_sim::Battle;
 use crusader_sim::battle::{Event, TICK};
+use crusader_sim::layout::Block;
 use crusader_sim::soldier::Class;
 use glam::{Mat4, Vec3};
+use glam::{Quat, Vec3Swizzles};
 
 use crate::crowd::{BESIDE, Crowd};
 use crate::{Stand, cue, jolts};
+
+/// Use the face of each nearby solid box towards the fallen soldier.
+/// This is a conservative plane at corners, and ignores low steps and roofs.
+pub fn surroundings(blocks: &[Block], cue: &Cue, body: &mut Body) {
+    if !matches!(cue.show, Show::Down { .. } | Show::Dead { .. }) {
+        body.walls([]);
+        return;
+    }
+    body.walls(blocks.iter().filter_map(|b| {
+        if !b.solid
+            || b.top() < cue.pos.y + 0.65
+            || b.center.y - b.half.y > cue.pos.y + 0.5
+            || !b.contains_xz(cue.pos.xz(), 2.0)
+        {
+            return None;
+        }
+        let turn = Quat::from_rotation_y(b.yaw);
+        let local = turn.inverse() * (cue.pos - b.center);
+        let nearest = b.center + turn * local.clamp(-b.half, b.half);
+        let delta = (cue.pos - nearest).with_y(0.0);
+        if delta.length_squared() < 1e-8 {
+            return None;
+        }
+        Wall::beside(nearest, delta)
+    }));
+}
+
+/// Use the cuts in art/figures/outfits.py. Shared layers leave their combined slits free.
+/// Keep the saddle supported when reducing detail.
+pub fn garment(class: Class, mounted: bool, distance: f32) -> (Seams, Detail) {
+    use Class::*;
+    let seams = match class {
+        Knight | Hospitaller | Templar | Ghulam | Mamluk => Seams::Riding,
+        Sergeant => Seams::Four,
+        Archer | HorseArcher | CamelArcher | Crossbowman | Spearman => Seams::Front,
+    };
+    let detail = if distance < BESIDE {
+        Detail::Full
+    } else if mounted {
+        Detail::Silhouette(1.0)
+    } else if distance < 55.0 {
+        Detail::Silhouette((55.0 - distance) / (55.0 - BESIDE))
+    } else {
+        Detail::Skin
+    };
+    (seams, detail)
+}
 
 #[derive(Default)]
 struct Figure {
@@ -91,6 +143,7 @@ impl Figures {
             }
             if motion.pos.distance_squared(eye) > far * far {
                 f.puppet.body.lift();
+                f.puppet.dress(garment(class, mounted, far).0, Detail::Skin);
                 continue;
             }
             let at = stand(motion, late);
@@ -105,11 +158,39 @@ impl Figures {
             } else {
                 f.puppet.body.beset([].into_iter());
             }
+            let (seams, detail) = garment(class, mounted, motion.pos.distance(eye));
+            f.puppet.dress_for_view(seams, detail, mounted, dt);
+            surroundings(&b.layout.blocks, &cue, &mut f.puppet.body);
             let joints = f.puppet.update(&cue, dt);
             if seen {
                 self.crowd.stands(i, team, &cue, &f.puppet.body);
             }
             each(i, &at, &f.puppet, &joints);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn distant_cloth_fades_but_never_leaves_the_saddle_unsupported() {
+        assert_eq!(
+            garment(Class::Knight, false, 1.0),
+            (Seams::Riding, Detail::Full)
+        );
+        assert_eq!(
+            garment(Class::Archer, false, 40.0),
+            (Seams::Front, Detail::Silhouette(0.5))
+        );
+        assert_eq!(
+            garment(Class::Sergeant, false, 55.0),
+            (Seams::Four, Detail::Skin)
+        );
+        assert_eq!(
+            garment(Class::Templar, true, 80.0).1,
+            Detail::Silhouette(1.0)
+        );
     }
 }

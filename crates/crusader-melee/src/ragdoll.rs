@@ -212,6 +212,55 @@ const RIBS: [(usize, usize); 4] = [
     (SHOULDER + 1, HIP),
 ];
 
+/// A solid side beside a falling figure. The normal points into free space.
+/// The game supplies only nearby sides that overlap the soldier vertically.
+#[derive(Clone, Copy, Debug)]
+pub struct Wall {
+    at: Vec3,
+    normal: Vec3,
+}
+
+impl Wall {
+    pub fn beside(at: Vec3, normal: Vec3) -> Option<Self> {
+        Some(Self {
+            at,
+            normal: normal.with_y(0.0).try_normalize()?,
+        })
+    }
+
+    fn depth(&self, p: Vec3, radius: f32) -> f32 {
+        radius - (p - self.at).dot(self.normal)
+    }
+}
+
+/// Keep the whole recovery pose together. Opposing sides can leave less
+/// room than the shoulders need. In that case retain the last viable pose.
+pub(crate) fn clearance(j: &Joints, walls: &[Wall]) -> Option<Vec3> {
+    let joints = points(j);
+    let mut shift = Vec3::ZERO;
+    for _ in 0..4 {
+        let mut clear = true;
+        for wall in walls {
+            let depth = joints
+                .iter()
+                .zip(THICK)
+                .map(|(p, r)| wall.depth(*p + shift, r))
+                .fold(0.0, f32::max);
+            if depth > 0.0001 {
+                clear = false;
+                shift += wall.normal * depth;
+            }
+        }
+        if shift.length_squared() > 0.45 * 0.45 {
+            return None;
+        }
+        if clear {
+            return Some(shift);
+        }
+    }
+    None
+}
+
 fn points(j: &Joints) -> [Vec3; POINTS] {
     [
         j.pelvis,
@@ -334,13 +383,17 @@ impl Ragdoll {
 
     /// Lets `dt` go by over level ground. `goal` is how he would stand if he still could.
     pub fn update(&mut self, goal: &Joints, ground: f32, dt: f32) {
+        self.against(goal, ground, dt, &[]);
+    }
+
+    pub(crate) fn against(&mut self, goal: &Joints, ground: f32, dt: f32, walls: &[Wall]) {
         self.behind = (self.behind + dt).min(0.1);
         let goal = points(goal);
         while self.behind >= STEP {
             self.behind -= STEP;
             self.age += STEP;
             if self.still < 0.5 {
-                self.step(&goal, ground);
+                self.step(&goal, ground, walls);
             }
         }
     }
@@ -350,7 +403,7 @@ impl Ragdoll {
         ((self.age - 0.7) / 0.9).clamp(0.0, 1.0)
     }
 
-    fn step(&mut self, goal: &[Vec3; POINTS], ground: f32) {
+    fn step(&mut self, goal: &[Vec3; POINTS], ground: f32, walls: &[Wall]) {
         let before = self.p;
         // Flesh damps what a loose chain of bones would keep swinging, once he is down.
         let down = self.down();
@@ -386,8 +439,17 @@ impl Ragdoll {
             for &(a, b, least) in &APART {
                 self.hold(a, b, least, f32::MAX);
             }
-            for (p, r) in self.p.iter_mut().zip(THICK) {
+            for ((p, was), r) in self.p.iter_mut().zip(&mut self.was).zip(THICK) {
                 p.y = p.y.max(ground + r);
+                for wall in walls {
+                    let depth = wall.depth(*p, r);
+                    if depth > 0.0 {
+                        *p += depth * wall.normal;
+                        // Kill incoming velocity without adding the positional
+                        // correction as an impulse or losing tangential motion.
+                        *was += (*p - *was).dot(wall.normal) * wall.normal;
+                    }
+                }
             }
         }
         let mut quick = 0.0f32;
@@ -611,5 +673,29 @@ impl Ragdoll {
             b.nock = at + b.aim * crate::rig::string_rest(b.crossbow, 0.0);
         }
         h
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn impact_inherits_the_last_presented_velocity() {
+        let now = Joints {
+            pelvis: Vec3::Y,
+            chest: Vec3::Y * 1.3,
+            ..Joints::default()
+        };
+        let velocity = Vec3::new(1.7, -0.5, -1.0);
+        for hz in [30., 60., 120.] {
+            let dt = 1. / hz;
+            let old = Joints {
+                pelvis: now.pelvis - velocity * dt,
+                ..now
+            };
+            let fall = Ragdoll::new(&old, &now, dt, Blow::default(), Held::default(), None);
+            let actual = (fall.p[PELVIS] - fall.was[PELVIS]) / STEP;
+            assert!(actual.distance(velocity) < 0.0001);
+        }
     }
 }

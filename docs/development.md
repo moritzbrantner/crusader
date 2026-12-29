@@ -48,6 +48,8 @@ it about one frame a second); the game pauses with it.
 For the CPU alone, `cargo test --release --locked -p crusader-sim --test battle
 every_map_builds_and_runs -- --nocapture` prints tick costs and combat totals for all maps.
 
+See [live cloth and weapon checks](fabric.md) for paired NeDO references, the detail levels and the combat replay.
+
 ## Comparing battles between builds
 
 `cargo run --release -p crusader-sim --example tick_time -- all 200` times the tick and prints a

@@ -514,7 +514,7 @@ fn lying(c: &Corpse) -> Cue {
 
 impl Actor {
     /// Poses the figure for `self.cue` as of `clock`.
-    fn pose(&mut self, horse: &Horse, clock: f64) {
+    fn pose(&mut self, horse: &Horse, clock: f64, view: &View) {
         let Some(cue) = self.cue else { return };
         let mut dt = (clock - self.posed_at) as f32;
         if self.palette.is_empty() || dt > 0.35 {
@@ -522,6 +522,12 @@ impl Actor {
             self.puppet = Puppet::default();
             self.mount.clear();
             dt = 1.0 / 60.0;
+        }
+        if let Some(class) = self.class {
+            let distance = cue.pos.distance(view.eye) / view.zoom;
+            let (seams, detail) = cues::figures::garment(class, cue.mount.is_some(), distance);
+            self.puppet
+                .dress_for_view(seams, detail, cue.mount.is_some(), dt);
         }
         self.puppet.raised = if self.own { 1.0 } else { 0.0 };
         self.palette = self.puppet.update(&cue, dt);
@@ -795,6 +801,7 @@ impl Figures {
                 } else {
                     a.puppet.body.beset([].into_iter());
                 }
+                cues::figures::surroundings(&b.layout.blocks, &next, &mut a.puppet.body);
                 work.push((i, s, a));
             }
         }
@@ -819,8 +826,13 @@ impl Figures {
                 show: Show::Dead { t, fall: c.fall },
                 ..a.cue.unwrap_or_else(|| lying(c))
             });
+            cues::figures::surroundings(
+                &b.layout.blocks,
+                a.cue.as_ref().unwrap(),
+                &mut a.puppet.body,
+            );
             a.posed_at = a.posed_at.max(clock - 0.3);
-            a.pose(&self.horse, clock);
+            a.pose(&self.horse, clock, v);
             a.upload(world);
         }
 
@@ -831,10 +843,13 @@ impl Figures {
             let mut shares = work.chunks_mut(share);
             let mine = shares.next();
             for part in shares {
-                scope.spawn(move || part.iter_mut().for_each(|(_, _, a)| a.pose(horse, clock)));
+                scope.spawn(move || {
+                    part.iter_mut()
+                        .for_each(|(_, _, a)| a.pose(horse, clock, v))
+                });
             }
             for (_, _, a) in mine.into_iter().flatten() {
-                a.pose(horse, clock);
+                a.pose(horse, clock, v);
             }
         });
         for (i, s, a) in work {

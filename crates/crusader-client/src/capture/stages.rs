@@ -58,7 +58,7 @@ pub(super) fn throw(s: &mut Session, near: &Near) {
 /// (idle, ready, swing, block, aim, ride, dead), for inspecting the figures; `close` before one of
 /// them.
 pub(super) fn lineup(s: &mut Session, pose: &str, close: Option<crusader_sim::soldier::Class>) {
-    use crusader_sim::soldier::{Action, AttackDir, Class, Side, Wield, class_info};
+    use crusader_sim::soldier::{Action, AttackDir, Class, Side, Wield, class_info, melee_stats};
     let b = &mut s.battle;
     let at = b.points[1].pos;
     let classes = [
@@ -118,13 +118,11 @@ pub(super) fn lineup(s: &mut Session, pose: &str, close: Option<crusader_sim::so
             AttackDir::Slash(Side::from_degrees(135.0)),
             AttackDir::Stab { high: k % 8 > 3 },
         ];
+        let dir = melee_stats(info.melee).able(dirs[k % dirs.len()], class.mounted());
         sol.hands.action = match pose {
-            "ready" => Action::Ready {
-                dir: dirs[k % 4],
-                t: 1.0,
-            },
+            "ready" => Action::Ready { dir, t: 1.0 },
             "swing" => Action::Swing {
-                dir: dirs[k % 4],
+                dir,
                 t: 0.17,
                 charge: 0.0,
                 led: 0,

@@ -2,7 +2,7 @@
 //! follows the blade the battle strikes with, so what is seen is what hits.
 
 use crate::body::{Body, Intent, Play};
-use crate::cloth::Cloth;
+use crate::cloth::{Cloth, Detail, Seams};
 use crate::drill::{Drill, Part, RAISING, Stance, mix};
 use crate::rig::{Held, HeldBow, palette, seat, string_rest};
 use crate::solid::{Across, Board};
@@ -219,6 +219,16 @@ fn near(a: Vec3, b: Vec3, rate: f32, dt: f32) -> Vec3 {
 }
 
 impl Puppet {
+    /// Choose a garment and simulation cost without changing the combat pose.
+    pub fn dress(&mut self, seams: Seams, detail: Detail) {
+        self.cloth.configure(seams, detail);
+    }
+
+    /// A visible actor stays continuous across changes of camera distance.
+    pub fn dress_for_view(&mut self, seams: Seams, detail: Detail, mounted: bool, dt: f32) {
+        self.cloth.transition(seams, detail, mounted, dt);
+    }
+
     pub fn jolt(&mut self, push: Vec3) {
         self.body.jolt(push);
     }
@@ -369,6 +379,13 @@ impl Puppet {
         self.aims += (pitch - self.aims) * (1.0 - (-18.0 * dt).exp());
         Some(Planned {
             pose,
+            aim_point: match c.show {
+                // Mounted reach is bounded by the horse's neck, especially on recoil.
+                Show::Strike(b) if c.mount.is_none() => {
+                    smooth(b.over / 0.18) * smooth((1.0 - b.over) / 0.1)
+                }
+                _ => 0.0,
+            },
             movement: self.movement,
             haste,
             pitch: self.aims,
@@ -844,23 +861,7 @@ mod tests {
 
     #[test]
     fn soldiers_stay_whole_whatever_they_do() {
-        let base = Cue {
-            pos: Vec3::new(5.0, 2.0, 5.0),
-            vel: Vec3::ZERO,
-            yaw: 1.0,
-            pitch: 0.2,
-            grounded: true,
-            hold: Hold::One,
-            length: 0.86,
-            butt: 0.13,
-            across: Across::guard(0.066, 0.095),
-            shield: Some(Board::Kite),
-            ranged: None,
-            loaded: true,
-            mount: None,
-            drill: None,
-            show: Show::Idle,
-        };
+        let base = fighter();
         let shows = [
             Show::Idle,
             Show::Guard { side: Vec2::X },
@@ -906,5 +907,109 @@ mod tests {
                 }
             }
         }
+    }
+
+    fn fighter() -> Cue {
+        Cue {
+            pos: Vec3::new(5.0, 2.0, 5.0),
+            vel: Vec3::ZERO,
+            yaw: 1.0,
+            pitch: 0.2,
+            grounded: true,
+            hold: Hold::One,
+            length: 0.86,
+            butt: 0.13,
+            across: Across::guard(0.066, 0.095),
+            shield: Some(Board::Kite),
+            ranged: None,
+            loaded: true,
+            mount: None,
+            drill: None,
+            show: Show::Idle,
+        }
+    }
+
+    #[test]
+    fn falling_and_rising_beside_a_wall() {
+        let dt = 1.0 / 60.0;
+        for force in [-0.4f32, 1.] {
+            let sign = force.signum();
+            let mut p = Puppet::default();
+            let cue = Cue {
+                pos: Vec3::ZERO,
+                yaw: 0.0,
+                pitch: 0.0,
+                ..fighter()
+            };
+            for _ in 0..28 {
+                p.update(&cue, dt);
+            }
+            p.body.struck(p.body.joints.chest, Vec3::Z * force * 4.8);
+            p.body.walls([
+                crate::ragdoll::Wall::beside(Vec3::Z * sign * 0.82, -Vec3::Z * sign).unwrap(),
+            ]);
+            let mut worst = 0f32;
+            let mut face = 0.;
+            let mut step = 0f32;
+            for k in 0..=132 {
+                let t = k as f32 * dt;
+                let last = p.body.joints.pelvis;
+                let pose = p.update(
+                    &Cue {
+                        show: Show::Down { t },
+                        ..cue
+                    },
+                    dt,
+                );
+                assert!(pose.iter().all(Mat4::is_finite));
+                let j = &p.body.joints;
+                step = step.max(last.distance(j.pelvis));
+                if k == 55 {
+                    face = (p.body.frames.trunk * Vec3::NEG_Z).y;
+                }
+                worst = worst.max(j.head.z * sign + 0.115 - 0.82);
+            }
+            eprintln!(
+                "push {sign}, face {face}, worst {worst}, step {step}, height {}",
+                p.body.joints.pelvis.y
+            );
+            assert!(p.body.joints.pelvis.y > 0.75);
+            assert!(worst < 0.001);
+            assert!(face * sign > 0.4);
+            assert!(step < 0.1);
+        }
+    }
+
+    #[test]
+    fn recovery_waits_for_room_and_keeps_the_action_clock() {
+        use crate::ragdoll::Wall;
+        let mut p = Puppet::default();
+        let mut cue = fighter();
+        let dt = 1.0 / 60.0;
+        for _ in 0..25 {
+            p.update(&cue, dt);
+        }
+        p.jolt(Vec3::Z * 4.8);
+        for k in 0..57 {
+            cue.show = Show::Down { t: k as f32 * dt };
+            p.update(&cue, dt);
+        }
+        let down = p.body.joints.pelvis;
+        p.body.walls(
+            [-1., 1.].map(|s| Wall::beside(cue.pos + Vec3::X * s * 0.05, -Vec3::X * s).unwrap()),
+        );
+        for k in 57..97 {
+            cue.show = Show::Down { t: k as f32 * dt };
+            p.update(&cue, dt);
+            assert_eq!(p.body.joints.pelvis, down);
+        }
+        p.body.walls([]);
+        for k in 97..=132 {
+            let before = p.body.joints.pelvis;
+            cue.show = Show::Down { t: k as f32 * dt };
+            p.update(&cue, dt);
+            assert!(before.distance(p.body.joints.pelvis) < 0.14);
+        }
+        assert!(p.body.joints.pelvis.y > cue.pos.y + 0.75);
     }
 }
