@@ -517,7 +517,7 @@ impl<'a> Mason<'a> {
             if sloped {
                 self.ledge(face, talus + 0.03, 0.0, dressed * 0.96);
             }
-            if walk && (b.kind != BlockKind::Wall || k % 2 == 0) {
+            if walk && (b.kind != BlockKind::Wall || k.is_multiple_of(2)) {
                 self.ledge(
                     face,
                     top + 0.02,
@@ -549,7 +549,7 @@ impl<'a> Mason<'a> {
         };
         match b.kind {
             BlockKind::Wall => {
-                if k % 2 == 0 && b.half.z >= WALK && tall > 5.0 && self.rng.chance(0.55) {
+                if k.is_multiple_of(2) && b.half.z >= WALK && tall > 5.0 && self.rng.chance(0.55) {
                     let y = ground + 3.4;
                     if clear(self, 0.0, y) {
                         stands.add(self.kit, "slit", face.place(0.0, 0.03, y), Vec3::ONE);
