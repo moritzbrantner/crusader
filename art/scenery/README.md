@@ -2,7 +2,7 @@
 
 The environment art of the browser and the desktop game, from source to
 `crates/crusader-client/assets/scenery`. The desktop draws the kit's goods, tents, palisades, siege
-engines and palms; its masonry, houses and ground are its own.
+engines, palms, cut stones and wall surfaces; its houses and ground are its own.
 
 ```sh
 python3 fetch.py       # CC0 sources into ~/.cache/crusader-art (91 MB; CRUSADER_ART_CACHE moves it)

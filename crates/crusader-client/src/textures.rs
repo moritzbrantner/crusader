@@ -26,9 +26,6 @@ const COLORS: &[(&str, &[u8])] = &[
     tex!("grass"),
     tex!("drygrass"),
     tex!("mud"),
-    tex!("boulder"),
-    tex!("ashlar"),
-    tex!("rubble"),
     tex!("planks"),
     tex!("tiles"),
 ];
@@ -41,8 +38,6 @@ const NORMALS: &[(&str, &[u8])] = &[
     tex!("grass_n"),
     tex!("drygrass_n"),
     tex!("mud_n"),
-    tex!("ashlar_n"),
-    tex!("rubble_n"),
     tex!("planks_n"),
     tex!("tiles_n"),
 ];

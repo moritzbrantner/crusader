@@ -19,7 +19,8 @@ use crusader_sim::terrain::{Ground, Terrain, WATER_LEVEL};
 
 use crate::content::Materials;
 use crate::furnish::Furnisher;
-use crate::kit::{Kit, Stands};
+use crate::kit::{BASALT, Kit, MUDBRICK, PLASTER, RUBBLE, SMALLSTONE, Stands};
+use crate::masonry::{Mason, merlon};
 use crate::mesh::{Builder, cuboid, lathe};
 use crate::props;
 
@@ -142,15 +143,16 @@ fn terrain_chunks(world: &mut World, terrain: &Terrain) -> Vec<MeshId> {
     meshes
 }
 
-fn stone_material(m: &Materials, s: Stone) -> MaterialId {
+/// What a mass of `s` is drawn with: roofs, domes, field walls.
+fn stone_material(m: &Materials, kit: &Kit, s: Stone) -> MaterialId {
     match s {
-        Stone::Ashlar => m.ashlar,
-        Stone::Basalt => m.basalt,
-        Stone::Plaster => m.plaster,
-        Stone::MudBrick => m.mudbrick,
+        Stone::Ashlar => kit.mass(SMALLSTONE),
+        Stone::Basalt => kit.mass(BASALT),
+        Stone::Plaster => kit.mass(PLASTER),
+        Stone::MudBrick => kit.mass(MUDBRICK),
+        Stone::Rubble => kit.mass(RUBBLE),
         Stone::Wood => m.wood,
         Stone::Canvas(_) => m.canvas,
-        Stone::Rubble => m.rubble,
         Stone::Lead => m.lead,
     }
 }
@@ -315,6 +317,7 @@ impl Scenery {
         // Masonry merged per material and 64 m area.
         let mut groups: HashMap<(MaterialId, i32, i32), Builder> = HashMap::new();
         let mut furnish = Furnisher::new(kit, terrain, terrain.biome);
+        let mut mason = Mason::new(kit, terrain, layout);
         let mut rng = Rng::new(0x57_0e);
         let mut dark = Builder::new();
         let area = |p: Vec3| ((p.x / 64.0).floor() as i32, (p.z / 64.0).floor() as i32);
@@ -328,10 +331,12 @@ impl Scenery {
                 (BlockKind::Palisade, _) => furnish.palisade(b),
                 (BlockKind::Rubble, _) => furnish.rubble(b),
                 (BlockKind::FieldWall, stone) => {
-                    let mat = match stone {
-                        Stone::Basalt => m.basalt,
-                        _ => m.rubble,
-                    };
+                    let mat = kit.mass(match stone {
+                        Stone::Basalt => BASALT,
+                        // A ruined house was better built than a field's edge.
+                        _ if b.half.z > 0.38 => SMALLSTONE,
+                        _ => RUBBLE,
+                    });
                     let walls = groups.entry((mat, key.0, key.1)).or_default();
                     crate::furnish::field_wall(b, walls, &mut rng);
                 }
@@ -339,9 +344,15 @@ impl Scenery {
                     let (mut drum, mut cupola) = (Builder::new(), Builder::new());
                     dome(b, &mut drum, &mut cupola);
                     let (drum_mat, cupola_mat) = match stone {
-                        Stone::Lead => (m.ashlar, m.lead),
-                        s => (stone_material(m, s), stone_material(m, s)),
+                        Stone::Lead => (kit.mass(SMALLSTONE), m.lead),
+                        s => (stone_material(m, kit, s), stone_material(m, kit, s)),
                     };
+                    if b.half.x <= 4.0 {
+                        let crown = b.center.with_y(b.top() + b.half.x * 0.12);
+                        let size = Vec3::splat((b.half.x * 0.5).min(1.0));
+                        let at = Mat4::from_scale_rotation_translation(size, Quat::IDENTITY, crown);
+                        furnish.stands.add(kit, "finial", at, Vec3::ONE);
+                    }
                     groups
                         .entry((drum_mat, key.0, key.1))
                         .or_default()
@@ -351,8 +362,23 @@ impl Scenery {
                         .or_default()
                         .append(&cupola, Mat4::IDENTITY);
                 }
+                (BlockKind::Wall | BlockKind::Tower | BlockKind::Keep, _) => {
+                    mason.raise(b, &mut furnish.stands);
+                }
+                (BlockKind::Merlon, stone) => {
+                    let raised = if mason.on_breast(b) { 0.38 } else { 0.0 };
+                    let foot = b.center - Vec3::Y * (b.half.y - raised);
+                    let size = Vec3::new(
+                        b.half.x / 0.5,
+                        (b.half.y * 2.0 - raised) / 1.1,
+                        b.half.z / 0.3,
+                    );
+                    let turn = Quat::from_rotation_y(b.yaw);
+                    let at = Mat4::from_scale_rotation_translation(size, turn, foot);
+                    furnish.stands.add(kit, merlon(stone), at, Vec3::ONE);
+                }
                 _ => {
-                    let mat = stone_material(m, b.stone);
+                    let mat = stone_material(m, kit, b.stone);
                     if let Some(hk) = houses.filter(|_| crate::houses::HouseKit::fits(b)) {
                         let roofs = groups.entry((mat, key.0, key.1)).or_default();
                         hk.build(world, terrain, b, k as u32, roofs, &mut instances, mat);
@@ -370,6 +396,13 @@ impl Scenery {
                     }
                 }
             }
+        }
+        mason.gates(layout, &mut furnish.stands);
+        for (surface, wall) in mason.finish() {
+            let mesh = world.add_mesh(&wall);
+            meshes.push(mesh);
+            let wall = instance(mesh, kit.wall(surface), Mat4::IDENTITY, true);
+            instances.push(world.add_instance(wall));
         }
         for ((mat, _, _), b) in groups {
             let mesh = world.add_mesh(&b.build());

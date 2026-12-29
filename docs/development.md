@@ -80,6 +80,13 @@ Trees, bushes and rocks come from asset-tooling's kits; the scenery kit's stand 
 not fetched. The engines' moving parts are placed by `crusader_cues::engines`, for both clients,
 from the time since the simulation launched a stone.
 
+City walls, towers and keeps are laid in `masonry.rs` round the simulation's own boxes: one strip a
+course, cut at the joints of the scenery kit's photographed walls (`ASHLAR_BEDS` and its kin; find
+them again when `art/scenery/textures.py` changes those pictures), so no pattern repeats. Corner
+stones, ledges and arches are the kit's cut stones merged into the same meshes; merlons, loops,
+corbels and hoardings are `Stands`. Gates, hoardings and brattices are drawn only: nothing of them
+blocks, so they stay above a rider's lance.
+
 The camera follows a mounted soldier from farther back to keep the rider and the road visible. In
 third person, allies fade when they pass between the camera and your soldier.
 

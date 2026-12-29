@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 
 use glam::{Mat4, Vec2, Vec3, Vec4};
-use render_engine::material::{AlphaMode, StandardMaterial, TextureData};
+use render_engine::material::{AlphaMode, ParallaxFade, StandardMaterial, TextureData};
 use render_engine::mesh::MeshData;
 use render_engine::wind::{FoliageWind, WindWeights};
 use render_engine::world::{
@@ -84,7 +84,37 @@ pub struct Kit {
     pub leaf: MaterialId,
     /// One tuft of standing wheat, to sow fields with.
     pub wheat: MeshData,
+    /// Cut stones to lay into walls, by name, each with its surface.
+    stones: HashMap<String, (usize, MeshData)>,
+    looks: Vec<Looks>,
 }
+
+/// One surface's materials.
+struct Looks {
+    /// On the kit's pieces.
+    piece: MaterialId,
+    /// On walls laid in courses: photographed stone in relief.
+    wall: MaterialId,
+    /// On masses without uvs of their own, mapped from the field: roofs, domes, field walls.
+    mass: MaterialId,
+}
+
+/// Surfaces walls are built of, as indices into [`SURFACES`].
+pub const ASHLAR: usize = 0;
+pub const SMALLSTONE: usize = 1;
+pub const BASALT: usize = 2;
+pub const RUBBLE: usize = 3;
+pub const PLASTER: usize = 4;
+pub const MUDBRICK: usize = 5;
+pub const EARTH: usize = 13;
+
+/// How many metres of a wall one picture of a surface shows.
+pub fn metres(surface: usize) -> f32 {
+    SURFACES[surface].metres
+}
+
+/// The pieces walls are built of in one mesh with their courses.
+const STONES: [&str; 5] = ["quoin0", "quoin1", "quoin2", "string_slab", "voussoir"];
 
 /// The surface's normal map: `detail` holds normal x, normal y and height side by side.
 fn normals(detail: &Image) -> Image {
@@ -99,6 +129,21 @@ fn normals(detail: &Image) -> Image {
             rgba.extend_from_slice(&[nx, ny, ((z * 0.5 + 0.5) * 255.0) as u8, 255]);
         }
     }
+    Image {
+        width: w,
+        height: h,
+        rgba,
+    }
+}
+
+/// How deep the surface lies under its highest stones, white the deepest.
+fn depths(detail: &Image) -> Image {
+    let (w, h) = (detail.width / 3, detail.height);
+    let deep = |x: u32, y: u32| 255 - detail.rgba[((y * detail.width + x + 2 * w) * 4) as usize];
+    let rgba = (0..h)
+        .flat_map(|y| (0..w).map(move |x| (x, y)))
+        .flat_map(|(x, y)| [deep(x, y); 3].into_iter().chain([255]))
+        .collect();
     Image {
         width: w,
         height: h,
@@ -148,15 +193,21 @@ fn leaf_atlas() -> TextureData {
     atlas
 }
 
-fn surfaces(world: &mut World) -> Vec<MaterialId> {
+/// The surfaces' materials.
+fn surfaces(world: &mut World) -> Vec<Looks> {
     let read = std::thread::scope(|scope| {
         let threads: Vec<_> = SURFACES
             .iter()
-            .map(|s| {
-                scope.spawn(|| {
+            .enumerate()
+            .map(|(k, s)| {
+                scope.spawn(move || {
+                    let detail = decode(s.detail);
+                    // Coursed stone is close enough to a player to want its joints sunk.
+                    let relief = k <= BASALT;
                     (
                         texture_data(&decode(s.color), true),
-                        texture_data(&normals(&decode(s.detail)), false),
+                        texture_data(&normals(&detail), false),
+                        relief.then(|| texture_data(&depths(&detail), false)),
                     )
                 })
             })
@@ -169,17 +220,37 @@ fn surfaces(world: &mut World) -> Vec<MaterialId> {
     SURFACES
         .iter()
         .zip(read)
-        .map(|(s, (color, normal))| {
-            let color = world.add_texture(&color);
-            let normal = world.add_texture(&normal);
-            world.add_material(&StandardMaterial {
-                base_color_texture: Some(color),
-                normal_map_texture: Some(normal),
+        .map(|(s, (color, normal, depth))| {
+            let plain = StandardMaterial {
+                base_color_texture: Some(world.add_texture(&color)),
+                normal_map_texture: Some(world.add_texture(&normal)),
                 perceptual_roughness: s.roughness,
                 metallic: s.metallic,
                 double_sided: true,
                 ..StandardMaterial::default()
-            })
+            };
+            let wall = StandardMaterial {
+                double_sided: false,
+                depth_map: depth.map(|d| world.add_texture(&d)),
+                // Joints 3 cm deep.
+                parallax_depth_scale: 0.03 / s.metres,
+                max_parallax_layer_count: 10.0,
+                parallax_fade: Some(ParallaxFade {
+                    start: 7.0,
+                    end: 22.0,
+                }),
+                ..plain
+            };
+            let mass = StandardMaterial {
+                double_sided: false,
+                sampling: crate::content::triplanar(s.metres),
+                ..plain
+            };
+            Looks {
+                piece: world.add_material(&plain),
+                wall: world.add_material(&wall),
+                mass: world.add_material(&mass),
+            }
         })
         .collect()
 }
@@ -276,7 +347,7 @@ impl Kit {
     }
 
     fn read(world: &mut World) -> Result<Self, String> {
-        let surfaces = surfaces(world);
+        let looks = surfaces(world);
         let leaves = world.add_texture(&leaf_atlas());
         let leaf_material = world.add_material(
             &StandardMaterial {
@@ -312,6 +383,8 @@ impl Kit {
             index: HashMap::new(),
             leaf: leaf_material,
             wheat: MeshData::default(),
+            stones: HashMap::new(),
+            looks,
         };
         for Read { name, level, parts } in read.into_iter().flatten() {
             let at = *kit.index.entry(name.clone()).or_insert_with(|| {
@@ -335,6 +408,11 @@ impl Kit {
             {
                 kit.wheat = tuft.clone();
             }
+            if STONES.contains(&name.as_str())
+                && let Some((Some(surface), stone)) = parts.first()
+            {
+                kit.stones.insert(name, (*surface, stone.clone()));
+            }
             while piece.levels.len() <= level {
                 piece.levels.push(Vec::new());
             }
@@ -342,12 +420,28 @@ impl Kit {
                 .iter()
                 .map(|(tag, mesh)| Part {
                     mesh: world.add_mesh(mesh),
-                    material: tag.map_or(leaf_material, |t| surfaces[t % DYE]),
+                    material: tag.map_or(leaf_material, |t| kit.looks[t % DYE].piece),
                     dyed: tag.is_some_and(|t| t >= DYE),
                 })
                 .collect();
         }
         Ok(kit)
+    }
+
+    /// One of the cut stones walls are built of, and its surface.
+    pub fn stone(&self, name: &str) -> (usize, &MeshData) {
+        let (surface, stone) = &self.stones[name];
+        (*surface, stone)
+    }
+
+    /// What a wall of `surface` is drawn with.
+    pub fn wall(&self, surface: usize) -> MaterialId {
+        self.looks[surface].wall
+    }
+
+    /// What a roof, a dome or a heap of `surface` is drawn with.
+    pub fn mass(&self, surface: usize) -> MaterialId {
+        self.looks[surface].mass
     }
 
     /// The piece `name` standing at `at` for this frame, as fine as `eye` sees it.
@@ -485,7 +579,17 @@ pub struct Stands {
 }
 
 impl Stands {
+    /// Stands a piece of the kit at `at`, its cloth in `dye`.
     pub fn add(&mut self, kit: &Kit, name: &str, at: Mat4, dye: Vec3) {
+        self.stand(kit, name, at, dye, Vec3::ONE);
+    }
+
+    /// Stands a piece whose stone or wood is of another colour.
+    pub fn add_tinted(&mut self, kit: &Kit, name: &str, at: Mat4, tint: Vec3) {
+        self.stand(kit, name, at, Vec3::ONE, tint);
+    }
+
+    fn stand(&mut self, kit: &Kit, name: &str, at: Mat4, dye: Vec3, tint: Vec3) {
         let piece = kit.at(name);
         let p = &kit.pieces[piece];
         let scale = at
@@ -501,7 +605,7 @@ impl Stands {
             center: at.transform_point3(p.center),
             radius: p.radius * scale,
             dye,
-            wear: Vec3::splat(0.86 + 0.26 * spot),
+            wear: tint * (0.86 + 0.26 * spot),
             level: None,
             drawn: Vec::new(),
         });
