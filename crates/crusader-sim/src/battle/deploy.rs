@@ -87,7 +87,7 @@ impl Battle {
     }
 
     /// The nearest place to `p` where somebody of `radius` can stand and walk away from.
-    fn free_ground(&self, p: Vec2, radius: f32) -> Vec3 {
+    pub(crate) fn free_ground(&self, p: Vec2, radius: f32) -> Vec3 {
         // On a slope the round foot of a capsule touches uphill of its middle.
         let feet = |p: Vec2| {
             let slope = self.terrain.normal(p.x, p.y).y.max(0.5);
@@ -139,6 +139,7 @@ impl Battle {
             yaw,
             prev_yaw: yaw,
             pitch: 0.0,
+            held: 0,
             ..*s.motion
         };
         *s.vitals = Vitals {

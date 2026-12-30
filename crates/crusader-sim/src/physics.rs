@@ -75,6 +75,9 @@ pub struct MoveOutcome {
     pub grounded: bool,
     /// The actual horizontal displacement, for blocked detection.
     pub moved: Vec3,
+    /// What of it he went himself or was pushed: his speed. Being put out of something he stood
+    /// in is no speed.
+    pub walked: Vec3,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -243,6 +246,7 @@ impl Physics {
                 feet: Vec3::ZERO,
                 grounded: false,
                 moved: Vec3::ZERO,
+                walked: Vec3::ZERO,
             },
         );
         for (slot, step) in moves.iter().enumerate() {
@@ -268,11 +272,12 @@ impl Physics {
             let slot = self.order[k];
             let body = self.world.body(result.body);
             let center = body.map(|b| vec3(b.position)).unwrap_or(Vec3::ZERO);
-            let moved = vec3(result.translation) + vec3(result.depenetration) + vec3(result.pushed);
+            let walked = vec3(result.translation) + vec3(result.pushed);
             out[slot] = MoveOutcome {
                 feet: center - Vec3::Y * (SOLDIER_HEIGHT / 2.0 + self.settings.offset),
                 grounded: result.grounded,
-                moved,
+                moved: walked + vec3(result.depenetration),
+                walked,
             };
         }
         self.results = results;

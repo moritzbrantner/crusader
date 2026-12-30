@@ -11,8 +11,34 @@ use crusader_sim::soldier::Class;
 use crusader_sim::{BattleConfig, Team};
 use glam::Vec3;
 
+/// How often a weapon is in somebody is one fight's number, and fights differ: over two dozen
+/// seeds it lay between 2.6 and 4.7 %. So several are fought and counted together.
+const FIGHTS: u64 = 16;
+
 #[test]
 fn men_in_a_press_keep_their_weapons_out_of_each_other() {
+    let fights: Vec<(usize, usize, f32)> = std::thread::scope(|s| {
+        let fights: Vec<_> = (0..FIGHTS)
+            .map(|seed| s.spawn(move || fight(seed)))
+            .collect();
+        fights.into_iter().map(|f| f.join().unwrap()).collect()
+    });
+    let (all, pierced) = fights
+        .iter()
+        .fold((0, 0), |(all, pierced), f| (all + f.0, pierced + f.1));
+    let share = 100.0 * pierced as f32 / all as f32;
+    assert!(
+        share < 4.0,
+        "{share:.1} % of the time a weapon is in somebody"
+    );
+    let most = fights.iter().map(|f| f.2).fold(0.0, f32::max);
+    assert!(most < 7.0, "wrists tremble by {most:.1} mm");
+    println!("{share:.2} % pierced, {most:.2} mm");
+}
+
+/// One fight of six a side: how often a man was asked, how often a weapon was in him, and
+/// how much the wrists trembled at their worst but for a hundredth of the time.
+fn fight(seed: u64) -> (usize, usize, f32) {
     let mut b = Round {
         ours: [Class::Knight, Class::Sergeant, Class::Hospitaller].repeat(2),
         theirs: [Class::Mamluk, Class::Ghulam, Class::Spearman].repeat(2),
@@ -23,6 +49,7 @@ fn men_in_a_press_keep_their_weapons_out_of_each_other() {
     }
     .start(BattleConfig {
         player_team: Team::Crusaders,
+        seed,
         ..BattleConfig::default()
     })
     .unwrap();
@@ -72,13 +99,6 @@ fn men_in_a_press_keep_their_weapons_out_of_each_other() {
             pierced += usize::from(deep > 0.03);
         }
     }
-    let share = 100.0 * pierced as f32 / all as f32;
-    assert!(
-        share < 4.0,
-        "{share:.1} % of the time a weapon is in somebody"
-    );
     trembles.sort_by(f32::total_cmp);
-    let most = trembles[trembles.len() * 99 / 100];
-    assert!(most < 7.0, "wrists tremble by {most:.1} mm");
-    println!("{share:.2} % pierced, {most:.2} mm");
+    (all, pierced, trembles[trembles.len() * 99 / 100])
 }

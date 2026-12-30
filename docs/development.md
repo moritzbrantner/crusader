@@ -65,6 +65,17 @@ battle, minute by minute. With seed 21, `acre 24`, `hattin 48`, `arsuf 80` and `
 26.2, 28.3, 28.4 and 28.9 minutes. These are bot matches: check how often human teams can end a
 battle early by holding a majority before tuning the reserves again.
 
+## Looking for soldiers who hang in the air
+
+`cargo run --release -p crusader-sim --example airborne -- seeds=3 minutes=5 threads=2` fights every
+map with a few soldiers a side driven by a script that runs at walls, props, slopes, other soldiers
+and the field's edge, and jumps there. It lists everybody who was off the ground for more than
+1.5 s without falling, with what stands at the spot. The `all` row of its totals sums up: the
+seconds anybody hung, the seconds anybody stood on something the physics calls no ground (a
+crate's edge, another man), and the seconds anybody was faster than 25 m/s, which no horse is.
+`people=0` leaves the bots alone, `script=seek tough=1 people=8` presses harder, `trace=ID
+from=TICK to=TICK` prints one soldier tick by tick; the file's head has the rest.
+
 ## How the field is drawn
 
 Distant ridges grow from the terrain boundary in `atmosphere.rs`; they use the same boundary
