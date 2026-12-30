@@ -252,6 +252,27 @@ fn a_man_beyond_the_edge_comes_back_at_a_walk() {
             ));
         }
         let mut b = alone(map, at);
+        {
+            let id = b.player().role.id;
+            b.physics.remove_soldier(id);
+            b.soldiers.at_mut(b.player).vitals.alive = false;
+        }
+        assert!(b.spawn_player(Class::Templar, b.points.len()));
+        put_beyond(&mut b, at, out, 6.0, 0.5);
+        let you = b.player;
+        if let Some(horse) = &mut b.soldiers.at_mut(you).saddle.mount {
+            horse.speed = GALLOP;
+        }
+        span(&mut b, 1, |_| Controls::default());
+        let (stood, horse) = (beyond(&b, out), b.player().saddle.mount.map(|h| h.speed));
+        let rests = span(&mut b, SECOND, |_| Controls::default());
+        if stood > 0.0 || horse != Some(0.0) || rests.fastest > 1.0 {
+            wrong.push(format!(
+                "{map:?}, a rider 6 m beyond: {stood:+.2} m beyond after a tick, his horse at \
+                 {horse:?} m/s, then {rests:?}"
+            ));
+        }
+        let mut b = alone(map, at);
         put_beyond(&mut b, at, out, -10.0, -4.0);
         let first = span(&mut b, 3, |_| Controls::default());
         let stood = over(&b);
@@ -284,9 +305,9 @@ fn ride(b: &Battle, i: usize, to: Vec2) -> Controls {
     }
 }
 
-/// A horse ridden into a man who stands at the edge pushes him over it, a little on every tick.
-/// He stays on his feet, is knocked along no faster than the horse came, and comes back when it
-/// lets him.
+/// A friend's horse ridden into a man who stands at the edge pushes him over it, a little on
+/// every tick (a foe's would trample him, and that throws him up). He stays on his feet, is
+/// pushed along no faster than the horse came, and comes back when it lets him.
 #[test]
 fn a_man_shoved_at_the_edge_stays_on_his_feet() {
     let mut wrong = Vec::new();

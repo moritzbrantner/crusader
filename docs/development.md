@@ -70,9 +70,9 @@ battle early by holding a majority before tuning the reserves again.
 `cargo run --release -p crusader-sim --example airborne -- seeds=3 minutes=5 threads=2` fights every
 map with a few soldiers a side driven by a script that runs at walls, props, slopes, other soldiers
 and the field's edge, and jumps there. It lists everybody who was off the ground for more than
-1.5 s without falling, with what stands at the spot. Its last line sums up: the seconds anybody
-hung, the seconds anybody stood on something the physics calls no ground (a crate's edge, another
-man), and the seconds anybody was faster than 25 m/s, which no horse is.
+1.5 s without falling, with what stands at the spot. The `all` row of its totals sums up: the
+seconds anybody hung, the seconds anybody stood on something the physics calls no ground (a
+crate's edge, another man), and the seconds anybody was faster than 25 m/s, which no horse is.
 `people=0` leaves the bots alone, `script=seek tough=1 people=8` presses harder, `trace=ID
 from=TICK to=TICK` prints one soldier tick by tick; the file's head has the rest.
 

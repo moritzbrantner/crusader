@@ -202,6 +202,9 @@ impl Battle {
         s.motion.vel = Vec3::ZERO;
         s.motion.grounded = false;
         s.motion.held = 0;
+        if let Some(horse) = &mut s.saddle.mount {
+            horse.speed = 0.0;
+        }
         self.physics.place_soldier(id, feet);
     }
 }

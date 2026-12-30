@@ -40,7 +40,7 @@ const WINDOW: usize = 60;
 const STILL: f32 = 0.5;
 /// Ticks off the ground that are reported whatever he does.
 const LONG: u32 = 240;
-/// Faster on the level than this nobody rides or runs, m/s (a gallop is 11).
+/// Faster on the level than this nobody rides or runs, m/s (a gallop is 9).
 const FLUNG: f32 = 25.0;
 /// The longest an airborne spell lasts, by seconds: under a quarter, a half and so on.
 const SPELLS: [f32; 7] = [0.25, 0.5, 0.75, 1.0, 1.5, 4.0, f32::MAX];
@@ -616,7 +616,11 @@ impl Walker {
                 jump = tick % 36 < 2;
             }
         }
-        self.air = if s.motion.grounded { 0 } else { self.air + 1 };
+        self.air = if s.motion.grounded && s.motion.held == 0 {
+            0
+        } else {
+            self.air + 1
+        };
         if letgo > 0 && self.air > letgo {
             // Off the ground for too long: he lets go of everything until he lands.
             return Controls {
