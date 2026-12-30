@@ -26,7 +26,8 @@ Built on the owner's stack:
 | Soldiers | [bevy_ecs](https://crates.io/crates/bevy_ecs), used alone | every soldier an entity with a stable id, its state split into components by what reads it together |
 | Rendering | [render-engine](https://github.com/moritzbrantner/render-engine) | PBR with cascaded sun shadows, the physical sky, distance fog, drifting cloud shadows, softly blended ground textures, GPU-generated grass with irregular patches, the sea's water material, foliage wind and translucency, GPU skinning, GPU particles (blood, sparks, dust, smoke), the HUD overlay |
 | Kits | render-engine-kits | asset-tooling kits read into the engine: KTX2 (Basis) textures, LOD chains, foliage presets |
-| Assets | [asset-tooling](https://github.com/moritzbrantner/asset-tooling) | the warhorse's rig, gaits and tack (greyhaven-mounts), the camel archers' dromedary with its tack and gaits (levant-mounts), greyhaven oaks, woodland bushes and limestone rocks (through render-engine-kits, with LOD chains and the foliage treatment), the sandstone kit's wall, window, door and corner modules for the houses, Poly Haven ground and masonry surfaces |
+| Assets | [asset-tooling](https://github.com/moritzbrantner/asset-tooling) | the warhorse's rig, gaits and tack (greyhaven-mounts), greyhaven oaks, woodland bushes and limestone rocks (through render-engine-kits, with LOD chains and the foliage treatment), the sandstone kit's wall, window, door and corner modules for the houses, Poly Haven ground and masonry surfaces |
+| Made here | `kits/` | the camel archers' dromedary with its tack and gaits ([how it is made](kits/README.md)) |
 | Made here | `art/` | soldiers, armour, arms and horse in Blender (`art/figures`, on MakeHuman's CC0 body, their clothes draped by the NeDO cloth solver), what they move by, cut from recordings (`art/motion`), the scenery's goods, tents, engines and trees (`art/scenery`) and the sounds, mixed from CC0 recordings (`art/audio`) |
 | Figures | [art/figures](art/figures) | the game's own soldiers, arms, armour and skeleton, one model a class at three levels of detail, and the warhorse's body; posed by `crusader-melee` around the blade the simulation strikes with |
 | Procedural | [rust-kernels](https://github.com/moritzbrantner/rust-kernels) | `noise-kernels` simplex fields and `hash-kernels` keys shaping each battlefield |
@@ -44,7 +45,7 @@ Earlier clients and servers cannot join these battles. See the [changelog](CHANG
 Building needs stable Rust, and on Debian or Ubuntu the packages `libasound2-dev` and `libudev-dev`.
 
 ```sh
-scripts/fetch-kits.sh      # once: trees, bushes, rocks, houses and camels (about 35 MB of asset-tooling releases)
+scripts/fetch-kits.sh      # once: trees, bushes, rocks, houses and camels (about 32 MB of asset-tooling releases, the camels from here)
 cargo run --release
 ```
 

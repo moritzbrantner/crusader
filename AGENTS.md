@@ -13,6 +13,7 @@ A first-person battle game of the crusades for desktop and browser. The README h
 - A change to `crusader_sim::wire` raises the wire version. Client and server of different versions cannot play together.
 - Reusable physics, rendering, audio, settings, input and hosting belong in their own repositories. `Cargo.lock` pins the commits they are used at.
 - The blows of the battles are played from `crates/crusader-cues/src/drills.bin`. `docs/attacks.md` has their limits and how to work them out again after a change to strokes, bodies, shields or weapons.
+- `kits/` builds the camels, `kits/README.md` says how; the result is in `assets/kits/`.
 - `art/` builds figures, motion, scenery and sound from sources. Change the source and rebuild, not the result. Every recording and model needs its licence recorded.
 
 ## Checks

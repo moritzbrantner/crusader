@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
-# Fetches the desktop game's kits from asset-tooling's public releases into
-# crates/crusader-client/assets/kits: Tabor and young oaks, dead oaks (greyhaven-trees), juniper
-# and hawthorn (woodland-bushes), limestone outcrops, blocks and scree (limestone-rocks), the
-# houses' walls, windows and doors (sandstone-kit) and the camel archers' dromedary
-# (levant-mounts). Each release is one tar; a local worldgen checkout that already fetched them is
-# used first. Soldiers, horses and sounds are in the repository.
+# Puts the desktop game's kits into crates/crusader-client/assets/kits. The camel archers' dromedary is the
+# game's own and is copied from assets/kits. The others come from asset-tooling's public releases: Tabor and
+# young oaks, dead oaks (greyhaven-trees), juniper and hawthorn (woodland-bushes), limestone outcrops, blocks and scree (limestone-rocks) and the
+# houses' walls, windows and doors (sandstone-kit). Each release is one tar; a local worldgen checkout
+# that already fetched them is used first. Soldiers, horses and sounds are in the repository.
 #
 #   scripts/fetch-kits.sh
 #   WITH_MOUNTS=1 scripts/fetch-kits.sh   # also greyhaven-mounts, which art/figures rebuilds the horse from
@@ -36,7 +35,9 @@ get() { # kit release tar
   rm -rf "$tmp"
 }
 
-for kit in greyhaven-trees woodland-bushes limestone-rocks levant-mounts; do
+rm -rf "$KITS/levant-mounts"
+cp -r assets/kits/levant-mounts "$KITS/"
+for kit in greyhaven-trees woodland-bushes limestone-rocks; do
   get "$kit" "$kit" "$kit.kit.tar"
 done
 get sandstone-kit sandstone-kit sandstone.kit.tar

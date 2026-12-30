@@ -1,0 +1,17 @@
+{
+  "release": "levant-mounts",
+  "blenderVersion": "5.3.0",
+  "recipe": {
+    "adapters/blender/levant_dromedary.py": "836e7ca554b7b74f7d33480f9dfe773ab705e07b0cb6102c93b90719ff5fc9f6",
+    "adapters/blender/levant_tack.py": "e21f52f0ce20e60d4726ce1ee2e6461f1838f384950ae6c8646c0e5bdb59743b",
+    "adapters/blender/animal_rig.py": "b10d12137607c42f6ef43bb30462b150e5695d5bd544f2042b6654c1c9b13fdf",
+    "adapters/blender/animal_clips.py": "615b54f08284678a5d720477491bed241971cbee2432c9f5b211d5dc501c33ee",
+    "adapters/blender/animal_behaviours.py": "521b33fcda2ffa6a0fb53b4b56bb46f06d12b5d6d61a7249f4ff8b0b72cf679f",
+    "adapters/blender/animal_bodies.py": "73def348f9b4b489e34e6decd8e1824a0c39ad507cd796d6db997b961f3f584c",
+    "adapters/blender/animal_birds.py": "e617f512c8c9e68fc2dc00c8a476c33fb3a8b2c2f614358db092f4ab41d7793c",
+    "adapters/blender/animal_skins.py": "b7c86a594f9375e00791df7b2529ddd4cc04fd6698bc6f24b6bd292fad64e841",
+    "adapters/blender/animal_species.py": "938a9b5e4180004256e8da76df1514dd6e7c1e8e024bceb9b250f7e37a43a89b",
+    "adapters/blender/skinned_bake.py": "55938a3b58d6d4149c74239a3d33dbf0fa02fba2175bbde1470003feb5597fa2",
+    "adapters/blender/animal-gaits.json": "10c465aeed80cfa76ad9a3f19574cfb4a422fec8d7acd59aae88a22039ff7784"
+  }
+}
