@@ -54,7 +54,7 @@ pub fn marks(
         let Some(o) = b.soldiers.get(m.id) else {
             continue;
         };
-        let head = o.motion.pos + Vec3::Y * (2.25 + o.saddle.rise());
+        let head = o.motion.pos + Vec3::Y * (2.08 + o.saddle.rise());
         let shown =
             project(view, head, size).filter(|p| p.cmpge(Vec2::ZERO).all() && p.cmple(size).all());
         let Some(at) = shown else {
@@ -106,7 +106,7 @@ pub fn marks(
                 arc(ui, at, 9.0 * k, side, half, 3.5 * k, GUARDED);
             }
             Foe::Open | Foe::Stands => {
-                let (r, col) = if m.reach { (5.0, CHANCE) } else { (3.2, FOE) };
+                let (r, col) = if m.reach { (6.5, CHANCE) } else { (4.0, FOE) };
                 dot(ui, at, (r + 1.5) * k, SHADE);
                 dot(ui, at, r * k, col);
             }

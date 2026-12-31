@@ -40,7 +40,7 @@ export class Marks {
     camera.updateMatrixWorld();
     // Where his head is in the picture, if it is, and how large to draw there.
     const over = (s) => {
-      head.set(s.p[0], s.p[1] + (s.mount === null ? 2.25 : 2.97), s.p[2]);
+      head.set(s.p[0], s.p[1] + (s.mount === null ? 2.08 : 2.8), s.p[2]);
       const far = head.distanceTo(camera.position);
       head.project(camera);
       if (Math.abs(head.x) > 1 || Math.abs(head.y) > 1 || head.z > 1) return;
@@ -87,8 +87,8 @@ export class Marks {
     } else if (what === "open" && reach) {
       this.arrow(0, 6 + Math.sin(state.time * 9) * 2.5, 0, 1, 18, 5.5, CHANCE);
     } else {
-      this.dot(0, 0, reach ? 6.5 : 4.7, SHADE);
-      this.dot(0, 0, reach ? 5 : 3.2, reach ? CHANCE : FOE);
+      this.dot(0, 0, reach ? 8 : 5.5, SHADE);
+      this.dot(0, 0, reach ? 6.5 : 4, reach ? CHANCE : FOE);
     }
     pen.restore();
   }
