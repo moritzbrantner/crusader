@@ -3,37 +3,40 @@
 use glam::{Vec2, Vec3};
 
 use super::{Battle, Event, TICK};
+use crate::army::Soldier;
 use crate::maths::Exact;
 use crate::soldier::*;
 
 impl Battle {
-    /// The blow most about to land on soldier `i`, and how far it has come: up to 0.6 while it is
-    /// wound up, 1 as it is struck.
-    pub fn threat(&self, i: usize) -> Option<(AttackDir, f32)> {
+    /// Every blow that may land on soldier `i`: whose, how, and how far it has come: up to 0.6
+    /// while it is wound up, 1 as it is struck.
+    pub fn threats(&self, i: usize) -> impl Iterator<Item = (usize, AttackDir, f32)> {
         let me = self.soldiers.at(i);
-        let mut most = None;
-        for o in &self.soldiers {
+        let near = move |(id, o): (usize, Soldier<'_>)| {
             if !o.vitals.alive || o.role.team == me.role.team {
-                continue;
+                return None;
             }
-            let Some(dir) = o.hands.action.attacking() else {
-                continue;
-            };
+            let dir = o.hands.action.attacking()?;
             let (d, stats) = (me.motion.pos - o.motion.pos, o.melee());
             if d.length() > stats.reach() + 1.0
                 || o.motion.forward().dot(d.normalize_or_zero()) < 0.6
             {
-                continue;
+                return None;
             }
             let near = match o.hands.action {
                 Action::Ready { t, .. } => (t / stats.windup).min(1.0) * 0.6,
                 _ => 1.0,
             };
-            if most.is_none_or(|(_, k)| near > k) {
-                most = Some((dir, near));
-            }
-        }
-        most
+            Some((id, dir, near))
+        };
+        self.soldiers.iter().enumerate().filter_map(near)
+    }
+
+    /// The one of them most about to land.
+    pub fn threat(&self, i: usize) -> Option<(AttackDir, f32)> {
+        self.threats(i)
+            .map(|(_, dir, near)| (dir, near))
+            .reduce(|a, b| if b.1 > a.1 { b } else { a })
     }
 
     pub(super) fn kick(&mut self, i: usize) {

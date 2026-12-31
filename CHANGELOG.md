@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- The screen shows how to fight, in the browser and on the desktop, in duels and in conquest. Over
+  the heads of the foes near you stand marks: a red ring with the side a blow comes from, gold when
+  the guard has to be up; gold arrows over a foe who is open and in reach; a blue ring for a guard;
+  orange for an archer who aims at you or a rider who comes at you. Arrows round the crosshair point
+  at dangers you do not see. Under the crosshair stands the one thing to do next with its key, such
+  as **Guard left**, **Strike back** or **Step in, kick his guard**, and an arrow there says which
+  way to pull the weapon. In the browser your friends have blue dots now, as on the desktop.
+  **Combat hints** in the options turns the marks and the advice off on the desktop, **H** hides them
+  with the rest in the browser.
 - The desktop game draws the camps, the market and the fields with modelled pieces instead of
   shapes built in code: striped tents that open, lashed palisades, carts, racks, stalls, braziers
   with embers, standing wheat, date palms, dry stone walls. The trebuchet and the mangonel are

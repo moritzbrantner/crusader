@@ -2,6 +2,7 @@
 //! direction of the blow being wound and of the one coming, health and arms, the map, the kill
 //! feed, the deployment screen after death, the roll of the fallen (Tab), pause and the end.
 
+mod fight;
 mod map;
 mod screens;
 
@@ -12,6 +13,7 @@ use render_engine::material::{Sampler, TextureData};
 use render_engine::world::{TextureId, World};
 use winit::keyboard::KeyCode;
 
+use crusader_cues::coach::Tone;
 use crusader_sim::Battle;
 use crusader_sim::Team;
 use crusader_sim::battle::team_index;
@@ -366,8 +368,15 @@ pub fn draw(
     }
 
     if me.vitals.alive {
+        if s.options.show_hints && b.winner.is_none() {
+            fight::marks(s, ui, size, camera, vp);
+        }
         draw_alive(s, ui, size, assets.vignette, camera);
         draw_status(s, assets, world, ui, size);
+        // The sergeant does the talking in a lesson.
+        if s.options.show_hints && !training && s.battle.winner.is_none() {
+            fight::advice(s, assets, world, ui, size);
+        }
     }
     ui.scale = base_scale;
     let b = &s.battle;
@@ -571,8 +580,13 @@ fn draw_alive(
         // As far as it covers.
         arc(ui, center, 42.0 * k, dir, rules.covers, 4.0 * k, col);
     }
-    // The blow coming: red where the guard has to go. A stab also closes about the crosshair.
-    if let Some((dir, strength)) = s.incoming {
+    // The blow coming: red where the guard has to go, unless none would help. A stab also closes
+    // about the crosshair.
+    let lost = s
+        .coach
+        .advice
+        .is_some_and(|a| a.tone() == Tone::Danger && a.pull().is_none());
+    if let Some((dir, strength)) = s.incoming.filter(|_| !lost) {
         let col = Vec4::new(0.9, 0.1, 0.05, 0.4 + 0.5 * strength);
         arc(ui, center, 58.0 * k, dir.guard(), 20.0, 6.0 * k, col);
         if matches!(dir, AttackDir::Stab { .. }) {

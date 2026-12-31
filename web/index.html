@@ -101,6 +101,7 @@
       <span id="date"></span>
     </div>
     <aside id="hud" hidden>
+      <canvas id="marks" aria-hidden="true"></canvas>
       <div id="strip"></div>
       <div id="markers"></div>
       <div id="foe" hidden>
@@ -113,8 +114,10 @@
         <path id="aimOwn" />
         <path id="aimThreat" />
         <path id="aimStab" />
+        <path id="aimPull" d="M0 -14V-28M-6 -23L0 -29L6 -23" />
       </svg>
       <div id="damage"></div>
+      <div id="advice" hidden></div>
       <div id="notice"></div>
       <div id="stats">
         <b id="name"></b><span id="hp"></span
