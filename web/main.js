@@ -365,7 +365,7 @@ function dialog(end = false, tips = false) {
           (arena
             ? "Change the odds or fight the same round again."
             : "The battle is over.")
-      : "WASD move  ·  Shift sprint  ·  Space jump\nMouse or arrow keys to look\nHold left mouse and pull it to any side to wind up a slash, release to strike: the longer held, the harder. Mouse on as it flies and it goes round a little.\nClick to stab, with the mouse going up to stab from above.\nRight mouse guards: pull it to the red mark. Time a guard to parry, then strike back at once.\nBlows and guards cost breath. Without any a guard breaks.\nOver a foe’s head: red ring, a blow and its side (gold: guard now) · gold arrow, he is open · blue ring, his guard · orange, a rider or an archer coming for you. Blue dots are friends.\nF kick  ·  Q change weapon  ·  G fire siege engine\n1 follow  ·  2 hold  ·  3 charge\nV watch or take over  ·  C change camera\nT slow motion  ·  H clean view  ·  M mute\nR restart sandbox  ·  Esc pause\nTouch: drag to look and use the stick to move.",
+      : "WASD move  ·  Shift sprint  ·  Space jump\nMouse or arrow keys to look\nHold left mouse and pull it to any side to wind up a slash, release to strike: the longer held, the harder. Mouse on as it flies and it goes round a little.\nClick to stab, with the mouse going up to stab from above.\nRight mouse guards: pull it to the red mark. Time a guard to parry, then strike back at once.\nA shield covers one side, not all: wind up, see where he puts it, pull to the other side and let go. Each blow it stops drives it aside for a moment.\nBlows and guards cost breath. Without any a guard breaks.\nOver a foe’s head: red ring, a blow and its side (gold: guard now) · gold arrow, he is open · blue arc, the side he guards · orange, a rider or an archer coming for you. Blue dots are friends.\nF kick  ·  Q change weapon  ·  G fire siege engine\n1 follow  ·  2 hold  ·  3 charge\nV watch or take over  ·  C change camera\nT slow motion  ·  H clean view  ·  M mute\nR restart sandbox  ·  Esc pause\nTouch: drag to look and use the stick to move.",
   );
 }
 function resume() {
@@ -396,7 +396,8 @@ function look(dx, dy) {
   if (watch) return;
   const share = game.view_share(flags);
   yaw -= dx * 0.0032 * share;
-  pitch = T.MathUtils.clamp(pitch - dy * 0.0026 * share, -1.15, 1.05);
+  // Pulling the weapon up or down does not tilt the view.
+  if (share === 1) pitch = T.MathUtils.clamp(pitch - dy * 0.0026, -1.15, 1.05);
   mouse.x += dx;
   mouse.y += dy;
 }

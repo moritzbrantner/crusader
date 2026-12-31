@@ -212,13 +212,29 @@ impl Battle {
                 if broken || !shield {
                     let dur = if broken { 0.9 } else { 0.12 };
                     v.hands.action = Action::Stagger { t: 0.0, dur };
+                } else if let Action::Block { dir: guard, .. } = &mut v.hands.action {
+                    // The board gives way to the side it already leans to.
+                    let on = if dir.guard().round(*guard) < 0 {
+                        -1.0
+                    } else {
+                        1.0
+                    };
+                    *guard = Side::from_degrees(guard.degrees() + on * rules.aside);
+                    let guard = *guard;
+                    v.hands.board = guard;
+                    v.hands.driven = rules.driven;
                 }
             }
             let push = (v.motion.pos - attacker_pos).normalize_or_zero();
             v.motion.vel += push * if stats.two_handed { 2.5 } else { 1.0 };
             self.soldiers.at_mut(i).hands.action = Action::Recover {
                 t: 0.0,
-                dur: if parry { rules.opening } else { 0.6 },
+                // His blade is soon back from a board it has driven aside.
+                dur: match (parry, shield) {
+                    (true, _) => rules.opening * rules.pace,
+                    (_, true) => 0.45,
+                    (_, false) => 0.6,
+                },
                 dir,
                 bounced: true,
             };
@@ -313,7 +329,7 @@ impl Battle {
         met
     }
 
-    /// Whether `j` stops a blow from `from` (shield or matching parry); `Some(true)` with the
+    /// Whether `j` stops a blow from `from` (his guard has to be where it arrives); `Some(true)` with the
     /// shield.
     fn blocks(&self, j: usize, from: Vec3, dir: Option<AttackDir>) -> Option<bool> {
         let v = self.soldiers.fighter(j);
@@ -328,13 +344,10 @@ impl Battle {
             .motion
             .forward()
             .dot(Vec3::new(to.x, 0.0, to.z).normalize_or_zero());
-        if v.has_shield() {
-            (facing > 0.2).then_some(true)
-        } else if facing > 0.45 && dir.is_none_or(|d| d.stopped_by(bdir, self.rules.covers)) {
-            Some(false)
-        } else {
-            None
-        }
+        let shield = v.has_shield();
+        let covers = self.rules.reaches(shield);
+        (facing > if shield { 0.2 } else { 0.45 } && dir.is_none_or(|d| d.stopped_by(bdir, covers)))
+            .then_some(shield)
     }
 
     /// A couched lance: its point swept from its last place, striking with the horse's speed.

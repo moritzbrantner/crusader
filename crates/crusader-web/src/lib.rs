@@ -66,7 +66,7 @@ fn controls(
 }
 
 /// A foe the player should heed: who, what he does, whether he is in reach, on which side as the
-/// player sees it, and whether a blow is about to be let go.
+/// player sees it, whether a blow is about to be let go, and how far round he guards.
 fn mark(m: &crusader_cues::coach::Mark) -> Value {
     let (what, side, now) = match m.foe {
         Foe::Charges => ("charges", None, false),
@@ -75,10 +75,14 @@ fn mark(m: &crusader_cues::coach::Mark) -> Value {
         }
         Foe::Aims => ("aims", None, false),
         Foe::Open => ("open", None, false),
-        Foe::Guards { at, shield } => ("guards", (!shield).then_some(at), false),
+        Foe::Guards { at, .. } => ("guards", Some(at), false),
         Foe::Stands => ("stands", None, false),
     };
-    json!([m.id, what, m.reach, side.map(Side::degrees), now])
+    let covers = match m.foe {
+        Foe::Guards { covers, .. } => covers,
+        _ => 0.0,
+    };
+    json!([m.id, what, m.reach, side.map(Side::degrees), now, covers])
 }
 
 fn playable(class: Class) -> bool {
@@ -559,7 +563,7 @@ impl Game {
             };
             json!([a.text(), tone, a.pull().map(Side::degrees)])
         });
-        json!({"marks":marks,"advice":advice,"threat":threat,"covers":b.rules.covers,"parry":[GUARD_START,b.rules.parry],"time":b.time,"remaining":MATCH_SECONDS-b.time,"me":b.player,"team":team_index(b.player().role.team),
+        json!({"marks":marks,"advice":advice,"threat":threat,"covers":b.rules.reaches(b.player().fighter().has_shield()),"parry":[GUARD_START,b.rules.parry],"time":b.time,"remaining":MATCH_SECONDS-b.time,"me":b.player,"team":team_index(b.player().role.team),
             "kills":b.player().record.kills,"rank":b.player().command().title,"command":b.following().map_or(0,|(_,n)|n),
             "tickets":b.tickets,"alive":[b.alive_count(Team::Crusaders),b.alive_count(Team::Saracens)],
             "winner":b.winner.map(team_index),"actors":actors,"points":points,"arrows":arrows,"events":events}).to_string()

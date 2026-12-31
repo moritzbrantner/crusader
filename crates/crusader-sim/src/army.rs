@@ -22,7 +22,7 @@ use glam::Vec3;
 
 use crate::Team;
 use crate::ai::Brain;
-use crate::soldier::{Action, Class, Controls, Mount, Wield};
+use crate::soldier::{Action, Class, Controls, Mount, Side, Wield};
 use crate::stride::Stride;
 
 /// Who a soldier is: what others ask of it before anything else.
@@ -78,6 +78,9 @@ pub struct Hands {
     pub(crate) rested: f32,
     /// Seconds left in which he answers a parry with a quick blow.
     pub riposte: f32,
+    /// Seconds for which his shield, driven aside by a blow, still follows slowly, and where it is.
+    pub driven: f32,
+    pub(crate) board: Side,
     /// The blade's world pose at the end of the previous tick.
     pub(crate) prev_blade: Option<(Vec3, Vec3)>,
 }
@@ -93,6 +96,8 @@ impl Hands {
             breath: 1.0,
             rested: 1.0,
             riposte: 0.0,
+            driven: 0.0,
+            board: Side::ABOVE,
             prev_blade: None,
         }
     }
@@ -105,6 +110,7 @@ impl Hands {
     pub(crate) fn breathe(&mut self, dt: f32) {
         self.rested += dt;
         self.riposte = (self.riposte - dt).max(0.0);
+        self.driven = (self.driven - dt).max(0.0);
         if self.rested > 0.55 {
             // Behind a raised guard it comes back slowly.
             let rate = match self.action {

@@ -100,10 +100,9 @@ pub fn marks(
                 let tip = at + Vec2::Y * (6.0 * k + bob);
                 arrow(ui, tip, Vec2::Y, 18.0 * k, 5.5 * k, CHANCE);
             }
-            Foe::Guards { at: side, shield } => {
+            Foe::Guards { at: side, covers } => {
                 dot(ui, at, 11.0 * k, SHADE);
-                let half = if shield { 180.0 } else { b.rules.covers };
-                arc(ui, at, 9.0 * k, side, half, 3.5 * k, GUARDED);
+                arc(ui, at, 9.0 * k, side, covers, 3.5 * k, GUARDED);
             }
             Foe::Open | Foe::Stands => {
                 let (r, col) = if m.reach { (6.5, CHANCE) } else { (4.0, FOE) };
@@ -138,12 +137,12 @@ pub fn advice(s: &Session, assets: &mut Assets, world: &mut World, ui: &mut Ui, 
         arrow(ui, center + way * 32.0 * k, way, 11.0 * k, 3.5 * k, col);
     }
     let text = assets.bindings.hints(&advice.text());
-    let at = center + Vec2::Y * 116.0 * k;
-    let px = 20.0 * k;
+    let at = center + Vec2::Y * 165.0 * k;
+    let px = 24.0 * k;
     let wide = ui.measure(&assets.fonts, Font::Bold, px, &text) + 28.0 * k;
     ui.panel(
-        at - Vec2::new(wide * 0.5, 21.0 * k),
-        Vec2::new(wide, 30.0 * k),
+        at - Vec2::new(wide * 0.5, 25.0 * k),
+        Vec2::new(wide, 36.0 * k),
         rgba(15, 12, 9, 0.66),
         4.0 * k,
     );

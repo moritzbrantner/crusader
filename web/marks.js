@@ -62,7 +62,7 @@ export class Marks {
       else if (foe) this.beyond(mark, foe, me, camera, w, h);
     }
   }
-  mark([, what, reach, side, now], [x, y, far], state) {
+  mark([, what, reach, side, now, covers], [x, y, far], state) {
     const { pen } = this;
     pen.save();
     pen.translate(x, y);
@@ -83,7 +83,7 @@ export class Marks {
       this.dot(0, 0, 3, FAR);
     } else if (what === "guards") {
       this.dot(0, 0, 12, SHADE);
-      this.arc(9, side ?? 0, side === null ? 180 : state.covers, 3.5, GUARDED);
+      this.arc(9, side, covers, 3.5, GUARDED);
     } else if (what === "open" && reach) {
       this.arrow(0, 6 + Math.sin(state.time * 9) * 2.5, 0, 1, 18, 5.5, CHANCE);
     } else {

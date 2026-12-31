@@ -574,11 +574,16 @@ fn draw_alive(
         } else {
             rgba(140, 200, 255, 0.9)
         };
-        if shield {
-            arc(ui, center, 30.0 * k, Side::ABOVE, 180.0, 2.0 * k, col);
-        }
         // As far as it covers.
-        arc(ui, center, 42.0 * k, dir, rules.covers, 4.0 * k, col);
+        arc(
+            ui,
+            center,
+            42.0 * k,
+            dir,
+            rules.reaches(shield),
+            4.0 * k,
+            col,
+        );
     }
     // The blow coming: red where the guard has to go, unless none would help. A stab also closes
     // about the crosshair.

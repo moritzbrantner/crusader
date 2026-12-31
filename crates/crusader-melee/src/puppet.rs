@@ -537,8 +537,9 @@ impl Puppet {
                 lean = (0.0, 0.04);
                 ready = 0.9;
                 if c.shield.is_some() {
-                    shield = Vec3::new(-0.04 + 0.17 * side.x, 1.24 + 0.24 * side.y, -0.45);
-                    facing = Vec3::new(0.25 * side.x, 0.22 * side.y.max(0.0), -1.0);
+                    // Well to the side it guards, so that the gap beside it is seen.
+                    shield = Vec3::new(-0.05 + 0.29 * side.x, 1.21 + 0.31 * side.y, -0.43);
+                    facing = Vec3::new(0.45 * side.x, 0.35 * side.y, -1.0);
                     hand = Vec3::new(0.3, 1.12, -0.12);
                     twist = -0.3;
                 } else {
