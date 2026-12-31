@@ -148,6 +148,13 @@ All clients sample the host’s battle clock.
 
 ### Fighting and holding ground
 
+- Marks over the foes near you say what they do. A red ring is a blow coming, its thick part the side
+  to guard, gold when the guard has to be up. A gold arrow is an open foe in reach, a gold dot one in
+  reach. A blue ring is a guard: a full one a shield, to be kicked aside, a part of one a blade, to be
+  struck round. Orange is an archer aiming at you or a rider coming at you. An arrow round the
+  crosshair points at a danger out of sight.
+- Under the crosshair stands the one thing to do next, with its key. The small arrow in the ring says
+  which way to pull the weapon. **Combat hints** turns marks and advice off.
 - Watch the red attack marker. Move the mouse toward it and raise your guard just before
   impact. Gold marks the parry window, 50 to 250 ms after raising the guard. A matching
   parry saves your shield and gives you 0.95 seconds to answer. Holding an ordinary block
@@ -250,7 +257,7 @@ and the [campaign north to Beirut](https://en.wikipedia.org/wiki/Crusade_of_1197
 | --- | --- |
 | `crates/crusader-sim` | the battle, independent of drawing: maps and terrain, layout (walls, houses, tents, vegetation), physics adapter, soldiers and combat, navigation, the soldiers' minds, banners, tickets and waves, siege engines, the training ground, and the wire format of inputs and snapshots |
 | `crates/crusader-melee` | the strokes a weapon is swung in, the skeleton and the puppets: where every joint of a soldier is for what he is doing |
-| `crates/crusader-cues` | what a soldier of the battle does, told to the puppet that shows him; used by both games |
+| `crates/crusader-cues` | what a soldier of the battle does, told to the puppet that shows him, and what the fight asks of the player (`coach.rs`); used by both games |
 | `crates/crusader-server` | the battle hosted on game-server (people take soldiers from bots, a rotation of fields), serving it, dedicated or from the game, the server query (local network, server list), and the client's connection |
 | `crates/crusader-client` | the desktop game: window and input, menus and HUD, the campaign, the tutorial, the network pages and sessions, options, scenery and props, soldiers and horses, effects and sound |
 | `crates/crusader-web`, `web/` | the browser game: the simulation in WebAssembly, and its own renderer, HUD and controls on Three.js |

@@ -3,6 +3,7 @@ import * as T from "three";
 import init, { Game, options } from "./wasm/crusader_web.js";
 import { Soundscape } from "./audio.js";
 import { arsenal } from "./fighters.js";
+import { Marks } from "./marks.js";
 import { chooseFighter } from "./picker.js";
 import { Screen } from "./screen.js";
 import { Field, ready as sceneryReady } from "./world.js";
@@ -35,6 +36,7 @@ let ready = false,
   stick,
   cameraMode = 0,
   lastLife = true;
+const marks = new Marks($("marks"));
 const audio = new Soundscape("sounds/");
 const sound = (cue, how) => {
   if (!menu) audio.play(cue, how);
@@ -363,7 +365,7 @@ function dialog(end = false, tips = false) {
           (arena
             ? "Change the odds or fight the same round again."
             : "The battle is over.")
-      : "WASD move  ·  Shift sprint  ·  Space jump\nMouse or arrow keys to look\nHold left mouse and pull it to any side to wind up a slash, release to strike: the longer held, the harder. Mouse on as it flies and it goes round a little.\nClick to stab, with the mouse going up to stab from above.\nRight mouse guards: pull it to the red mark. Time a guard to parry, then strike back at once.\nBlows and guards cost breath. Without any a guard breaks.\nF kick  ·  Q change weapon  ·  G fire siege engine\n1 follow  ·  2 hold  ·  3 charge\nV watch or take over  ·  C change camera\nT slow motion  ·  H clean view  ·  M mute\nR restart sandbox  ·  Esc pause\nTouch: drag to look and use the stick to move.",
+      : "WASD move  ·  Shift sprint  ·  Space jump\nMouse or arrow keys to look\nHold left mouse and pull it to any side to wind up a slash, release to strike: the longer held, the harder. Mouse on as it flies and it goes round a little.\nClick to stab, with the mouse going up to stab from above.\nRight mouse guards: pull it to the red mark. Time a guard to parry, then strike back at once.\nBlows and guards cost breath. Without any a guard breaks.\nOver a foe’s head: red ring, a blow and its side (gold: guard now) · gold arrow, he is open · blue ring, his guard · orange, a rider or an archer coming for you. Blue dots are friends.\nF kick  ·  Q change weapon  ·  G fire siege engine\n1 follow  ·  2 hold  ·  3 charge\nV watch or take over  ·  C change camera\nT slow motion  ·  H clean view  ·  M mute\nR restart sandbox  ·  Esc pause\nTouch: drag to look and use the stick to move.",
   );
 }
 function resume() {
@@ -701,16 +703,6 @@ function compose(dt) {
   camera.position.y += shake * Math.sin(elapsed * 196);
   shake *= Math.exp(-dt * 20);
 }
-const SIDES = [
-  "high",
-  "high right",
-  "right",
-  "low right",
-  "low",
-  "low left",
-  "left",
-  "high left",
-];
 /** The ring round the crosshair: his own blow or guard, and the blow coming at him. */
 function aim(me) {
   const ring = (r, side, half) => {
@@ -761,6 +753,36 @@ function aim(me) {
   arc("aimStab", 17, thrust ? 0 : undefined, 180);
   for (const id of ["aimThreat", "aimStab"])
     $(id).style.opacity = 0.4 + 0.6 * (near ?? 0);
+  // And which way to pull the weapon for what is asked of him.
+  const [, tone, pull] = state.advice ?? [];
+  $("aimPull").setAttribute("class", tone ?? "");
+  $("aimPull").setAttribute(
+    "transform",
+    pull == null ? "scale(0)" : `rotate(${pull})`,
+  );
+}
+/** What each control is called here. */
+const touch = matchMedia("(pointer: coarse)");
+const NAMES = {
+  attack: ["Left mouse", "Strike"],
+  guard: ["Right mouse", "Guard"],
+  kick: ["F", "Kick"],
+  switch: ["Q", "Swap"],
+};
+/** The one thing to do next, under the crosshair. */
+function advise([words, tone] = []) {
+  const at = $("advice");
+  if (at.dataset.words === words) return;
+  at.className = tone ?? "";
+  at.hidden = !words;
+  if (!words) delete at.dataset.words;
+  else {
+    at.dataset.words = words;
+    at.innerHTML = words.replace(
+      /\{(\w+)\}/g,
+      (_, control) => `<kbd>${NAMES[control][+touch.matches]}</kbd>`,
+    );
+  }
 }
 function hud() {
   const me = state.actors[state.me],
@@ -777,18 +799,7 @@ function hud() {
   show("foe", !!foe && distance(foe) < 16);
   if (foe) {
     const wind = foe.action === "wind" || foe.action === "strike";
-    text(
-      "opponent",
-      foe.class +
-        "  ·  " +
-        distance(foe).toFixed(1) +
-        " m" +
-        (wind
-          ? "  ·  " +
-            (foe.dir === null ? "Stab: guard " : "Guard ") +
-            SIDES[Math.round(foe.guard / 45) % 8]
-          : ""),
-    );
+    text("opponent", foe.class + "  ·  " + distance(foe).toFixed(1) + " m");
     $("foe").classList.toggle("danger", wind);
     $("enemyHealth").value = foe.hp / foe.max;
   }
@@ -858,6 +869,9 @@ function hud() {
       : "WASD Move　 LMB Strike　 RMB Guard　 F Kick　 Esc Help",
   );
   show("cross", !watch && !!me);
+  if (watch) marks.clear();
+  else marks.draw(state, camera);
+  advise((!watch && state.advice) || undefined);
   if (!me) {
     text("name", arena ? "Fallen" : "Reinforcing…");
     $("health").value = $("breath").value = 0;

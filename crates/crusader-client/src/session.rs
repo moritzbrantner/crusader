@@ -86,6 +86,8 @@ pub struct Session {
     pub autopilot: bool,
     pub ended_t: f32,
     pub incoming: Option<(AttackDir, f32)>,
+    /// What the fight asks of the player, for the HUD.
+    pub coach: crusader_cues::coach::Coach,
     pub last_cam: (Vec3, Vec3),
     pub leave_requested: bool,
     /// The last frame's length, for animation.
@@ -161,6 +163,7 @@ pub fn make_session(
         autopilot,
         ended_t: 0.0,
         incoming: None,
+        coach: Default::default(),
         last_cam: (Vec3::ZERO, Vec3::NEG_Z),
         leave_requested: false,
         frame_dt: 1.0 / 60.0,
@@ -408,6 +411,7 @@ pub fn battle_frame(
     } else {
         None
     };
+    s.coach.watch(&s.battle, s.battle.player);
     let _ = now;
     crate::hud::input(s, assets, world, input)
 }

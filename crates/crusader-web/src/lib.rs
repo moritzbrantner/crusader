@@ -1,4 +1,5 @@
 //! Browser boundary. The native simulation owns combat, orders, collisions and scoring.
+use crusader_cues::coach::{Coach, Foe, Tone};
 use crusader_cues::engines::{Engines, PIECES};
 use crusader_cues::figures::{Figures, stand};
 use crusader_sim::{
@@ -25,6 +26,7 @@ pub struct Game {
     events: Vec<Value>,
     engines: Engines,
     figures: Figures,
+    coach: Coach,
     /// How far the picture is behind the battle's last tick, seconds.
     late: f32,
     dial: Dial,
@@ -61,6 +63,22 @@ fn controls(
         sprint: flags & 16 != 0,
         jump: flags & 32 != 0,
     }
+}
+
+/// A foe the player should heed: who, what he does, whether he is in reach, on which side as the
+/// player sees it, and whether a blow is about to be let go.
+fn mark(m: &crusader_cues::coach::Mark) -> Value {
+    let (what, side, now) = match m.foe {
+        Foe::Charges => ("charges", None, false),
+        Foe::Strikes { guard, stab, now } => {
+            (if stab { "stabs" } else { "strikes" }, Some(guard), now)
+        }
+        Foe::Aims => ("aims", None, false),
+        Foe::Open => ("open", None, false),
+        Foe::Guards { at, shield } => ("guards", (!shield).then_some(at), false),
+        Foe::Stands => ("stands", None, false),
+    };
+    json!([m.id, what, m.reach, side.map(Side::degrees), now])
 }
 
 fn playable(class: Class) -> bool {
@@ -171,6 +189,7 @@ impl Game {
             arena,
             events: vec![],
             figures: Figures::default(),
+            coach: Coach::default(),
             late: 0.0,
             dial: Dial::default(),
             partner: None,
@@ -476,6 +495,7 @@ impl Game {
     pub fn frame(&mut self, since: f32) -> String {
         self.late = (TICK - since).clamp(0.0, TICK);
         let b = &self.battle;
+        self.coach.watch(b, b.player);
         let charging = b.rules.charging;
         // Degrees clockwise from above as he sees it; a stab comes from no side.
         let from = |dir: AttackDir| dir.slash().map(Side::degrees);
@@ -530,7 +550,16 @@ impl Game {
         let threat = b
             .threat(b.player)
             .map(|(dir, near)| json!([dir.guard().degrees(), near, dir.slash().is_none()]));
-        json!({"threat":threat,"covers":b.rules.covers,"parry":[GUARD_START,b.rules.parry],"time":b.time,"remaining":MATCH_SECONDS-b.time,"me":b.player,"team":team_index(b.player().role.team),
+        let marks = self.coach.marks.iter().map(mark).collect::<Vec<_>>();
+        let advice = self.coach.advice.map(|a| {
+            let tone = match a.tone() {
+                Tone::Danger => "danger",
+                Tone::Chance => "chance",
+                Tone::Calm => "calm",
+            };
+            json!([a.text(), tone, a.pull().map(Side::degrees)])
+        });
+        json!({"marks":marks,"advice":advice,"threat":threat,"covers":b.rules.covers,"parry":[GUARD_START,b.rules.parry],"time":b.time,"remaining":MATCH_SECONDS-b.time,"me":b.player,"team":team_index(b.player().role.team),
             "kills":b.player().record.kills,"rank":b.player().command().title,"command":b.following().map_or(0,|(_,n)|n),
             "tickets":b.tickets,"alive":[b.alive_count(Team::Crusaders),b.alive_count(Team::Saracens)],
             "winner":b.winner.map(team_index),"actors":actors,"points":points,"arrows":arrows,"events":events}).to_string()

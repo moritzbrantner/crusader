@@ -2,6 +2,7 @@
 //! direction of the blow being wound and of the one coming, health and arms, the map, the kill
 //! feed, the deployment screen after death, the roll of the fallen (Tab), pause and the end.
 
+mod fight;
 mod map;
 mod screens;
 
@@ -366,8 +367,15 @@ pub fn draw(
     }
 
     if me.vitals.alive {
+        if s.options.show_hints && b.winner.is_none() {
+            fight::marks(s, ui, size, camera, vp);
+        }
         draw_alive(s, ui, size, assets.vignette, camera);
         draw_status(s, assets, world, ui, size);
+        // The sergeant does the talking in a lesson.
+        if s.options.show_hints && !training && s.battle.winner.is_none() {
+            fight::advice(s, assets, world, ui, size);
+        }
     }
     ui.scale = base_scale;
     let b = &s.battle;

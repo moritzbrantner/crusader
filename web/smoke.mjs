@@ -158,3 +158,23 @@ for (const secondAttacks of [false, true]) {
   assert.equal(frame.winner, winningTeam);
   g.free();
 }
+
+// The marks and the advice come in a duel and in a conquest.
+const field = maps.findIndex((m) => m.name.includes("Hattin"));
+for (const arena of [true, false]) {
+  const g = new Game(field, knight, mamluk, 0, 1, 5, false, 0.55, arena, 21);
+  const seen = new Set();
+  let advised = false;
+  for (let i = 0; i < 60 * 180 && !(seen.has("strikes") && advised); i++) {
+    g.tick(0, 0, 0, 0, 64, 0, 0);
+    if (i % 6) continue;
+    const { marks, advice, actors, team } = JSON.parse(g.frame(0));
+    for (const [id, what] of marks) {
+      assert.notEqual(actors[id].team, team);
+      seen.add(what);
+    }
+    advised ||= typeof advice?.[0] === "string";
+  }
+  assert.ok(seen.has("strikes") && advised, [...seen].join());
+  g.free();
+}
