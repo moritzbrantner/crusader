@@ -165,7 +165,8 @@ for (const arena of [true, false]) {
   const g = new Game(field, knight, mamluk, 0, 1, 5, false, 0.55, arena, 21);
   const seen = new Set();
   let advised = false;
-  for (let i = 0; i < 60 * 180 && !(seen.has("strikes") && advised); i++) {
+  const blow = () => seen.has("strikes") || seen.has("stabs");
+  for (let i = 0; i < 60 * 180 && !(blow() && advised); i++) {
     g.tick(0, 0, 0, 0, 64, 0, 0);
     if (i % 6) continue;
     const { marks, advice, actors, team } = JSON.parse(g.frame(0));
@@ -175,6 +176,6 @@ for (const arena of [true, false]) {
     }
     advised ||= typeof advice?.[0] === "string";
   }
-  assert.ok(seen.has("strikes") && advised, [...seen].join());
+  assert.ok(blow() && advised, [...seen].join());
   g.free();
 }

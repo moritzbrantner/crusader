@@ -82,9 +82,8 @@ fn it_shows_the_way_past_a_guard() {
     // Out of reach there is nothing to strike round yet.
     assert_eq!(asked(&mut b, guard).1, Some(Advice::Close));
     let (me, at) = (b.player, b.soldiers.at(foe(&b)).motion.pos);
-    let mut s = b.soldiers.at_mut(me);
-    s.motion.pos = at + (s.motion.pos - at) * 0.75;
-    drop(s);
+    let from = b.soldiers.at(me).motion.pos;
+    b.soldiers.at_mut(me).motion.pos = at + (from - at) * 0.75;
     let (_, advice) = asked(&mut b, guard);
     let Some(Advice::Around(side)) = advice else {
         panic!("{advice:?}");

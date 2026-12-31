@@ -36,7 +36,7 @@ let ready = false,
   stick,
   cameraMode = 0,
   lastLife = true;
-const marks = new Marks($("marks"));
+const overlay = new Marks($("marks"));
 const audio = new Soundscape("sounds/");
 const sound = (cue, how) => {
   if (!menu) audio.play(cue, how);
@@ -869,8 +869,8 @@ function hud() {
       : "WASD Move　 LMB Strike　 RMB Guard　 F Kick　 Esc Help",
   );
   show("cross", !watch && !!me);
-  if (watch) marks.clear();
-  else marks.draw(state, camera);
+  if (watch) overlay.clear();
+  else overlay.draw(state, camera);
   advise((!watch && state.advice) || undefined);
   if (!me) {
     text("name", arena ? "Fallen" : "Reinforcing…");
