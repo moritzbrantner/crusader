@@ -437,7 +437,7 @@ pub(crate) fn think(b: &Battle, me: Soldier<'_>, rng: &mut Rng) -> (Brain, Contr
                     }
                     if !c.attack {
                         brain.windup = None;
-                        brain.attack_cool = rng.range(0.35, 1.5) * (1.35 - skill);
+                        brain.attack_cool = rng.range(0.35, 1.5) * (1.35 - skill) / b.rules.pace;
                     }
                 }
                 Action::Swing {
@@ -447,8 +447,7 @@ pub(crate) fn think(b: &Battle, me: Soldier<'_>, rng: &mut Rng) -> (Brain, Contr
                     // Round the guard in its way, if he is quick enough to see it.
                     if let Action::Block { dir: guard, .. } = t.hands.action
                         && skill > 0.5
-                        && !t.has_shield()
-                        && AttackDir::Slash(from).stopped_by(guard, b.rules.covers)
+                        && AttackDir::Slash(from).stopped_by(guard, b.rules.reaches(t.has_shield()))
                     {
                         let open = Side::from_degrees(guard.mirrored().degrees() + 180.0);
                         c.attack_dir = Some(AttackDir::Slash(from.turned(open, 24)));
@@ -471,6 +470,11 @@ pub(crate) fn think(b: &Battle, me: Soldier<'_>, rng: &mut Rng) -> (Brain, Contr
                             AttackDir::Stab {
                                 high: rng.chance(0.4),
                             }
+                        } else if let Action::Block { dir: guard, .. } = t.hands.action
+                            && rng.chance(skill)
+                        {
+                            // Where he does not guard.
+                            AttackDir::Slash(Side::from_degrees(guard.mirrored().degrees() + 180.0))
                         } else {
                             AttackDir::Slash(side(rng))
                         };

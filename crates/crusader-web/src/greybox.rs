@@ -301,7 +301,7 @@ impl Greybox {
             .threat(b.player)
             .map(|(dir, near)| json!([dir.guard().vec().to_array(), near, dir.slash().is_none()]));
         json!({"fighters": fighters, "events": events, "time": b.time, "threat": threat,
-            "covers": b.rules.covers,
+            "covers": b.rules.reaches(b.player().fighter().has_shield()),
             "arrows": b.projectiles.iter().map(|a| json!([down(a.pos), a.vel.to_array()])).collect::<Vec<_>>(),
             "half": b.half(), "winner": b.winner.map(|t| u8::from(t != b.config.player_team))})
         .to_string()

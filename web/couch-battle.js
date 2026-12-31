@@ -115,7 +115,8 @@ export async function battle(canvas, params, seats) {
       i === 0 ? game.view_share(flags) : game.second_view_share(flags);
     const p = players[i];
     p.yaw -= dx * 0.0032 * share;
-    p.pitch = T.MathUtils.clamp(p.pitch - dy * 0.0026 * share, -1.15, 1.05);
+    if (share === 1)
+      p.pitch = T.MathUtils.clamp(p.pitch - dy * 0.0026, -1.15, 1.05);
     return [p.yaw, p.pitch, x, -y, flags, dx, dy];
   }
   function aim(i) {

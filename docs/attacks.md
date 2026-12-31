@@ -35,12 +35,17 @@ Angles run clockwise from straight above, as the striker sees them: 90° is a bl
 ## The rules of a fight
 
 `crates/crusader-sim/src/rules.rs` has these numbers; the combat greybox has a slider for each.
+Blows go at 0.67 of the speeds written beside each weapon, so that they can be seen and answered: the times to
+wind up, charge and strike are half as long again as given here.
 
 - **Stab or slash:** a button let go within 0.16 s stabs. Held, it winds up a slash, led round with
   the mouse. Once ready it is charged for another 0.7 s, up to half as hard again.
 - **Leading on:** let go, a slash is still led round until it reaches the crosshair, up to 35°.
-- **Guard:** a weapon stops blows within 45° of the side it is held to. A shield stops everything
-  from the front, and wears.
+- **Guard:** a weapon stops blows within 45° of the side it is held to. A shield covers
+  75°, stops arrows and lances from the front, and wears. It turns toward a new side at 270° a second;
+  a blade is there at once.
+- **Shield driven aside:** a blow it stops without a parry pushes it 60° on, and for 1.4 s it turns at
+  a third of its speed. The striker is ready again in two thirds of a second.
 - **Parry:** a guard toward the blow, raised at most 0.25 s before it lands. The striker stands open
   for 0.95 s, and the next blow against him is ready in half the time.
 - **Breath:** a blow costs 0.09 of it (two-handed 0.12), a blow stopped 0.18 (from an axe, a mace or

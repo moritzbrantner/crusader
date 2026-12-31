@@ -779,10 +779,10 @@ meter::-webkit-meter-optimum-value {
 #advice {
   position: absolute;
   left: 50%;
-  top: calc(50% + 92px);
+  top: calc(50% + min(150px, 20vh));
   transform: translateX(-50%);
   white-space: nowrap;
-  font: bold 18px Georgia;
+  font: bold 23px Georgia;
   background: #131618be;
   border-radius: 4px;
   padding: 6px 13px;
@@ -795,7 +795,7 @@ meter::-webkit-meter-optimum-value {
   color: #ffd060;
 }
 #advice kbd {
-  font: bold 13px system-ui;
+  font: bold 16px system-ui;
   color: #fff4dc;
   border: 1px solid #fff4dc88;
   border-radius: 3px;

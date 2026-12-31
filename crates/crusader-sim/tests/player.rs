@@ -47,6 +47,8 @@ fn duel(player: Class, enemy: Class) -> (Battle, usize) {
     s.hands.wield = Wield::Melee;
     b.physics.add_soldier(s.role.id, efeet);
     b.tickets = [1000, 1000];
+    // The scripts below count ticks at full speed.
+    b.rules.pace = 1.0;
     (b, e)
 }
 
@@ -268,6 +270,52 @@ fn a_guard_covers_an_eighth_of_the_circle_to_each_side() {
         let stopped = events.iter().any(|e| matches!(e, Event::Blocked { .. }));
         assert_eq!(stopped, stops, "{off}° beside the blow: {events:?}");
     }
+}
+
+#[test]
+fn a_shield_stops_blows_on_its_side_only() {
+    let from = Side::from_degrees(90.0);
+    for (off, stops) in [
+        (0.0, true),
+        (70.0, true),
+        (-70.0, true),
+        (85.0, false),
+        (180.0, false),
+    ] {
+        let (mut b, e) = duel(Class::Knight, Class::Knight);
+        b.soldiers.at_mut(e).hands.action = Action::Block {
+            dir: Side::from_degrees(from.mirrored().degrees() + off),
+            t: 0.5,
+        };
+        let events = blow(&mut b, AttackDir::Slash(from));
+        let stopped = events
+            .iter()
+            .any(|e| matches!(e, Event::Blocked { shield: true, .. }));
+        assert_eq!(stopped, stops, "{off}° beside the blow: {events:?}");
+    }
+}
+
+#[test]
+fn a_blow_drives_the_shield_aside_and_it_comes_back_slowly() {
+    let (mut b, e) = duel(Class::Knight, Class::Knight);
+    let at = Side::LEFT;
+    b.soldiers.at_mut(e).hands.action = Action::Block { dir: at, t: 0.5 };
+    let mut events = Vec::new();
+    let wind = Controls {
+        attack: true,
+        attack_dir: Some(AttackDir::Slash(Side::RIGHT)),
+        ..Controls::default()
+    };
+    run(&mut b, 25, wind, &mut events);
+    while !events.iter().any(|ev| matches!(ev, Event::Blocked { .. })) {
+        run(&mut b, 1, Controls::default(), &mut events);
+    }
+    let guard = b.soldiers.at(e).hands;
+    let Action::Block { dir, .. } = guard.action else {
+        panic!("{:?}", guard.action);
+    };
+    assert_eq!(dir.apart(at), b.rules.aside);
+    assert!(guard.driven > 1.0);
 }
 
 #[test]

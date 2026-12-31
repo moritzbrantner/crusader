@@ -33,7 +33,7 @@ While watching, press **V** or select **Take over** to pause the action. Filter 
 | V, C, T, H                  | Watch or take over, camera, quarter speed, hide HUD           |
 | P or Escape, M              | Pause, mute                                                   |
 
-Marks over the foes near you say what they do: a red ring is a blow and the side to guard, gold when the guard has to be up; a gold arrow an open foe; a blue ring a guard; orange an archer or a rider coming for you. Blue dots are friends. Under the crosshair stands the one thing to do next. All of it comes from `crusader-cues/src/coach.rs`; `marks.js` draws it. Split screen does not show it yet.
+Marks over the foes near you say what they do: a red ring is a blow and the side to guard, gold when the guard has to be up; a gold arrow an open foe; a blue arc the side he guards; orange an archer or a rider coming for you. Blue dots are friends. Under the crosshair stands the one thing to do next. All of it comes from `crusader-cues/src/coach.rs`; `marks.js` draws it. Split screen does not show it yet.
 
 Click the field to recapture the mouse. Touch devices get a movement stick, drag to aim and buttons for strike, guard, kick and weapon swap. Keyboard shortcuts offer additional options.
 

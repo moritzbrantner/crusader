@@ -75,9 +75,6 @@ fn it_shows_the_way_past_a_guard() {
         dir: Side::RIGHT,
         t: 0.3,
     };
-    // A shield is kicked aside, a bare blade gone round.
-    let mut b = duel(Class::Knight, Class::Mamluk, 2.0, true, 1);
-    assert_eq!(asked(&mut b, guard).1, Some(Advice::Kick));
     let mut b = duel(Class::Hospitaller, Class::Ghulam, 2.0, true, 1);
     // Out of reach there is nothing to strike round yet.
     assert_eq!(asked(&mut b, guard).1, Some(Advice::Close));
