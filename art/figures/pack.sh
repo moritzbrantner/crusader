@@ -11,8 +11,8 @@ blender -b --python-exit-code 1 --python build.py -- --out "$(realpath "$OUT")"
 for f in "$OUT"/*.glb; do
   gltf-transform meshopt "$f" "$f" --level high >/dev/null
 done
-# The horse: the greyhaven kit's rig, gaits and tack with a new body (scripts/fetch-humanoid.sh gets the kit).
-KIT=../../crates/crusader-client/assets/kits/greyhaven-mounts/scenes/greyhaven.mount.horse/default.gltf
+# The horse: the greyhaven kit's rig, gaits and tack with a new body (scripts/fetch-kits.sh gets the kit).
+KIT=../../target/kits/mounts/scenes/greyhaven.mount.horse/default.gltf
 TMP="$(mktemp -d)"
 gltf-transform copy "$KIT" "$TMP/kit.glb" >/dev/null
 blender -b --python-exit-code 1 --python horse.py -- "$TMP/kit.glb" "$TMP/horse.glb"

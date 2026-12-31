@@ -76,9 +76,7 @@ impl Stable {
     ) -> Self {
         let camel = Mount::camel(world);
         if let Err(e) = &camel {
-            eprintln!(
-                "crusader: no camels ({e}); run scripts/fetch-kits.sh. Their riders take horses."
-            );
+            eprintln!("crusader: no camels ({e}). Their riders take horses.");
         }
         Self {
             horse: Mount::horse(world, horse, materials),
@@ -111,7 +109,7 @@ fn levels(parts: Vec<(String, MeshData)>, shares: [f32; 2]) -> Levels {
 /// The camel's model as the kit has it, and what the kit says of it.
 fn dromedary() -> Result<(Model, render_engine_kits::Kit<Dir>), String> {
     let (name, key) = CAMEL;
-    let kit = render_engine_kits::Kit::open(Dir(ENVIRONMENT.kits.join(name)))
+    let kit = render_engine_kits::Kit::open(Dir(ENVIRONMENT.own_kits.join(name)))
         .map_err(|e| format!("{e:?}"))?;
     let path = kit.scene_path(key, "default").ok_or("not in its kit")?;
     let read = |path: &str| kit.read(path).map_err(|e| format!("{e:?}"));
@@ -377,9 +375,7 @@ mod tests {
             .into();
         let horse = Model::read(include_bytes!("../../assets/figures/horse.glb")).unwrap();
         let mut mounts = vec![Mount::horse(&mut world, horse, &mut materials)];
-        if ENVIRONMENT.kits.join(CAMEL.0).exists() {
-            mounts.push(Mount::camel(&mut world).unwrap());
-        }
+        mounts.push(Mount::camel(&mut world).unwrap());
         for mount in mounts {
             for Gait { clip, .. } in &mount.gaits {
                 for k in 0..8 {

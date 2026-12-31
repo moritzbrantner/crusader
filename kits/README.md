@@ -20,6 +20,6 @@ That builds in `target/kits/levant-mounts`, checks what the kit may cost, and wr
 
 `ASSET_TOOLING_BLENDER=<blender> bun test --timeout 120000 kits/test/<name>.test.ts` builds a kit and checks it. CI does not run it.
 
-The animal's rig, gaits and bakes come from the animal animation kit's modules in asset-tooling, which are not copied here. `scripts/fetch-kits.sh` puts the kit where the desktop game reads it.
+The animal's rig, gaits and bakes come from the animal animation kit's modules in asset-tooling, which are not copied here. The desktop game reads the kit from `assets/kits`.
 
-Soldiers, horses, scenery and sounds are made in `art/`. Trees, bushes, rocks and houses are not here: other games use them too, so they are releases.
+Soldiers, horses, scenery and sounds are made in `art/`. Trees, bushes, rocks and houses are not here: other games use them too, so they are releases of [kit-nature](https://github.com/moenarch-games/kit-nature) and [kit-places](https://github.com/moenarch-games/kit-places). `assets/kits/<release>.pin.json` names the build of each that the game uses, `scripts/fetch-kits.sh` puts them into `target/kits/<release>`, and Renovate moves a pin when a kit has a new build. The script is asset-tooling's `consumers/fetch-kits.sh`; change it there. The `mounts` pin is the warhorse's kit of [kit-characters](https://github.com/moenarch-games/kit-characters), which `art/figures/pack.sh` builds the horse from.

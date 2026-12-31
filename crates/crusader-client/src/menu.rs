@@ -631,7 +631,7 @@ fn main_page(
             14.0 * k,
             Font::Regular,
             rgba(240, 190, 130, 1.0),
-            "Some of the trees, rocks, houses and camels from asset-tooling were not found, so stand-ins are drawn. Run scripts/fetch-kits.sh once and start again.",
+            "Some of the trees, rocks and houses were not found, so stand-ins are drawn. Run scripts/fetch-kits.sh and start again.",
         );
     }
     controls_help(ui, world, fonts);

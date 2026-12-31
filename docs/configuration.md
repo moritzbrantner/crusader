@@ -25,7 +25,7 @@ message that names the variable.
 | Variable | Default | |
 | --- | --- | --- |
 | `CRUSADER_HOME` | `$XDG_CONFIG_HOME/crusader`, else `~/.config/crusader` | options, campaign, crash log and the certificate of hosted games |
-| `CRUSADER_ASSETS` | the client crate's `assets` | the folder with the `kits` in it that `scripts/fetch-kits.sh` fetches |
+| `CRUSADER_KITS` | `target/kits` | the folder `scripts/fetch-kits.sh` put the trees, bushes, rocks and houses into |
 | `CRUSADER_FPS` | unset | set: prints the frame rate |
 | `CRUSADER_SERVERS` | the saved list | comma-separated addresses for `--view menu --page online` screenshots |
 | `CRUSADER_EV` | `0` | exposure steps added to every field's lighting |
@@ -36,10 +36,6 @@ message that names the variable.
 
 | Variable | Default | |
 | --- | --- | --- |
-| `KIT_DEST` | `crates/crusader-client/assets/kits` | where `scripts/fetch-kits.sh` puts the kits |
-| `WORLDGEN_KITS` | `../worldgen/apps/web-three/public/kits` | a worldgen checkout's kits, copied instead of downloaded when they are there |
-| `WITH_MOUNTS` | `0` | `1`: also fetches the horse's kit, which `art/figures` builds from |
-| `CRUSADER_WEB_ONLY` | `0` | `1`: fetches nothing; the browser game needs no kits |
 | `CRUSADER_ART_CACHE` | `$XDG_CACHE_HOME/crusader-art`, else `~/.cache/crusader-art` | downloads and intermediate files of `art/figures`, `art/motion` and `art/scenery` |
 | `CRUSADER_AUDIO_CACHE` | `$XDG_CACHE_HOME/crusader-audio`, else `~/.cache/crusader-audio` | the recordings `art/audio` builds from |
 | `CRUSADER_KIT_RAW` | `kit.raw.glb` in the art cache | the scenery kit between `kit.py` and `pack.sh` |
