@@ -475,10 +475,17 @@ fn a_man_caught_between_two_walls_stands_and_walks_out() {
     );
 }
 
-/// On another man's shoulders the physics holds a man and calls it no ground either. Wherever he
-/// comes to rest, up there or beside him, he stands, can leap and walks away.
+/// Who comes down on another man slides off him, unless he lands on the very middle of his head:
+/// there the physics holds him and calls it no ground either. Wherever he comes to rest, up there
+/// or beside him, he stands, can leap and walks away.
 #[test]
 fn a_man_who_comes_down_on_another_steps_off() {
+    for beside in [Vec2::new(0.15, 0.02), Vec2::ZERO] {
+        comes_down_on_another(beside);
+    }
+}
+
+fn comes_down_on_another(beside: Vec2) {
     let mut b = lists(|_| Vec::new());
     let foe = b
         .soldiers
@@ -486,7 +493,7 @@ fn a_man_who_comes_down_on_another_steps_off() {
         .find(|s| s.vitals.alive && s.role.id as usize != b.player)
         .map(|s| s.motion.pos)
         .expect("the foe of the round");
-    put(&mut b, foe + Vec3::new(0.15, 2.6, 0.02));
+    put(&mut b, foe + Vec3::new(beside.x, 2.6, beside.y));
     let lands = span(&mut b, 2 * SECOND, |_| Controls::default());
     // From 2.6 m a free fall ends at 9.7 m/s.
     assert!(lands.fall < 11.0, "{lands:?}");
@@ -511,6 +518,67 @@ fn a_man_who_comes_down_on_another_steps_off() {
         off.fastest < class_info(Class::Knight).speed + 1.0,
         "{off:?}"
     );
+}
+
+/// One wall of two that meet at `at` under `angle` and open towards -x, the one on `side` (-1 or
+/// 1): its middle, its yaw and the way square into its face.
+fn side_of_a_corner(at: Vec2, angle: f32, side: f32) -> (Vec2, f32, Vec2) {
+    let (sin, cos) = (side * angle / 2.0).sine_cosine();
+    let along = Vec2::new(-cos, -sin);
+    let into = Vec2::new(-along.y, along.x) * side;
+    (
+        at + along * 1.5 + into * 0.3,
+        (-along.y).angle(along.x),
+        into,
+    )
+}
+
+/// In a narrow corner of two walls a man in the air stayed up there for as long as he pressed
+/// against one of them. He falls like anywhere else, whichever wall he presses against.
+#[test]
+fn a_man_who_presses_against_a_wall_in_a_corner_comes_down() {
+    let corner = Vec2::new(10.0, 0.0);
+    let angle = 45f32.to_radians();
+    let mut b = lists(|ground| {
+        [-1.0, 1.0]
+            .map(|side| {
+                let (middle, yaw, _) = side_of_a_corner(corner, angle, side);
+                wall(
+                    Vec3::new(middle.x, ground + 1.0, middle.y),
+                    Vec3::new(1.5, 2.0, 0.3),
+                    yaw,
+                )
+            })
+            .to_vec()
+    });
+    let ground = b.terrain.height(corner.x, corner.y);
+    // He walks in until both walls stop him.
+    put(&mut b, Vec3::new(8.0, ground + 0.03, 0.0));
+    span(&mut b, 2 * SECOND, |_| toward(Vec2::X, false));
+    span(&mut b, SECOND / 3, |_| Controls::default());
+    let stood = b.player().motion.pos;
+    assert!(
+        level(&b).distance(corner) < 0.9 && over(&b) < 0.05,
+        "not in the corner: at {}, {:.2} m up",
+        level(&b),
+        over(&b)
+    );
+    for side in [-1.0, 1.0] {
+        let (_, _, into) = side_of_a_corner(corner, angle, side);
+        put(&mut b, stood + Vec3::Y * 1.5);
+        // From 1.5 m a free fall takes 23 ticks and ends at 6.9 m/s.
+        let falls = span(&mut b, SECOND, |_| toward(into, false));
+        assert!(
+            over(&b) < 0.05 && b.player().motion.grounded && falls.fall > 6.0,
+            "pressing against the wall on side {side}: {:.2} m up after {falls:?}",
+            over(&b)
+        );
+        assert!(
+            level(&b).distance(corner) < 0.9,
+            "out of the corner: at {}",
+            level(&b)
+        );
+    }
 }
 
 /// What stops a leap takes its speed: under a low beam he does not stay up against it.
