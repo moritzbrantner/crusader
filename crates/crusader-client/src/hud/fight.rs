@@ -17,7 +17,7 @@ const DANGER: Vec4 = Vec4::new(0.95, 0.16, 0.07, 1.0);
 const FAR_DANGER: Vec4 = Vec4::new(1.0, 0.48, 0.1, 1.0);
 const CHANCE: Vec4 = Vec4::new(1.0, 0.78, 0.25, 1.0);
 const GUARDED: Vec4 = Vec4::new(0.48, 0.73, 1.0, 1.0);
-const FOE: Vec4 = Vec4::new(0.96, 0.87, 0.76, 0.6);
+const FOE: Vec4 = Vec4::new(0.96, 0.87, 0.76, 0.9);
 const SHADE: Vec4 = Vec4::new(0.0, 0.0, 0.0, 0.6);
 
 fn dot(ui: &mut Ui, at: Vec2, r: f32, col: Vec4) {
