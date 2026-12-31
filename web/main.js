@@ -396,7 +396,8 @@ function look(dx, dy) {
   if (watch) return;
   const share = game.view_share(flags);
   yaw -= dx * 0.0032 * share;
-  pitch = T.MathUtils.clamp(pitch - dy * 0.0026 * share, -1.15, 1.05);
+  // Pulling the weapon up or down does not tilt the view.
+  if (share === 1) pitch = T.MathUtils.clamp(pitch - dy * 0.0026, -1.15, 1.05);
   mouse.x += dx;
   mouse.y += dy;
 }

@@ -247,7 +247,10 @@ pub fn battle_frame(
         s.dial.lead(input.mouse_delta, busy, dt);
         let turn = sensitivity * if busy { Dial::VIEW } else { 1.0 };
         s.yaw -= input.mouse_delta.x * turn;
-        s.pitch = (s.pitch - input.mouse_delta.y * turn * invert).clamp(-1.4, 1.4);
+        // Pulling the weapon up or down does not tilt the view.
+        if !busy {
+            s.pitch = (s.pitch - input.mouse_delta.y * turn * invert).clamp(-1.4, 1.4);
+        }
     }
     let mut c = Controls {
         yaw: s.yaw,

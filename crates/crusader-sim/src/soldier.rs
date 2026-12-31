@@ -139,7 +139,8 @@ impl Default for Dial {
 }
 
 impl Dial {
-    /// How much of the mouse's movement still turns the view while it leads the weapon.
+    /// How much of the mouse's movement sideways still turns the view while it leads the weapon; up and
+    /// down it does not tilt it.
     pub const VIEW: f32 = 0.35;
 
     /// Takes in the mouse's movement in pixels (y down); `busy` while it leads the weapon

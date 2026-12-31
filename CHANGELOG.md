@@ -9,6 +9,7 @@
 - Fights are slower everywhere: a blow takes half as long again and bots wait longer between two. The
   hints under the crosshair are larger, stay longer and stand clear of the foe, and say on which side
   he is open while you wind up.
+- Pulling the weapon up or down no longer tilts the view.
 - The screen shows how to fight, in the browser and on the desktop, in duels and in conquest. Over
   the heads of the foes near you stand marks: a red ring with the side a blow comes from, gold when
   the guard has to be up; gold arrows over a foe who is open and in reach; a blue arc for the side he guards;
