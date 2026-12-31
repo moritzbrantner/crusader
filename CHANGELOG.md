@@ -35,13 +35,15 @@
 - Nobody hangs in the air for good any more. At the edge of the battlefield, where the ground
   falls away outward, a man was put back into the slope on every step and never stood again
   whatever he pressed; he now stops at the edge like at a wall, and whoever is pushed over it comes
-  back at a walk. Only ground holds a falling man now: in a narrow corner between two crates, two
-  walls or a wall and a man he slides down to the ground, also when he presses against one side,
-  and nobody comes to stand on another man's head. A fall or a leap that something stops loses its
-  speed, so nobody is flung away afterwards. Whoever is put back onto the field from far outside
-  or from under the ground stands there at rest, his horse too. Two places still hold a man for a
-  second or two, and there he stands and can jump off: the very edge of a rock, and the corner
-  between a wall and a rider.
+  back at a walk. A falling man slides down to the ground in a narrow corner between two crates, two
+  walls or a wall and a man, also when he presses against one side, and he slides off another man's
+  head. A fall or a leap that something stops loses its speed, so nobody is flung away afterwards.
+  Whoever is put back onto the field from far outside or from under the ground stands there at rest,
+  his horse too. A few places still hold a man or a rider until he moves on, in the battles for a
+  second or two: a gap between two things that is narrower than he is, the very edge of a rock, the
+  very middle of another's head, and a rider who stands at a wall or a rock. A man stands there and
+  can leap, but a leap alone mostly sets him down where he was; walking or riding on takes him away,
+  off a rider not in every direction, and there he leaps as he walks.
 - The browser draws soldiers between the battle's steps, so they move evenly on any screen. Knees
   no longer snap as a leg stretches.
 - Riders whose horse falls lie on the ground and get up in the battles as well.
