@@ -87,7 +87,7 @@ change the timed presets in `daylight::lighting_for` and compare the same view w
 Tents, palisades, goods, palms and siege engines are pieces of `assets/scenery/kit.glb`, which
 `art/scenery` builds for the desktop and the browser. `kit.rs` reads them, `furnish.rs` stands them
 where the layout says, and `kit::Stands` keeps each at the level of detail its distance asks for.
-Trees, bushes and rocks come from asset-tooling's kits; the scenery kit's stand in when those are
+Trees, bushes and rocks come from kit-nature's kits, at the builds `assets/kits/*.pin.json` name; the scenery kit's stand in when those are
 not fetched. The engines' moving parts are placed by `crusader_cues::engines`, for both clients,
 from the time since the simulation launched a stone.
 

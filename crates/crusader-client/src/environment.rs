@@ -10,8 +10,10 @@ use render_engine::scene::Tonemapping;
 pub struct Environment {
     /// Where options, campaign and crash log are kept; `None` where there is no home.
     pub home: Option<PathBuf>,
-    /// Where `scripts/fetch-kits.sh` put the kits.
+    /// Where `scripts/fetch-kits.sh` put the kits other games use too.
     pub kits: PathBuf,
+    /// The game's own kits, which are in the repository.
+    pub own_kits: PathBuf,
     pub print_fps: bool,
     /// The online list a capture of the menu shows instead of the saved one.
     pub servers: Option<Vec<String>>,
@@ -38,13 +40,13 @@ fn read(variable: impl Fn(&str) -> Option<OsString>) -> Result<Environment, Stri
             })
             .transpose()
     };
+    let repository = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     Ok(Environment {
         home: path("CRUSADER_HOME")
             .or_else(|| path("XDG_CONFIG_HOME").map(|d| d.join("crusader")))
             .or_else(|| path("HOME").map(|d| d.join(".config").join("crusader"))),
-        kits: path("CRUSADER_ASSETS")
-            .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets"))
-            .join("kits"),
+        kits: path("CRUSADER_KITS").unwrap_or_else(|| repository.join("target/kits")),
+        own_kits: repository.join("assets/kits"),
         print_fps: variable("CRUSADER_FPS").is_some(),
         servers: text("CRUSADER_SERVERS")?
             .map(|list| list.split(',').map(str::to_string).collect()),
@@ -82,7 +84,11 @@ mod tests {
     fn nothing_set_draws_as_designed_and_keeps_files_in_the_home_folder() {
         let e = with(&[("HOME", "/home/balian")]).unwrap();
         assert_eq!(e.home, Some("/home/balian/.config/crusader".into()));
-        assert!(e.kits.ends_with("crates/crusader-client/assets/kits"));
+        assert!(e.kits.ends_with("target/kits") && e.own_kits.ends_with("assets/kits"));
+        assert_eq!(
+            with(&[("CRUSADER_KITS", "/k")]).unwrap().kits,
+            PathBuf::from("/k")
+        );
         assert!(e.fog && !e.print_fps && e.servers.is_none() && e.exposure == 0.0);
         assert_eq!(e.tonemapping, Tonemapping::TonyMcMapface);
         assert_eq!(with(&[]).unwrap().home, None);
