@@ -748,13 +748,15 @@ function aim(me) {
           ? "ready"
           : "",
   );
-  const [side, near, thrust] = state.threat ?? [];
+  const [, tone, pull] = state.advice ?? [];
+  // Where the guard has to go, unless none would help.
+  const lost = tone === "danger" && pull === null;
+  const [side, near, thrust] = (!lost && state.threat) || [];
   arc("aimThreat", 56, side, 20);
   arc("aimStab", 17, thrust ? 0 : undefined, 180);
   for (const id of ["aimThreat", "aimStab"])
     $(id).style.opacity = 0.4 + 0.6 * (near ?? 0);
   // And which way to pull the weapon for what is asked of him.
-  const [, tone, pull] = state.advice ?? [];
   $("aimPull").setAttribute("class", tone ?? "");
   $("aimPull").setAttribute(
     "transform",

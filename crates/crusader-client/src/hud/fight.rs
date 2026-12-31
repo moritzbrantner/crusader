@@ -59,7 +59,7 @@ pub fn marks(
             project(view, head, size).filter(|p| p.cmpge(Vec2::ZERO).all() && p.cmple(size).all());
         let Some(at) = shown else {
             if m.foe.danger() {
-                let to = o.motion.pos - camera.eye;
+                let to = o.motion.pos - b.player().motion.pos;
                 let look = camera.target - camera.eye;
                 let look = Vec2::new(look.x, look.z).normalize_or_zero();
                 let to = Vec2::new(to.x, to.z).normalize_or_zero();

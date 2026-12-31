@@ -59,7 +59,7 @@ export class Marks {
       const foe = state.actors[mark[0]];
       const at = foe && over(foe);
       if (at) this.mark(mark, at, state);
-      else if (foe) this.beyond(mark, foe, camera, w, h);
+      else if (foe) this.beyond(mark, foe, me, camera, w, h);
     }
   }
   mark([, what, reach, side, now], [x, y, far], state) {
@@ -92,12 +92,12 @@ export class Marks {
     }
     pen.restore();
   }
-  /** A danger out of the picture: an arrow round the crosshair, up for ahead. */
-  beyond([, what], foe, camera, w, h) {
+  /** A danger out of the picture: an arrow round the crosshair, up for ahead of the soldier. */
+  beyond([, what], foe, me, camera, w, h) {
     if (!["strikes", "stabs", "charges", "aims"].includes(what)) return;
     camera.getWorldDirection(look);
-    const x = foe.p[0] - camera.position.x,
-      z = foe.p[2] - camera.position.z;
+    const x = foe.p[0] - me.p[0],
+      z = foe.p[2] - me.p[2];
     const far = Math.hypot(x, z) * Math.hypot(look.x, look.z) || 1;
     const right = (look.x * z - look.z * x) / far,
       ahead = (look.x * x + look.z * z) / far;

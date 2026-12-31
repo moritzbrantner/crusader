@@ -13,6 +13,7 @@ use render_engine::material::{Sampler, TextureData};
 use render_engine::world::{TextureId, World};
 use winit::keyboard::KeyCode;
 
+use crusader_cues::coach::Tone;
 use crusader_sim::Battle;
 use crusader_sim::Team;
 use crusader_sim::battle::team_index;
@@ -579,8 +580,13 @@ fn draw_alive(
         // As far as it covers.
         arc(ui, center, 42.0 * k, dir, rules.covers, 4.0 * k, col);
     }
-    // The blow coming: red where the guard has to go. A stab also closes about the crosshair.
-    if let Some((dir, strength)) = s.incoming {
+    // The blow coming: red where the guard has to go, unless none would help. A stab also closes
+    // about the crosshair.
+    let lost = s
+        .coach
+        .advice
+        .is_some_and(|a| a.tone() == Tone::Danger && a.pull().is_none());
+    if let Some((dir, strength)) = s.incoming.filter(|_| !lost) {
         let col = Vec4::new(0.9, 0.1, 0.05, 0.4 + 0.5 * strength);
         arc(ui, center, 58.0 * k, dir.guard(), 20.0, 6.0 * k, col);
         if matches!(dir, AttackDir::Stab { .. }) {

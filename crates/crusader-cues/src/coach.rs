@@ -129,7 +129,7 @@ impl Advice {
             Advice::Breathe => "Out of breath  ·  Step back".into(),
             Advice::Kick => "Step in, kick his guard  ·  {kick}".into(),
             Advice::Around(side) => format!("Strike from {}  ·  {{attack}}", name(side)),
-            Advice::Strike => "In reach  ·  Strike  ·  {attack}".into(),
+            Advice::Strike => "In reach  ·  {attack}".into(),
             Advice::Close => "Step in".into(),
         }
     }
