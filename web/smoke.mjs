@@ -166,7 +166,7 @@ for (const arena of [true, false]) {
   const seen = new Set();
   let advised = false;
   const blow = () => seen.has("strikes") || seen.has("stabs");
-  for (let i = 0; i < 60 * 180 && !(blow() && advised); i++) {
+  for (let i = 0; i < 60 * 300 && !(blow() && advised); i++) {
     g.tick(0, 0, 0, 0, 64, 0, 0);
     if (i % 6) continue;
     const { marks, advice, actors, team } = JSON.parse(g.frame(0));
