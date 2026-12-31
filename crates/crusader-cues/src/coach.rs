@@ -164,10 +164,12 @@ impl Coach {
         let kind = |a: Option<Advice>| a.map(|a| std::mem::discriminant(&a));
         let tone = |a: Option<Advice>| a.map(Advice::tone);
         let changed = kind(next) != kind(self.advice);
-        // What is held is held to be read; a danger that is over is not worth another word.
+        // What is held is held to be read; a danger that is over is not worth another word, and a
+        // side to pull to cannot wait.
         let held = b.time < self.until
             && b.soldiers.at(i).vitals.alive
             && tone(self.advice) != Some(Tone::Danger)
+            && next.and_then(Advice::pull).is_none()
             && tone(next) <= tone(self.advice);
         if changed && held {
             return;
