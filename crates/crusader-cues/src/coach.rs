@@ -19,7 +19,7 @@ const KICK: f32 = 2.2;
 /// Under this much breath a blow leaves too little for a guard.
 const WINDED: f32 = 0.25;
 /// Calm advice stays this long, so that it can be read.
-const HOLD: f32 = 0.45;
+const HOLD: f32 = 0.9;
 
 /// What a foe is doing, as far as it matters to the soldier who watches him.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -36,10 +36,10 @@ pub enum Foe {
     Aims,
     /// Unable to guard himself for a moment.
     Open,
-    /// His guard is up, on this side as the watcher sees it; a shield covers every side.
+    /// His guard is up on this side, as the watcher sees it, and so many degrees round from there.
     Guards {
         at: Side,
-        shield: bool,
+        covers: f32,
     },
     Stands,
 }
@@ -100,7 +100,7 @@ impl Advice {
             | Advice::Turn(_)
             | Advice::Guard(_)
             | Advice::Sidearm => Tone::Danger,
-            Advice::Answer | Advice::Open | Advice::Release => Tone::Chance,
+            Advice::Answer | Advice::Open | Advice::Release | Advice::Around(_) => Tone::Chance,
             _ => Tone::Calm,
         }
     }
@@ -124,11 +124,11 @@ impl Advice {
             Advice::Guard(side) => format!("Guard {}  ·  {{guard}}", name(side)),
             Advice::Sidearm => "Draw your sidearm  ·  {switch}".into(),
             Advice::Answer => "Strike back  ·  {attack}".into(),
-            Advice::Open => "He is open  ·  {attack}".into(),
+            Advice::Open => "He cannot guard  ·  {attack}".into(),
             Advice::Release => "Let go to strike".into(),
             Advice::Breathe => "Out of breath  ·  Step back".into(),
             Advice::Kick => "Step in, kick his guard  ·  {kick}".into(),
-            Advice::Around(side) => format!("Strike from {}  ·  {{attack}}", name(side)),
+            Advice::Around(side) => format!("Open {}  ·  Strike there", name(side)),
             Advice::Strike => "In reach  ·  {attack}".into(),
             Advice::Close => "Step in".into(),
         }
@@ -214,7 +214,7 @@ pub fn marks(b: &Battle, i: usize) -> Vec<Mark> {
         } else if far > mine + FIGHT {
             Foe::Stands
         } else {
-            stance(o, me)
+            stance(b, o, me)
         };
         let reach = me.hands.wield == Wield::Melee && far < mine + 0.25 && to.y.abs() < 1.4;
         found.push((far, Mark { id, foe, reach }));
@@ -260,7 +260,7 @@ fn aims(o: Soldier<'_>, me: Soldier<'_>) -> bool {
         && (to - o.motion.forward() * along).length() < 1.2
 }
 
-fn stance(o: Soldier<'_>, me: Soldier<'_>) -> Foe {
+fn stance(b: &Battle, o: Soldier<'_>, me: Soldier<'_>) -> Foe {
     let to = flat(me.motion.pos - o.motion.pos).normalize_or_zero();
     // No guard reaches behind its bearer.
     let turned = o.motion.forward().dot(to) < 0.2;
@@ -272,10 +272,15 @@ fn stance(o: Soldier<'_>, me: Soldier<'_>) -> Foe {
         _ if turned || o.hands.wield == Wield::Ranged => Foe::Open,
         Action::Block { dir, .. } => Foe::Guards {
             at: dir.mirrored(),
-            shield: o.fighter().has_shield(),
+            covers: b.rules.reaches(o.fighter().has_shield()),
         },
         _ => Foe::Stands,
     }
+}
+
+/// Whether a foe who stands so stops this blow.
+fn stopped(foe: Foe, dir: AttackDir) -> bool {
+    matches!(foe, Foe::Guards { at, covers } if dir.stopped_by(at.mirrored(), covers))
 }
 
 /// What soldier `i` had best do about `marks`.
@@ -329,7 +334,7 @@ pub fn advise(b: &Battle, i: usize, marks: &[Mark]) -> Option<Advice> {
                 }));
             }
             let held = matches!(action, Action::Block { dir, .. }
-                if f.has_shield() || dir.apart(guard) <= b.rules.covers);
+                if dir.apart(guard) <= b.rules.reaches(f.has_shield()));
             if winded && afoot && !now {
                 return Some(Advice::Breathe);
             }
@@ -349,7 +354,20 @@ pub fn advise(b: &Battle, i: usize, marks: &[Mark]) -> Option<Advice> {
     if far > stats.reach() + FIGHT {
         return None;
     }
+    // Where his guard is not, if any blow of this weapon comes there.
+    let gap = match foe.foe {
+        Foe::Guards { at, covers } => [at.degrees() + 180.0, 0.0, 180.0]
+            .map(|d| stats.able(AttackDir::Slash(Side::from_degrees(d)), !afoot))
+            .into_iter()
+            .find(|dir| !dir.stopped_by(at.mirrored(), covers))
+            .map(|dir| dir.guard().mirrored()),
+        _ => None,
+    };
     match action {
+        // Into his guard, unless he pulls it round.
+        Action::Ready { dir, .. } if gap.is_some() && stopped(foe.foe, dir) => {
+            return gap.map(Advice::Around);
+        }
         Action::Ready { t, .. } if t < stats.windup => return None,
         Action::Ready { .. } if foe.reach => return Some(Advice::Release),
         Action::Ready { .. } => return afoot.then_some(Advice::Close),
@@ -366,20 +384,11 @@ pub fn advise(b: &Battle, i: usize, marks: &[Mark]) -> Option<Advice> {
         return Some(Advice::Breathe);
     }
     match foe.foe {
-        Foe::Guards { at, shield } => {
-            let from = stats.able(
-                AttackDir::Slash(Side::from_degrees(at.degrees() + 180.0)),
-                !afoot,
-            );
-            let round = from
-                .slash()
-                .filter(|_| !shield && !from.stopped_by(at.mirrored(), b.rules.covers));
-            match round {
-                Some(side) if foe.reach => Some(Advice::Around(side)),
-                Some(_) => afoot.then_some(Advice::Close),
-                None => (afoot && far < KICK).then_some(Advice::Kick),
-            }
-        }
+        Foe::Guards { .. } => match gap {
+            Some(side) if foe.reach => Some(Advice::Around(side)),
+            Some(_) => afoot.then_some(Advice::Close),
+            None => (afoot && far < KICK).then_some(Advice::Kick),
+        },
         _ if foe.reach => Some(Advice::Strike),
         _ => afoot.then_some(Advice::Close),
     }

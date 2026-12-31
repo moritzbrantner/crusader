@@ -1239,7 +1239,6 @@ function drawDial() {
     const a = angle(me.side);
     if (me.act === "guard") {
       const c = me.parry ? "#e0a100" : "#2f6fb3";
-      if (me.shield) arc(0, Math.PI, 40, 2, c);
       arc(a, (state.covers * Math.PI) / 180, 52, 6, c);
     } else {
       // The line the blow will take, from its side through the crosshair.

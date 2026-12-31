@@ -11,6 +11,7 @@ impl Battle {
     pub(super) fn act(&mut self, i: usize, dt: f32) {
         let riding = self.soldiers.at(i).saddle.mount.is_some();
         let rules = self.rules;
+        let shielded = self.soldiers.fighter(i).has_shield();
         let mut s = self.soldiers.arms(i);
         if !s.vitals.alive {
             return;
@@ -34,6 +35,9 @@ impl Battle {
         let mut start_swing = None;
         let mut kick_now = false;
         let mut switch_to = None;
+        // A shield driven aside comes up where it hangs.
+        let hangs = (shielded && s.hands.driven > 0.0).then_some(s.hands.board);
+        let raised = hangs.or(c.block_dir).unwrap_or(Side::ABOVE);
         match &mut action {
             Action::Idle => {
                 if c.switch_weapon && info.ranged.is_some() {
@@ -57,7 +61,7 @@ impl Battle {
                     }
                 } else if c.block {
                     action = Action::Block {
-                        dir: c.block_dir.unwrap_or(Side::ABOVE),
+                        dir: raised,
                         t: 0.0,
                     };
                 } else if c.attack {
@@ -85,7 +89,7 @@ impl Battle {
                     // A feint: abandon the blow and block.
                     spent = 0.04;
                     action = Action::Block {
-                        dir: c.block_dir.unwrap_or(Side::ABOVE),
+                        dir: raised,
                         t: 0.0,
                     };
                 } else if !c.attack && *t < rules.tap * quick && stats.thrust > 0.0 {
@@ -146,9 +150,17 @@ impl Battle {
             }
             Action::Block { dir, t } => {
                 *t += dt;
-                if let Some(d) = c.block_dir {
-                    *dir = d;
+                if let Some(want) = c.block_dir {
+                    // A blade is there at once, a board has to be carried round.
+                    *dir = if shielded {
+                        let slow = if hangs.is_some() { 0.3 } else { 1.0 };
+                        let most = rules.turning * slow * dt / Side::STEP;
+                        dir.turned(want, most.round().max(1.0) as i16)
+                    } else {
+                        want
+                    };
                 }
+                s.hands.board = *dir;
                 if !c.block {
                     action = Action::Idle;
                 } else if c.attack && *t > 0.15 {

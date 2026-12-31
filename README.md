@@ -150,9 +150,12 @@ All clients sample the host’s battle clock.
 
 - Marks over the foes near you say what they do. A red ring is a blow coming, its thick part the side
   to guard, gold when the guard has to be up. A gold arrow is an open foe in reach, a gold dot one in
-  reach. A blue ring is a guard: a full one a shield, to be kicked aside, a part of one a blade, to be
-  struck round. Orange is an archer aiming at you or a rider coming at you. An arrow round the
+  reach. The blue arc is the side he guards:
+  strike where it is not. Orange is an archer aiming at you or a rider coming at you. An arrow round the
   crosshair points at a danger out of sight.
+- To get past a shield, wind up on one side, watch where he puts it, pull the mouse to the other side and
+  let go. After a blow he has stopped it hangs aside for a moment: strike again beside it. A kick breaks any
+  guard.
 - Under the crosshair stands the one thing to do next, with its key. The small arrow in the ring says
   which way to pull the weapon. **Combat hints** turns marks and advice off.
 - Watch the red attack marker. Move the mouse toward it and raise your guard just before
@@ -206,7 +209,7 @@ Default controls
 | Mouse | look |
 | W A S D | move; Shift runs; Space jumps |
 | Left button | **strike**: hold and pull the mouse to any side round the circle to wind up a slash from there, release to strike (straight from below no one can); a quick click stabs, from over the shoulder if the mouse was going up. While you hold, the mouse leads the weapon and turns the view only a little. Running into a blow adds weight; spears always stab, from above when pulled up |
-| Right button | **block**: a shield stops any blow from the front until it splinters (axes, maces and great swords hew shields apart; the blue shield gauge); without one, pull the guard to the side the blow comes from (the red arc by the crosshair; it covers an eighth of the circle to each side), low against a stab from the hip and high against one from the shoulder |
+| Right button | **block**: pull the guard to the side the blow comes from (the red arc by the crosshair). A weapon covers an eighth of the circle to each side, a shield a fifth, until it splinters (axes, maces and great swords hew shields apart; the blue shield gauge). A shield follows the mouse more slowly than a blade, and a blow it stops drives it aside for a moment, low against a stab from the hip and high against one from the shoulder |
 | G | fire a nearby siege engine at the indicated banner |
 | F (or E) | kick: breaks a blocking enemy's guard |
 | F1 / F2 / F3 | order the men of your side within earshot: follow me, hold this ground, charge |

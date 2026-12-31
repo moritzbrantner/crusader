@@ -82,7 +82,7 @@ impl Lesson {
                 "A kick breaks a turtling enemy's guard and staggers him. Press {kick} close to the straw man."
             }
             (Lesson::Block, _) => {
-                "Your sparring partner attacks. Hold {guard} to block. Without a shield, move the mouse to where the red marker is. Block four blows."
+                "Your sparring partner attacks. Hold {guard} to block and move the mouse to where the red marker is: a shield covers a wide side, a weapon less. Block four blows."
             }
             (Lesson::Spar, _) => {
                 "Match the red marker and raise your guard just before impact to parry. Strike back while he recovers. Defeat your partner."

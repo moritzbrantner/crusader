@@ -2,12 +2,19 @@
 
 ## Unreleased
 
+- A shield guards a side, no longer everything before its bearer: 75° round from where it is held. Wind
+  up, see where he puts it, pull the mouse to the other side and let go. It follows more slowly than a
+  blade, a blow it stops drives it 60° aside, and it is seen to hang there. Your own shield has to be
+  held toward the blow as well. Bots strike beside shields too.
+- Fights are slower everywhere: a blow takes half as long again and bots wait longer between two. The
+  hints under the crosshair are larger, stay longer and stand clear of the foe, and say on which side
+  he is open while you wind up.
 - The screen shows how to fight, in the browser and on the desktop, in duels and in conquest. Over
   the heads of the foes near you stand marks: a red ring with the side a blow comes from, gold when
-  the guard has to be up; gold arrows over a foe who is open and in reach; a blue ring for a guard;
+  the guard has to be up; gold arrows over a foe who is open and in reach; a blue arc for the side he guards;
   orange for an archer who aims at you or a rider who comes at you. Arrows round the crosshair point
   at dangers you do not see. Under the crosshair stands the one thing to do next with its key, such
-  as **Guard left**, **Strike back** or **Step in, kick his guard**, and an arrow there says which
+  as **Guard left**, **Strike back** or **Open right**, and an arrow there says which
   way to pull the weapon. In the browser your friends have blue dots now, as on the desktop.
   **Combat hints** in the options turns the marks and the advice off on the desktop, **H** hides them
   with the rest in the browser.
