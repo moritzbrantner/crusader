@@ -18,6 +18,8 @@ const BOWSHOT: f32 = 60.0;
 const KICK: f32 = 2.2;
 /// Under this much breath a blow leaves too little for a guard.
 const WINDED: f32 = 0.25;
+/// Degrees by which a guard has to cover a blow before nothing more is asked: the blow may still move.
+const SAFE: f32 = 20.0;
 /// Calm advice stays this long, so that it can be read.
 const HOLD: f32 = 0.9;
 
@@ -336,7 +338,7 @@ pub fn advise(b: &Battle, i: usize, marks: &[Mark]) -> Option<Advice> {
                 }));
             }
             let held = matches!(action, Action::Block { dir, .. }
-                if dir.apart(guard) <= b.rules.reaches(f.has_shield()));
+                if dir.apart(guard) <= b.rules.reaches(f.has_shield()) - SAFE);
             if winded && afoot && !now {
                 return Some(Advice::Breathe);
             }
