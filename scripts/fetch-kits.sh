@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Puts the desktop game's kits into crates/crusader-client/assets/kits. The camel archers' dromedary is the
-# game's own and is copied from assets/kits. The others come from asset-tooling's public releases: Tabor and
-# young oaks, dead oaks (greyhaven-trees), juniper and hawthorn (woodland-bushes), limestone outcrops, blocks and scree (limestone-rocks) and the
+# game's own and is copied from assets/kits. The others are shared with other games and come from the
+# releases of moenarch-games/kit-nature and kit-places: Tabor and young oaks, dead oaks (greyhaven-trees), juniper and hawthorn (woodland-bushes), limestone outcrops, blocks and scree (limestone-rocks) and the
 # houses' walls, windows and doors (sandstone-kit). Each release is one tar; a local worldgen checkout
 # that already fetched them is used first. Soldiers, horses and sounds are in the repository.
 #
@@ -11,13 +11,12 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 # The browser game needs none of them.
 [[ "${CRUSADER_WEB_ONLY:-0}" == 1 ]] && exit 0
-REPO="moritzbrantner/asset-tooling"
 KITS="${KIT_DEST:-crates/crusader-client/assets/kits}"
 LOCAL_KITS="${WORLDGEN_KITS:-../worldgen/apps/web-three/public/kits}"
 mkdir -p "$KITS"
 
-get() { # kit release tar
-  local kit="$1" base="https://github.com/$REPO/releases/download/$2" tar="$3" tmp
+get() { # kit repository release tar
+  local kit="$1" base="https://github.com/$2/releases/download/$3" tar="$4" tmp
   [[ -s "$KITS/$kit/manifest.json" ]] && return 0
   if [[ -s "$LOCAL_KITS/$kit/manifest.json" ]]; then
     cp -r "$LOCAL_KITS/$kit" "$KITS/$kit"
@@ -38,10 +37,10 @@ get() { # kit release tar
 rm -rf "$KITS/levant-mounts"
 cp -r assets/kits/levant-mounts "$KITS/"
 for kit in greyhaven-trees woodland-bushes limestone-rocks; do
-  get "$kit" "$kit" "$kit.kit.tar"
+  get "$kit" moenarch-games/kit-nature "$kit" "$kit.kit.tar"
 done
-get sandstone-kit sandstone-kit sandstone.kit.tar
+get sandstone-kit moenarch-games/kit-places sandstone-kit sandstone.kit.tar
 if [[ "${WITH_MOUNTS:-0}" == 1 ]]; then
-  get greyhaven-mounts mounts greyhaven.mounts.tar
+  get greyhaven-mounts moritzbrantner/asset-tooling mounts greyhaven.mounts.tar
 fi
 du -sh "$KITS"

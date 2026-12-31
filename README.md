@@ -45,7 +45,7 @@ Earlier clients and servers cannot join these battles. See the [changelog](CHANG
 Building needs stable Rust, and on Debian or Ubuntu the packages `libasound2-dev` and `libudev-dev`.
 
 ```sh
-scripts/fetch-kits.sh      # once: trees, bushes, rocks, houses and camels (about 32 MB of asset-tooling releases, the camels from here)
+scripts/fetch-kits.sh      # once: trees, bushes, rocks, houses and camels (about 32 MB of the shared kits' releases, the camels from here)
 cargo run --release
 ```
 
@@ -256,7 +256,7 @@ and the [campaign north to Beirut](https://en.wikipedia.org/wiki/Crusade_of_1197
 | `crates/crusader-web`, `web/` | the browser game: the simulation in WebAssembly, and its own renderer, HUD and controls on Three.js |
 | `web/greybox/` | the browser page for trying out the battles' combat, with a slider for every rule |
 | `art/` | builds the figures, their motion, the scenery and the sounds from sources |
-| `scripts/` | fetches the kits from asset-tooling's releases, imports ground and wall textures, runs a WASI build of an example |
+| `scripts/` | fetches the kits from the shared kits' releases, imports ground and wall textures, runs a WASI build of an example |
 
 ## Development
 
