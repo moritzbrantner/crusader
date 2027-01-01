@@ -234,7 +234,8 @@ impl Game {
     }
     pub fn field(&self) -> String {
         let b = &self.battle;
-        let mut place = place(&b.spec, &b.terrain, &b.layout);
+        let drawn = crusader_cues::camp::drawn(&b.layout, &b.terrain);
+        let mut place = place(&b.spec, &b.terrain, &drawn);
         place["arena"] = json!(self.arena);
         place.to_string()
     }

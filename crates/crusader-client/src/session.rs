@@ -123,11 +123,12 @@ pub fn make_session(
     battle.autopilot = autopilot;
     let veg = &assets.vegetation;
     let skip = |k| veg.as_ref().is_some_and(|v| v.draws(k));
+    let drawn = crusader_cues::camp::drawn(&battle.layout, &battle.terrain);
     let scenery = Scenery::build(
         world,
         &assets.mats,
         &battle.terrain,
-        &battle.layout,
+        &drawn,
         &skip,
         assets.houses.as_ref(),
         &assets.kit,

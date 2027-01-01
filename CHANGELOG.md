@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- At Acre, Jerusalem and Beirut no tent stands in a trebuchet or a mangonel any more: it is narrower
+  there, or its stores lie beside the engine. Where men can walk has not changed.
 - A shield guards a side, no longer everything before its bearer: 75° round from where it is held. Wind
   up, see where he puts it, pull the mouse to the other side and let go. It follows more slowly than a
   blade, a blow it stops drives it 60° aside, and it is seen to hang there. Your own shield has to be
