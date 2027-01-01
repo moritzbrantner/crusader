@@ -89,7 +89,8 @@ Tents, palisades, goods, palms and siege engines are pieces of `assets/scenery/k
 where the layout says, and `kit::Stands` keeps each at the level of detail its distance asks for.
 Trees, bushes and rocks come from kit-nature's kits, at the builds `assets/kits/*.pin.json` name; the scenery kit's stand in when those are
 not fetched. The engines' moving parts are placed by `crusader_cues::engines`, for both clients,
-from the time since the simulation launched a stone.
+from the time since the simulation launched a stone. The simulation lays out camps without a
+look at the engines; `crusader_cues::camp` says how a tent that stands partly in one is drawn.
 
 What is ridden is in `figures/mounts.rs`: the warhorse of `art/figures`, and the dromedary of the
 `levant-mounts` kit, whose descriptor names its gaits' speeds and the joint and place of its
