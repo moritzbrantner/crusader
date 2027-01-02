@@ -17,7 +17,7 @@ glam.workspace = true
 game-server = { workspace = true, features = ["transport"] }
 tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
 # game-server pins wtransport; the same version, for self-signed identities and the client.
-wtransport = { version = "=0.7.2", default-features = false, features = ["quinn", "ring", "self-signed"] }
+wtransport = { version = "=0.8.0", default-features = false, features = ["quinn", "ring", "self-signed"] }
 
 [lints]
 workspace = true
